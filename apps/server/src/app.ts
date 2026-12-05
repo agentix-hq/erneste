@@ -155,6 +155,11 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     return c.json({ rule }, 201);
   });
 
+  app.delete('/api/agents/:id/permissions/:ruleId', (c) => {
+    db.delete(schema.permissionRules).where(eq(schema.permissionRules.id, c.req.param('ruleId'))).run();
+    return c.json({ deleted: true });
+  });
+
   // Sessions & Handoff
   app.get('/api/sessions', (c) => {
     const sessions = db.select().from(schema.chatSessions).all();
@@ -332,6 +337,20 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     };
     db.insert(schema.remoteMcps).values(record).run();
     return c.json({ remoteMcp: record }, 201);
+  });
+  app.patch('/api/tools/remote-mcps/:id', async (c) => {
+    const id = c.req.param('id');
+    const body = await c.req.json();
+    const existing = db.select().from(schema.remoteMcps).where(eq(schema.remoteMcps.id, id)).get();
+    if (!existing) return c.json({ error: 'Remote MCP not found' }, 404);
+    const updated = {
+      ...existing,
+      ...(body.name !== undefined ? { name: String(body.name) } : {}),
+      ...(body.url !== undefined ? { url: String(body.url) } : {}),
+      ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+    };
+    db.update(schema.remoteMcps).set(updated).where(eq(schema.remoteMcps.id, id)).run();
+    return c.json({ remoteMcp: updated });
   });
   app.delete('/api/tools/remote-mcps/:id', (c) => {
     db.delete(schema.remoteMcps).where(eq(schema.remoteMcps.id, c.req.param('id'))).run();

@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
-import { encryptSecret } from './secrets';
+import { encryptSecret, decryptSecret } from './secrets';
+import { obsidianPlugin } from './starter-plugins/obsidian';
+import { smartHomePlugin } from './starter-plugins/smart-home';
 import type { ConnectorToolTransport } from './remote-mcp';
 
 export interface ToolDefinition { name: string; description?: string; inputSchema: Record<string, unknown> }
@@ -20,6 +22,22 @@ export class PluginHost implements ConnectorToolTransport {
       else if (manifest.config?.includes(name)) config[name] = value;
       else throw new Error(`Unknown configuration field: ${name}`);
     }
+    for (const field of [...(manifest.config ?? []), ...(manifest.secrets ?? [])]) {
+      if (typeof values[field] !== 'string' || !values[field]!.trim()) throw new Error(`Missing configuration field: ${field}`);
+    }
+    let plugin: Plugin;
+    if (id === 'obsidian') plugin = obsidianPlugin(config.vaultPath!);
+    else if (id === 'smart-home') {
+      const endpoint = new URL(config.endpoint!);
+      if (!['http:', 'https:'].includes(endpoint.protocol)) throw new Error('Invalid endpoint');
+      const request = async (path: string, init?: RequestInit) => {
+        const response = await fetch(new URL(path, endpoint), { ...init, headers: { authorization: `Bearer ${decryptSecret(secrets.token!, key)}`, 'content-type': 'application/json' } });
+        if (!response.ok) throw new Error(`Smart home HTTP ${response.status}`);
+        return response.json();
+      };
+      plugin = smartHomePlugin({ listDevices: () => request('/api/states'), setDeviceState: (deviceId, state) => request(`/api/states/${encodeURIComponent(deviceId)}`, { method: 'POST', body: JSON.stringify({ state }) }) });
+    } else throw new Error('Unsupported plugin');
+    this.plugins.set(id, plugin);
     this.configurations.set(id, { config, secrets });
   }
   private plugins = new Map<string, Plugin>();

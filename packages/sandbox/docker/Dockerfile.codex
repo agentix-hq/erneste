@@ -1,0 +1,3 @@
+FROM erneste-base:latest
+RUN npm install -g @openai/codex @zed-industries/codex-acp
+ENTRYPOINT ["codex-acp"]

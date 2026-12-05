@@ -3,6 +3,7 @@ export interface AcpTransport {
   write(line: string): void;
   onLine(callback: (line: string) => void): void;
   close?(): void;
+  onExit?(callback: (error: Error) => void): void;
 }
 export class MockAcpTransport implements AcpTransport {
   private listener: (line: string) => void = () => {};
@@ -21,13 +22,19 @@ export class MockAcpTransport implements AcpTransport {
 export class SubprocessAcpTransport implements AcpTransport {
   private listener: (line: string) => void = () => {};
   private process: ReturnType<typeof Bun.spawn>;
+  private exitListener?: (error: Error) => void;
+  private exitError?: Error;
   constructor(command: string[]) {
     this.process = Bun.spawn(command, {
       stdin: "pipe",
       stdout: "pipe",
       stderr: "inherit",
     });
-    void this.read();
+    void this.read().catch(() => {});
+    void this.process.exited.then((code) => {
+      this.exitError = new Error(`ACP subprocess exited with code ${code}`);
+      this.exitListener?.(this.exitError);
+    });
   }
   private async read() {
     const reader = (
@@ -47,7 +54,12 @@ export class SubprocessAcpTransport implements AcpTransport {
       }
     }
   }
+  onExit(callback: (error: Error) => void) {
+    this.exitListener = callback;
+    if (this.exitError) callback(this.exitError);
+  }
   write(line: string) {
+    if (this.exitError) throw this.exitError;
     (this.process.stdin as Bun.FileSink).write(line + "\n");
     (this.process.stdin as Bun.FileSink).flush();
   }
@@ -58,8 +70,14 @@ export class SubprocessAcpTransport implements AcpTransport {
     this.process.kill();
   }
 }
+export class DockerExecAcpTransport extends SubprocessAcpTransport {
+  constructor(containerName: string, command: string[]) {
+    super(["docker", "exec", "-i", containerName, ...command]);
+  }
+}
 export class AcpClient {
   private nextId = 0;
+  private exitError?: Error;
   private pending = new Map<
     number,
     { resolve: (v: any) => void; reject: (e: Error) => void }
@@ -67,6 +85,11 @@ export class AcpClient {
   private streams = new Map<string, (event: StreamEvent) => void>();
   constructor(private transport: AcpTransport) {
     transport.onLine((line) => this.receive(line));
+    transport.onExit?.((error) => {
+      this.exitError = error;
+      for (const request of this.pending.values()) request.reject(error);
+      this.pending.clear();
+    });
   }
   private receive(line: string) {
     let msg: any;
@@ -104,6 +127,7 @@ export class AcpClient {
     }
   }
   request(method: string, params: unknown): Promise<any> {
+    if (this.exitError) return Promise.reject(this.exitError);
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });

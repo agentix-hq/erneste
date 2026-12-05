@@ -1,0 +1,7 @@
+FROM oven/bun:1-debian
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl dbus gnome-keyring nodejs npm && rm -rf /var/lib/apt/lists/*
+ARG HTTP_PROXY
+ARG HTTPS_PROXY
+ENV HTTP_PROXY=${HTTP_PROXY} HTTPS_PROXY=${HTTPS_PROXY}
+RUN mkdir -p /agents /home/agent
+WORKDIR /agents
