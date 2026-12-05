@@ -1,0 +1,293 @@
+import { Database } from 'bun:sqlite';
+import { drizzle } from 'drizzle-orm/bun-sqlite';
+import * as schema from './schema';
+
+const BOOTSTRAP_SQL = `
+CREATE TABLE IF NOT EXISTS user (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  email_verified INTEGER NOT NULL DEFAULT 0,
+  image TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS session (
+  id TEXT PRIMARY KEY,
+  expires_at INTEGER NOT NULL,
+  token TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  ip_address TEXT,
+  user_agent TEXT,
+  user_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS account (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  access_token TEXT,
+  refresh_token TEXT,
+  id_token TEXT,
+  access_token_expires_at INTEGER,
+  refresh_token_expires_at INTEGER,
+  scope TEXT,
+  password TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS verification (
+  id TEXT PRIMARY KEY,
+  identifier TEXT NOT NULL,
+  value TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER,
+  updated_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS agent_profiles (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  hat_color TEXT NOT NULL DEFAULT '#d9622b',
+  hat_glyph TEXT NOT NULL DEFAULT 'search',
+  default_harness TEXT NOT NULL DEFAULT 'antigravity',
+  default_model TEXT NOT NULL DEFAULT 'gemini-4-neon',
+  context_tier TEXT NOT NULL DEFAULT 'full',
+  instructions TEXT NOT NULL DEFAULT '',
+  pinned INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chat_sessions (
+  id TEXT PRIMARY KEY,
+  agent_profile_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  harness TEXT NOT NULL DEFAULT 'antigravity',
+  model TEXT NOT NULL DEFAULT 'gemini-4-neon',
+  thinking_level TEXT NOT NULL DEFAULT 'Low',
+  context_tier TEXT NOT NULL DEFAULT 'full',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  content TEXT NOT NULL,
+  tool_calls_json TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS permission_rules (
+  id TEXT PRIMARY KEY,
+  agent_profile_id TEXT NOT NULL,
+  tool_pattern TEXT NOT NULL,
+  action TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS approval_requests (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  agent_profile_id TEXT NOT NULL,
+  tool_name TEXT NOT NULL,
+  args_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id TEXT PRIMARY KEY,
+  agent_profile_id TEXT NOT NULL,
+  session_id TEXT,
+  tool_name TEXT NOT NULL,
+  decision TEXT NOT NULL,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS remote_mcps (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  url TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plugins (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  config_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS web_search_providers (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  endpoint TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS connectors (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'offline',
+  exposed_tools_json TEXT NOT NULL DEFAULT '[]',
+  last_seen_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bearer_tokens (
+  id TEXT PRIMARY KEY,
+  agent_profile_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  token_prefix TEXT NOT NULL,
+  token_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+`;
+
+export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite') {
+  const sqlite = new Database(dbPath, { create: true });
+  sqlite.exec(BOOTSTRAP_SQL);
+  const db = drizzle(sqlite, { schema });
+  seedDefaults(db);
+  return db;
+}
+
+export type ErnesteDb = ReturnType<typeof createDb>;
+
+function seedDefaults(db: ReturnType<typeof drizzle<typeof schema>>) {
+  const existing = db.select().from(schema.agentProfiles).all();
+  if (existing.length > 0) return;
+
+  const now = new Date().toISOString();
+  db.insert(schema.agentProfiles)
+    .values([
+      {
+        id: 'agent-research',
+        name: 'Research',
+        hatColor: '#d9622b',
+        hatGlyph: 'search',
+        defaultHarness: 'antigravity',
+        defaultModel: 'gemini-4-neon',
+        contextTier: 'full',
+        instructions: 'Use web_search for technical discovery and cite sources concisely.',
+        pinned: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'agent-smart-home',
+        name: 'Smart Home',
+        hatColor: '#2f855a',
+        hatGlyph: 'home',
+        defaultHarness: 'opencode',
+        defaultModel: 'opencode/deepseek-v4.1-flash-free',
+        contextTier: 'standard',
+        instructions: 'Confirm state changes before modifying physical devices.',
+        pinned: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'agent-kb',
+        name: 'Knowledge Base',
+        hatColor: '#3182ce',
+        hatGlyph: 'book',
+        defaultHarness: 'codex',
+        defaultModel: 'gpt-6.1-terra',
+        contextTier: 'compact',
+        instructions: 'Keep notes structured in Markdown with clear headings.',
+        pinned: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ])
+    .run();
+
+  db.insert(schema.permissionRules)
+    .values([
+      { id: 'rule-1', agentProfileId: 'agent-research', toolPattern: 'web_search', action: 'allow', createdAt: now },
+      { id: 'rule-2', agentProfileId: 'agent-research', toolPattern: 'obsidian.*', action: 'ask', createdAt: now },
+      { id: 'rule-3', agentProfileId: 'agent-smart-home', toolPattern: 'smart_home.list_devices', action: 'allow', createdAt: now },
+      { id: 'rule-4', agentProfileId: 'agent-smart-home', toolPattern: 'smart_home.set_device_state', action: 'ask', createdAt: now },
+    ])
+    .run();
+
+  db.insert(schema.chatSessions)
+    .values([
+      {
+        id: 'session-firecrawl-exa',
+        agentProfileId: 'agent-research',
+        title: 'Compare Firecrawl vs Exa MCP',
+        harness: 'antigravity',
+        model: 'gemini-4-neon',
+        thinkingLevel: 'Low',
+        contextTier: 'full',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ])
+    .run();
+
+  db.insert(schema.messages)
+    .values([
+      {
+        id: 'msg-1',
+        sessionId: 'session-firecrawl-exa',
+        role: 'user',
+        content: 'Compare Firecrawl free MCP and Exa free MCP for our Erneste web_search provider, then append the summary to my Obsidian Erneste note.',
+        createdAt: now,
+      },
+      {
+        id: 'msg-2',
+        sessionId: 'session-firecrawl-exa',
+        role: 'assistant',
+        content:
+          'Both complement SearXNG well inside Erneste’s provider-agnostic `web_search` facade:\n- **Exa free MCP** excels at semantic/neural discovery and finding high-signal technical docs.\n- **Firecrawl free MCP** excels at clean Markdown extraction and scraping JS-heavy pages.',
+        toolCallsJson: JSON.stringify([
+          {
+            id: 'tc-1',
+            toolName: 'web_search',
+            permission: 'allow',
+            provider: 'SearXNG',
+            summary: '4 results · 340ms',
+          },
+        ]),
+        createdAt: now,
+      },
+    ])
+    .run();
+
+  db.insert(schema.approvalRequests)
+    .values([
+      {
+        id: 'appr-1',
+        sessionId: 'session-firecrawl-exa',
+        agentProfileId: 'agent-research',
+        toolName: 'execute -> obsidian.append_note',
+        argsJson: JSON.stringify({
+          path: 'Projects/Erneste.md',
+          section: 'Web Search',
+          content: '## Search Providers...',
+        }),
+        status: 'pending',
+        expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+        createdAt: now,
+      },
+    ])
+    .run();
+
+  db.insert(schema.plugins)
+    .values([
+      { id: 'plugin-obsidian', name: 'obsidian', enabled: true, configJson: JSON.stringify({ vaultPath: '/notes' }), createdAt: now },
+      { id: 'plugin-smart-home', name: 'smart-home', enabled: true, configJson: JSON.stringify({ hubUrl: 'http://homeassistant.local:8123' }), createdAt: now },
+    ])
+    .run();
+
+  db.insert(schema.webSearchProviders)
+    .values([
+      { id: 'ws-searxng', kind: 'searxng', name: 'SearXNG (Self-Hosted)', endpoint: 'http://searxng.home.lab', active: true, createdAt: now },
+      { id: 'ws-firecrawl', kind: 'firecrawl', name: 'Firecrawl Free MCP', endpoint: 'https://mcp.firecrawl.dev', active: false, createdAt: now },
+      { id: 'ws-exa', kind: 'exa', name: 'Exa Free MCP', endpoint: 'https://mcp.exa.ai', active: false, createdAt: now },
+    ])
+    .run();
+}

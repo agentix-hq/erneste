@@ -1,0 +1,52 @@
+import type { StreamEvent } from './types';
+export interface Transport { write(line: string): void; onLine(callback: (line: string) => void): void; close?(): void }
+export class MockTransport implements Transport {
+ private listener: (line: string) => void = () => {};
+ constructor(private handler: (message: any, respond: (message: any) => void) => void) {}
+ write(line: string) { this.handler(JSON.parse(line), message => this.listener(JSON.stringify(message))); }
+ onLine(callback: (line: string) => void) { this.listener = callback; }
+}
+export class StdioTransport implements Transport {
+ private listener: (line: string) => void = () => {};
+ private process: ReturnType<typeof Bun.spawn>;
+ constructor(command: string[]) {
+  this.process = Bun.spawn(command, { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
+  void this.read();
+ }
+ private async read() {
+  const reader = (this.process.stdout as ReadableStream<Uint8Array>).getReader(); const decoder = new TextDecoder(); let buffer = '';
+  while (true) { const {value, done} = await reader.read(); if (done) break; buffer += decoder.decode(value, {stream:true}); let i: number; while ((i = buffer.indexOf('\n')) >= 0) { const line = buffer.slice(0,i); buffer = buffer.slice(i+1); if (line.trim()) this.listener(line); } }
+ }
+ write(line: string) { (this.process.stdin as Bun.FileSink).write(line + '\n'); (this.process.stdin as Bun.FileSink).flush(); }
+ onLine(callback: (line: string) => void) { this.listener = callback; }
+ close() { this.process.kill(); }
+}
+export class AcpClient {
+ private nextId = 0; private pending = new Map<number, {resolve: (v:any)=>void; reject:(e:Error)=>void}>();
+ private streams = new Map<string, (event: StreamEvent)=>void>();
+ constructor(private transport: Transport) { transport.onLine(line => this.receive(line)); }
+ private receive(line: string) {
+  let msg: any; try { msg = JSON.parse(line); } catch { return; }
+  if (typeof msg.id === 'number' && !msg.method) { const p = this.pending.get(msg.id); if (!p) return; this.pending.delete(msg.id); msg.error ? p.reject(new Error(msg.error.message)) : p.resolve(msg.result); return; }
+  if (msg.method !== 'session/update') return;
+  const update = msg.params?.update; const emit = this.streams.get(msg.params?.sessionId); if (!emit || !update) return;
+  switch(update.sessionUpdate) {
+   case 'agent_message_chunk': emit({type:'text_delta', text:update.content?.text ?? ''}); break;
+   case 'agent_thought_chunk': emit({type:'thinking_delta', text:update.content?.text ?? ''}); break;
+   case 'tool_call': emit({type:'tool_call_start', id:update.toolCallId, data:update}); break;
+   case 'tool_call_update': emit({type:'tool_call_result', id:update.toolCallId, data:update}); break;
+  }
+ }
+ request(method: string, params: unknown): Promise<any> { const id = ++this.nextId; return new Promise((resolve,reject) => { this.pending.set(id,{resolve,reject}); try { this.transport.write(JSON.stringify({jsonrpc:'2.0',id,method,params})); } catch (e) { this.pending.delete(id); reject(e); } }); }
+ initialize() { return this.request('initialize', {protocolVersion:1, clientCapabilities:{}}); }
+ async startSession(cwd: string) { const result = await this.request('session/new',{cwd,mcpServers:[]}); return result.sessionId as string; }
+ async cancel(sessionId: string) { this.transport.write(JSON.stringify({jsonrpc:'2.0',method:'session/cancel',params:{sessionId}})); }
+ async *prompt(sessionId: string, text: string): AsyncIterable<StreamEvent> {
+  if (this.streams.has(sessionId)) throw new Error('Session already has an active prompt');
+  const queue: StreamEvent[] = []; let wake: (()=>void)|undefined; let finished = false;
+  const emit = (event: StreamEvent) => { queue.push(event); wake?.(); };
+  this.streams.set(sessionId,emit);
+  void this.request('session/prompt',{sessionId,prompt:[{type:'text',text}]}).then(result => emit({type:'done',reason:result?.stopReason}), error => emit({type:'error',message:String(error.message ?? error)})).finally(() => {finished=true; wake?.();});
+  try { while (!finished || queue.length) { if (queue.length) yield queue.shift()!; else await new Promise<void>(resolve => {wake=resolve;}); wake=undefined; } } finally { this.streams.delete(sessionId); }
+ }
+}

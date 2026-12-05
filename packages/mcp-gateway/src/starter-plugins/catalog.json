@@ -1,0 +1,1 @@
+[{"id":"obsidian","name":"Obsidian","config":["vaultPath"],"secrets":[]},{"id":"smart-home","name":"Smart Home","config":["endpoint"],"secrets":["token"]}]

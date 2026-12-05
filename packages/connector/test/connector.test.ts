@@ -1,0 +1,11 @@
+import { test, expect } from 'bun:test';
+import { ConnectorDaemon, ConnectorHub } from '../src';
+const wait = async (predicate: () => boolean) => { const end = Date.now() + 3000; while (!predicate()) { if (Date.now() > end) throw new Error('Timed out'); await Bun.sleep(10); } };
+test('authenticates, syncs, invokes, heartbeats and reconnects', async () => {
+ const hub = new ConnectorHub(token => token === 'secret' ? 'id' : null, 1000);
+ const sockets = new Set<any>();
+ const server = Bun.serve({ port: 0, fetch(req, server) { if (server.upgrade(req)) return; return new Response('upgrade required'); }, websocket: { open(ws) { sockets.add(ws); }, message(ws, msg) { void hub.message(ws, msg); }, close(ws) { sockets.delete(ws); hub.close(ws); } } });
+ const daemon = new ConnectorDaemon({ url: `ws://localhost:${server.port}/api/connector/ws`, token: 'secret', name: 'test', heartbeatMs: 20, reconnectMinMs: 20 });
+ try { daemon.registerHandler('local', { name: 'echo' }, args => args); daemon.start(); await wait(() => hub.connectors[0]?.servers.length === 1); expect(await hub.invokeTool('id', 'local', 'echo', { x: 1 })).toEqual({ x: 1 }); const last = hub.connectors[0]!.lastSeen; await wait(() => hub.connectors[0]!.lastSeen > last); for (const ws of sockets) ws.close(); await wait(() => hub.connectors.length === 0); await wait(() => hub.connectors[0]?.servers.length === 1); expect(await hub.invokeTool('id', 'local', 'echo', 2)).toBe(2); } finally { daemon.stop(); server.stop(true); }
+});
+test('rejects invalid authentication', async () => { const hub = new ConnectorHub(() => null); const sent: any[] = []; let closed = false; const socket = { send: (data: string) => sent.push(JSON.parse(data)), close: () => { closed = true; } }; await hub.message(socket, JSON.stringify({ type: 'auth', token: 'bad', machineName: 'x', version: '1' })); expect(sent[0].type).toBe('auth_error'); expect(closed).toBe(true); expect(hub.connectors).toHaveLength(0); });

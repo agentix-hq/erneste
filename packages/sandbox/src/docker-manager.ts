@@ -1,0 +1,18 @@
+export type Harness = 'opencode' | 'antigravity' | 'codex' | 'fx';
+export interface CommandResult { exitCode: number; stdout: string; stderr: string }
+export interface CommandRunner { run(args: string[]): Promise<CommandResult> }
+export const defaultRunner: CommandRunner = { async run(args) { const p = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe' }); const [stdout, stderr, exitCode] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]); return { stdout, stderr, exitCode }; } };
+export class DockerManager {
+  private activity = new Map<Harness, number>(); private timer?: ReturnType<typeof setInterval>;
+  constructor(private options: { runner?: CommandRunner; proxyUrl: string; mcpUrl: string; images: Record<Harness, string>; idleTimeoutMs?: number }) {}
+  private get runner() { return this.options.runner ?? defaultRunner; }
+  private async docker(...args: string[]) { const r = await this.runner.run(['docker', ...args]); if (r.exitCode) throw new Error(r.stderr || `docker ${args[0]} failed`); return r.stdout.trim(); }
+  async ensureNetwork() { const r = await this.runner.run(['docker', 'network', 'inspect', 'erneste-internal']); if (r.exitCode) await this.docker('network', 'create', '--internal', 'erneste-internal'); else { const info = JSON.parse(r.stdout); if (!info[0]?.Internal) throw new Error('erneste-internal is not internal'); } }
+  async startInstance(harness: Harness, agentId: string, workspace: string) { if (!/^[a-zA-Z0-9_-]+$/.test(agentId)) throw new Error('Invalid agent ID'); await this.ensureNetwork(); const name = `erneste-${harness}`; await this.docker('run', '-d', '--name', name, '--network', 'erneste-internal', '-v', `erneste-auth-${harness}:/home/agent`, '-v', `${workspace}:/agents/${agentId}`, '-w', `/agents/${agentId}`, '-e', `HTTP_PROXY=${this.options.proxyUrl}`, '-e', `HTTPS_PROXY=${this.options.proxyUrl}`, '-e', `ERNESTE_MCP_URL=${this.options.mcpUrl}`, this.options.images[harness]); this.touch(harness); return name; }
+  async stopInstance(harness: Harness) { await this.docker('rm', '-f', `erneste-${harness}`); this.activity.delete(harness); }
+  async getStatus(harness: Harness) { const r = await this.runner.run(['docker', 'inspect', '--format', '{{.State.Status}}', `erneste-${harness}`]); return r.exitCode ? 'missing' : r.stdout.trim(); }
+  touch(harness: Harness) { this.activity.set(harness, Date.now()); }
+  startReaper(intervalMs = 60000) { if (!this.timer) this.timer = setInterval(() => { void this.reapIdle().catch(console.error); }, intervalMs); }
+  stopReaper() { if (this.timer) clearInterval(this.timer); this.timer = undefined; }
+  async reapIdle() { for (const [harness, last] of this.activity) if (Date.now() - last >= (this.options.idleTimeoutMs ?? 900000)) await this.stopInstance(harness); }
+}

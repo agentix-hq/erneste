@@ -1,0 +1,157 @@
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+
+// Better Auth tables
+export const user = sqliteTable('user', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  email: text('email').notNull().unique(),
+  emailVerified: integer('email_verified', { mode: 'boolean' }).notNull().default(false),
+  image: text('image'),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
+});
+
+export const session = sqliteTable('session', {
+  id: text('id').primaryKey(),
+  expiresAt: integer('expires_at', { mode: 'timestamp' }).notNull(),
+  token: text('token').notNull().unique(),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
+  ipAddress: text('ip_address'),
+  userAgent: text('user_agent'),
+  userId: text('user_id').notNull(),
+});
+
+export const account = sqliteTable('account', {
+  id: text('id').primaryKey(),
+  accountId: text('account_id').notNull(),
+  providerId: text('provider_id').notNull(),
+  userId: text('user_id').notNull(),
+  accessToken: text('access_token'),
+  refreshToken: text('refresh_token'),
+  idToken: text('id_token'),
+  accessTokenExpiresAt: integer('access_token_expires_at', { mode: 'timestamp' }),
+  refreshTokenExpiresAt: integer('refresh_token_expires_at', { mode: 'timestamp' }),
+  scope: text('scope'),
+  password: text('password'),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
+});
+
+export const verification = sqliteTable('verification', {
+  id: text('id').primaryKey(),
+  identifier: text('identifier').notNull(),
+  value: text('value').notNull(),
+  expiresAt: integer('expires_at', { mode: 'timestamp' }).notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp' }),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }),
+});
+
+// Erneste domain tables
+export const agentProfiles = sqliteTable('agent_profiles', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  hatColor: text('hat_color').notNull().default('#d9622b'),
+  hatGlyph: text('hat_glyph').notNull().default('search'),
+  defaultHarness: text('default_harness').notNull().default('antigravity'),
+  defaultModel: text('default_model').notNull().default('gemini-4-neon'),
+  contextTier: text('context_tier').notNull().default('full'),
+  instructions: text('instructions').notNull().default(''),
+  pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const chatSessions = sqliteTable('chat_sessions', {
+  id: text('id').primaryKey(),
+  agentProfileId: text('agent_profile_id').notNull(),
+  title: text('title').notNull(),
+  harness: text('harness').notNull().default('antigravity'),
+  model: text('model').notNull().default('gemini-4-neon'),
+  thinkingLevel: text('thinking_level').notNull().default('Low'),
+  contextTier: text('context_tier').notNull().default('full'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const messages = sqliteTable('messages', {
+  id: text('id').primaryKey(),
+  sessionId: text('session_id').notNull(),
+  role: text('role').notNull(),
+  content: text('content').notNull(),
+  toolCallsJson: text('tool_calls_json'),
+  createdAt: text('created_at').notNull(),
+});
+
+export const permissionRules = sqliteTable('permission_rules', {
+  id: text('id').primaryKey(),
+  agentProfileId: text('agent_profile_id').notNull(),
+  toolPattern: text('tool_pattern').notNull(),
+  action: text('action').notNull(),
+  createdAt: text('created_at').notNull(),
+});
+
+export const approvalRequests = sqliteTable('approval_requests', {
+  id: text('id').primaryKey(),
+  sessionId: text('session_id').notNull(),
+  agentProfileId: text('agent_profile_id').notNull(),
+  toolName: text('tool_name').notNull(),
+  argsJson: text('args_json').notNull(),
+  status: text('status').notNull().default('pending'),
+  expiresAt: text('expires_at').notNull(),
+  createdAt: text('created_at').notNull(),
+});
+
+export const auditLogs = sqliteTable('audit_logs', {
+  id: text('id').primaryKey(),
+  agentProfileId: text('agent_profile_id').notNull(),
+  sessionId: text('session_id'),
+  toolName: text('tool_name').notNull(),
+  decision: text('decision').notNull(),
+  latencyMs: integer('latency_ms').notNull().default(0),
+  createdAt: text('created_at').notNull(),
+});
+
+export const remoteMcps = sqliteTable('remote_mcps', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  url: text('url').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  createdAt: text('created_at').notNull(),
+});
+
+export const plugins = sqliteTable('plugins', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  configJson: text('config_json').notNull().default('{}'),
+  createdAt: text('created_at').notNull(),
+});
+
+export const webSearchProviders = sqliteTable('web_search_providers', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(),
+  name: text('name').notNull(),
+  endpoint: text('endpoint').notNull().default(''),
+  active: integer('active', { mode: 'boolean' }).notNull().default(false),
+  createdAt: text('created_at').notNull(),
+});
+
+export const connectors = sqliteTable('connectors', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  tokenHash: text('token_hash').notNull(),
+  status: text('status').notNull().default('offline'),
+  exposedToolsJson: text('exposed_tools_json').notNull().default('[]'),
+  lastSeenAt: text('last_seen_at'),
+  createdAt: text('created_at').notNull(),
+});
+
+export const bearerTokens = sqliteTable('bearer_tokens', {
+  id: text('id').primaryKey(),
+  agentProfileId: text('agent_profile_id').notNull(),
+  label: text('label').notNull(),
+  tokenPrefix: text('token_prefix').notNull(),
+  tokenHash: text('token_hash').notNull(),
+  createdAt: text('created_at').notNull(),
+});

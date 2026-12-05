@@ -1,0 +1,7 @@
+{
+  "name": "erneste",
+  "private": true,
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": { "dev": "bun --filter @erneste/server dev", "build": "bun --filter '*' build", "test": "bun test", "typecheck": "tsc --noEmit" },
+  "devDependencies": { "@types/bun": "latest", "typescript": "^5.7.0" }
+}

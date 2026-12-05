@@ -1,0 +1,1 @@
+{"name":"@erneste/connector","version":"0.0.0","type":"module","bin":{"erneste-connector":"src/cli.ts"},"exports":"./src/index.ts"}
