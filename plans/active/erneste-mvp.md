@@ -1,8 +1,8 @@
 ---
 title: Erneste MVP Specification
-status: draft
+status: active
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 created: 2026-12-05
 ---
 
