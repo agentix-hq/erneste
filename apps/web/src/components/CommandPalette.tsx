@@ -1,0 +1,8 @@
+import { useEffect,useState } from 'react';
+import { api, type Agent, type Session } from '../lib/api';
+export function CommandPalette({onClose,onAgent,onSession}:{onClose:()=>void;onAgent:(id:string)=>void;onSession:(id:string)=>void}){
+ const [query,setQuery]=useState(''),[items,setItems]=useState<{id:string;label:string;kind:string}[]>([]),[selected,setSelected]=useState(0);
+ useEffect(()=>{let active=true;api<{agents:Agent[];sessions:Session[];tools:{id:string;name:string}[]}>(`/search?q=${encodeURIComponent(query)}`).then(r=>{if(active)setItems([...r.agents.map(a=>({id:a.id,label:a.name,kind:'Agent'})),...r.sessions.map(s=>({id:s.id,label:s.title,kind:'Session'})),...r.tools.map(t=>({id:t.id,label:t.name,kind:'Tool'}))])}).catch(()=>{if(active)setItems([])});return()=>{active=false}},[query]);
+ function choose(i:number){const item=items[i];if(!item)return;if(item.kind==='Agent')onAgent(item.id);if(item.kind==='Session')onSession(item.id);onClose()}
+ return <div className="overlay" onMouseDown={onClose}><div className="modal" onMouseDown={e=>e.stopPropagation()}><div className="searchinput"><input autoFocus placeholder="Search anything..." value={query} onChange={e=>{setQuery(e.target.value);setSelected(0)}} onKeyDown={e=>{if(e.key==='ArrowDown'){e.preventDefault();setSelected(Math.min(selected+1,items.length-1))}if(e.key==='ArrowUp'){e.preventDefault();setSelected(Math.max(0,selected-1))}if(e.key==='Enter')choose(selected)}}/><kbd>ESC</kbd></div><div className="results">{items.map((item,i)=><button key={item.kind+item.id} className={selected===i?'selected':''} onClick={()=>choose(i)}>{item.label}<small>{item.kind}</small></button>)}</div></div></div>;
+}

@@ -4,7 +4,9 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { compactSessionForHandoff, MODEL_CATALOGS } from '@erneste/acp-bridge';
-import { ApprovalManager, handleMcpHttpRequest, McpGateway, PluginHost } from '@erneste/mcp-gateway';
+import { handleMcpHttpRequest, type ApprovalChoice } from '@erneste/mcp-gateway';
+import { buildTurnOnePreamble, type Harness } from '@erneste/sandbox';
+import { createRuntime, type ErnesteRuntime } from './runtime';
 import { createAuth } from './auth';
 import { createDb, type ErnesteDb } from './db';
 import * as schema from './db/schema';
@@ -13,25 +15,13 @@ function hashToken(raw: string): string {
   return createHash('sha256').update(raw).digest('hex');
 }
 
-export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean } = {}) {
+export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime } = {}) {
   const app = new Hono();
   const auth = createAuth(db);
   const requireAuth = options.requireAuth ?? process.env.ERNESTE_ALLOW_UNAUTH_DEV !== '1';
-  const pluginHost = new PluginHost();
-  const approvalManager = new ApprovalManager();
-  const gateway = new McpGateway([pluginHost], approvalManager, { search: async () => [] });
-
-  const sandboxStates: Record<string, { harness: string; status: 'running' | 'stopped'; authStatus: string }> = {
-    antigravity: { harness: 'antigravity', status: 'running', authStatus: 'authenticated' },
-    opencode: { harness: 'opencode', status: 'running', authStatus: 'authenticated' },
-    codex: { harness: 'codex', status: 'stopped', authStatus: 'unauthenticated' },
-    fx: { harness: 'fx', status: 'stopped', authStatus: 'ready' },
-  };
-
-  const sseListeners = new Set<(event: string, data: unknown) => void>();
-  const broadcast = (event: string, data: unknown) => {
-    for (const fn of sseListeners) fn(event, data);
-  };
+  const runtime = options.runtime ?? createRuntime(db);
+  const { broadcast } = runtime;
+  const sseListeners = runtime.listeners;
 
   app.use('*', cors());
 
@@ -42,7 +32,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
 
   // External MCP Gateway (Streamable HTTP authenticated by per-profile Bearer token)
   app.post('/api/mcp', async (c) => {
-    return handleMcpHttpRequest(c.req.raw, gateway, async (token) => {
+    return handleMcpHttpRequest(c.req.raw, runtime.gateway, async (token) => {
       const tokenHash = hashToken(token);
       const found = db.select().from(schema.bearerTokens).where(eq(schema.bearerTokens.tokenHash, tokenHash)).get();
       if (!found) return null;
@@ -231,7 +221,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         id: `msg-${crypto.randomUUID().slice(0, 8)}`,
         sessionId: id,
         role: 'system',
-        content: `Handoff from ${existing.harness} -> ${nextHarness} (${nextTier} tier)`,
+        content: `Handoff from ${existing.harness} -> ${nextHarness} (${nextTier} tier)\n${handoffSummary}`,
         createdAt: new Date().toISOString(),
       };
       db.insert(schema.messages).values(handoffMsg).run();
@@ -266,19 +256,32 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     };
     db.insert(schema.messages).values(userMsg).run();
 
-    const replyText = `[${session.harness} · ${session.model} · ${session.contextTier}] Processed: ${content}`;
-    const assistantMsg = {
-      id: `msg-${crypto.randomUUID().slice(0, 8)}`,
-      sessionId: id,
-      role: 'assistant',
-      content: replyText,
-      createdAt: new Date().toISOString(),
-    };
-    db.insert(schema.messages).values(assistantMsg).run();
-
+    const profile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, session.agentProfileId)).get();
+    const history = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
+    const lastAssistant = history.findLastIndex(m => m.role === 'assistant');
+    const handoff = history.slice(lastAssistant + 1).find(m => m.role === 'system' && m.content.startsWith('Handoff from '));
+    const firstTurn = history.filter(m => m.role === 'user').length === 1;
+    const preamble = firstTurn || handoff ? buildTurnOnePreamble({ agentId: session.agentProfileId, root: runtime.workspace, tier: session.contextTier as 'compact' | 'standard' | 'full', instructions: profile?.instructions ?? '' }) : '';
+    const prompt = [preamble, handoff?.content, content].filter(Boolean).join('\n\n');
     return streamSSE(c, async (stream) => {
-      await stream.writeSSE({ event: 'text_delta', data: JSON.stringify({ delta: replyText }) });
-      await stream.writeSSE({ event: 'done', data: JSON.stringify({ message: assistantMsg }) });
+      let replyText = '';
+      try {
+        const adapter = runtime.adapters.get(session.harness as Harness);
+        if (!adapter) throw new Error('Unknown harness');
+        let active = runtime.harnessSessions.get(id);
+        if (!active || active.harness !== session.harness) { active = { harness: session.harness, id: await adapter.startSession(runtime.workspace) }; runtime.harnessSessions.set(id, active); }
+        const harnessSession = active.id;
+        for await (const event of adapter.sendPrompt(harnessSession, prompt)) {
+          if (event.type === 'error') throw new Error(event.message);
+          if (event.type === 'text_delta') replyText += event.text;
+          if (event.type !== 'done') await stream.writeSSE({ event: event.type, data: JSON.stringify(event.type === 'text_delta' ? { delta: event.text } : event) });
+        }
+        const assistantMsg = { id: `msg-${crypto.randomUUID()}`, sessionId: id, role: 'assistant', content: replyText, createdAt: new Date().toISOString() };
+        db.insert(schema.messages).values(assistantMsg).run();
+        await stream.writeSSE({ event: 'done', data: JSON.stringify({ message: assistantMsg }) });
+      } catch (error) {
+        await stream.writeSSE({ event: 'error', data: JSON.stringify({ error: String(error) }) });
+      }
     });
   });
 
@@ -298,6 +301,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     const existing = db.select().from(schema.approvalRequests).where(eq(schema.approvalRequests.id, id)).get();
     if (!existing) return c.json({ error: 'Approval request not found' }, 404);
 
+    const resolved = runtime.approvalManager.decide(id, decision as ApprovalChoice);
     db.update(schema.approvalRequests).set({ status: decision }).where(eq(schema.approvalRequests.id, id)).run();
     db.insert(schema.auditLogs)
       .values({
@@ -311,7 +315,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       })
       .run();
 
-    broadcast('approval:resolved', { id, status: decision });
+    if (!resolved) broadcast('approval:resolved', { id, status: decision });
     return c.json({ approval: { ...existing, status: decision } });
   });
 
@@ -372,7 +376,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
 
   // Connectors
   app.get('/api/connectors', (c) => {
-    const list = db.select().from(schema.connectors).all().map(({ tokenHash: _, ...rest }) => rest);
+    const list = db.select().from(schema.connectors).all().map(({ tokenHash: _, ...rest }) => { const live = runtime.connectorHub.connectors.find(c => c.id === rest.id); return { ...rest, status: live ? 'online' : 'offline', exposedToolsJson: JSON.stringify(live?.servers.flatMap(s => s.tools) ?? []), lastSeenAt: live ? new Date(live.lastSeen).toISOString() : rest.lastSeenAt }; });
     return c.json({ connectors: list });
   });
 
@@ -399,45 +403,24 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   });
 
   // Sandboxes & Harness Login
-  app.get('/api/sandboxes', (c) => {
-    const harnesses = Object.values(sandboxStates).map((s) => ({
-      ...s,
-      models: MODEL_CATALOGS[s.harness as keyof typeof MODEL_CATALOGS] ?? [],
-    }));
-    return c.json({ sandboxes: harnesses });
+  const validHarness = (value: string): value is Harness => ['opencode', 'antigravity', 'codex', 'fx'].includes(value);
+  app.get('/api/sandboxes', async (c) => {
+    const statuses = await runtime.dockerManager.listStatuses();
+    return c.json({ sandboxes: Object.entries(statuses).map(([harness, status]) => ({ harness, status, models: MODEL_CATALOGS[harness as Harness] })) });
   });
-
-  app.post('/api/sandboxes/:harness/start', (c) => {
-    const harness = c.req.param('harness');
-    if (!sandboxStates[harness]) return c.json({ error: 'Unknown harness' }, 404);
-    sandboxStates[harness].status = 'running';
-    broadcast('sandbox:status', sandboxStates[harness]);
-    return c.json({ sandbox: sandboxStates[harness] });
+  app.post('/api/sandboxes/:harness/start', async (c) => {
+    const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 404);
+    const body = await c.req.json().catch(() => ({}));
+    const name = await runtime.dockerManager.startInstance(harness, String(body.agentId ?? 'default'), runtime.workspace);
+    broadcast('sandbox:status', { harness, status: 'running' }); return c.json({ sandbox: { harness, status: 'running', name } });
   });
-
-  app.post('/api/sandboxes/:harness/stop', (c) => {
-    const harness = c.req.param('harness');
-    if (!sandboxStates[harness]) return c.json({ error: 'Unknown harness' }, 404);
-    sandboxStates[harness].status = 'stopped';
-    broadcast('sandbox:status', sandboxStates[harness]);
-    return c.json({ sandbox: sandboxStates[harness] });
+  app.post('/api/sandboxes/:harness/stop', async (c) => {
+    const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 404);
+    await runtime.dockerManager.stopInstance(harness); broadcast('sandbox:status', { harness, status: 'stopped' }); return c.json({ sandbox: { harness, status: 'stopped' } });
   });
-
-  app.post('/api/sandboxes/:harness/login', (c) => {
-    const harness = c.req.param('harness');
-    if (!sandboxStates[harness]) return c.json({ error: 'Unknown harness' }, 404);
-    const loginCommands: Record<string, string> = {
-      antigravity: 'agy auth login --no-browser',
-      codex: 'codex login',
-      opencode: 'opencode auth login',
-      fx: 'env FX_API_KEY=<key>',
-    };
-    sandboxStates[harness].authStatus = 'login_initiated';
-    return c.json({
-      harness,
-      command: loginCommands[harness] ?? `${harness} login`,
-      status: 'login_initiated',
-    });
+  app.post('/api/sandboxes/:harness/login', async (c) => {
+    const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 404);
+    const body = await c.req.json().catch(() => ({})); const result = await runtime.harnessAuth.login(harness, body.apiKey); return c.json({ harness, ...result });
   });
 
   // External MCP Gateway Bearer Tokens

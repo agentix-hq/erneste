@@ -1,17 +1,197 @@
-import { test, expect } from 'bun:test';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
-import { EgressProxy, generateIdentityLayer, DockerManager } from '../src';
+import { test, expect } from "bun:test";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { EgressProxy, generateIdentityLayer, DockerManager } from "../src";
 
-test('proxy allows gateway and rejects other hosts', async () => {
- const upstream = Bun.serve({port: 0, fetch: () => new Response('ok')});
- const proxy = new EgressProxy({allowedDomains: [], gateway: {host:'127.0.0.1', port:upstream.port!}}); const port = await proxy.start();
- try { const allowed = await fetch(`http://127.0.0.1:${upstream.port}/`, {proxy:`http://127.0.0.1:${port}`}); expect(await allowed.text()).toBe('ok'); const blocked = await fetch('http://example.com/', {proxy:`http://127.0.0.1:${port}`}); expect(blocked.status).toBe(403); } finally { await proxy.stop(); upstream.stop(); }
+test("proxy allows gateway and rejects other hosts", async () => {
+  const upstream = Bun.serve({ port: 0, fetch: () => new Response("ok") });
+  const proxy = new EgressProxy({
+    allowedDomains: [],
+    gateway: { host: "127.0.0.1", port: upstream.port! },
+  });
+  const port = await proxy.start();
+  try {
+    const allowed = await fetch(`http://127.0.0.1:${upstream.port}/`, {
+      proxy: `http://127.0.0.1:${port}`,
+    });
+    expect(await allowed.text()).toBe("ok");
+    const blocked = await fetch("http://example.com/", {
+      proxy: `http://127.0.0.1:${port}`,
+    });
+    expect(blocked.status).toBe(403);
+  } finally {
+    await proxy.stop();
+    upstream.stop();
+  }
 });
-test('identity tiers filter hints and skills', async () => {
- const root = await mkdtemp(join(process.cwd(), 'packages/sandbox/test/identity-'));
- try { for (const tier of ['compact','standard','full'] as const) { const path = await generateIdentityLayer({root, agentId:tier, tier, instructions:'base', conciseHints:'concise', detailedHints:'detail', skills:[{name:'core',content:'core'}, {name:'extra',content:'extra',tier:'full'}]}); const text = await readFile(join(path,'AGENTS.md'),'utf8'); expect(text.includes('concise')).toBe(tier !== 'compact'); expect(text.includes('detail')).toBe(tier === 'full'); expect((await readdir(join(path,'.skills'))).length).toBe(tier === 'compact' ? 0 : tier === 'standard' ? 1 : 2); } } finally { await rm(root,{recursive:true,force:true}); }
+test("identity tiers filter hints and skills", async () => {
+  const root = await mkdtemp(
+    join(process.cwd(), "packages/sandbox/test/identity-"),
+  );
+  try {
+    for (const tier of ["compact", "standard", "full"] as const) {
+      const path = await generateIdentityLayer({
+        root,
+        agentId: tier,
+        tier,
+        instructions: "base",
+        conciseHints: "concise",
+        detailedHints: "detail",
+        skills: [
+          { name: "core", content: "core" },
+          { name: "extra", content: "extra", tier: "full" },
+        ],
+      });
+      const text = await readFile(join(path, "AGENTS.md"), "utf8");
+      expect(text.includes("concise")).toBe(tier !== "compact");
+      expect(text.includes("detail")).toBe(tier === "full");
+      expect((await readdir(join(path, ".skills"))).length).toBe(
+        tier === "compact" ? 0 : tier === "standard" ? 1 : 2,
+      );
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
-test('docker command includes isolation and mounts', async () => {
- const calls: string[][] = []; const runner = { async run(args: string[]) { calls.push(args); return {exitCode: args[1] === 'network' && args[2] === 'inspect' ? 1 : 0, stdout:'', stderr:''}; } }; const manager = new DockerManager({runner,proxyUrl:'http://proxy:8080',mcpUrl:'http://gateway:3000',images:{opencode:'image',codex:'image',antigravity:'image',fx:'image'}}); await manager.startInstance('opencode','agent','/workspace'); expect(calls[1]).toContain('--internal'); expect(calls[2]).toContain('erneste-auth-opencode:/home/agent'); expect(calls[2]).toContain('/workspace:/agents/agent'); expect(calls[2]).toContain('HTTP_PROXY=http://proxy:8080');
+test("docker command includes isolation and mounts", async () => {
+  const calls: string[][] = [];
+  const runner = {
+    async run(args: string[]) {
+      calls.push(args);
+      return {
+        exitCode: args[1] === "network" && args[2] === "inspect" ? 1 : 0,
+        stdout: "",
+        stderr: "",
+      };
+    },
+  };
+  const manager = new DockerManager({
+    runner,
+    proxyUrl: "http://proxy:8080",
+    mcpUrl: "http://gateway:3000",
+    images: {
+      opencode: "image",
+      codex: "image",
+      antigravity: "image",
+      fx: "image",
+    },
+  });
+  await manager.startInstance("opencode", "agent", "/workspace");
+  expect(calls[1]).toContain("--internal");
+  expect(calls[2]).toContain("erneste-auth-opencode:/home/agent");
+  expect(calls[2]).toContain("/workspace:/agents/agent");
+  expect(calls[2]).toContain("HTTP_PROXY=http://proxy:8080");
+});
+
+test("CONNECT tunnels allowed destinations and blocks others", async () => {
+  const net = await import("node:net");
+  const upstream = net.createServer((socket) => socket.pipe(socket));
+  await new Promise<void>((resolve) =>
+    upstream.listen(0, "127.0.0.1", resolve),
+  );
+  const upstreamPort = (upstream.address() as import("node:net").AddressInfo)
+    .port;
+  const blocked: string[] = [];
+  const proxy = new EgressProxy({
+    allowedDomains: [],
+    gateway: { host: "127.0.0.1", port: upstreamPort },
+    onBlocked: (message) => blocked.push(message),
+  });
+  const port = await proxy.start();
+  const connect = (target: string) =>
+    new Promise<string>((resolve, reject) => {
+      const socket = net.connect(port, "127.0.0.1", () =>
+        socket.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`),
+      );
+      socket.once("data", (data) => {
+        resolve(data.toString());
+        socket.destroy();
+      });
+      socket.on("error", reject);
+    });
+  try {
+    expect(await connect(`127.0.0.1:${upstreamPort}`)).toContain(
+      "200 Connection Established",
+    );
+    expect(await connect("example.com:443")).toContain("403 Forbidden");
+    expect(blocked).toHaveLength(1);
+  } finally {
+    await proxy.stop();
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  }
+});
+
+test("idle reaper and native authentication construct container commands", async () => {
+  const { HarnessAuth } = await import("../src");
+  const calls: string[][] = [];
+  const runner = {
+    async run(args: string[]) {
+      calls.push(args);
+      return {
+        exitCode: 0,
+        stdout: args[1] === "network" ? '[{"Internal":true}]' : "running",
+        stderr: "",
+      };
+    },
+  };
+  const manager = new DockerManager({
+    runner,
+    proxyUrl: "http://proxy:8080",
+    mcpUrl: "http://gateway:3000",
+    images: {
+      opencode: "image",
+      codex: "image",
+      antigravity: "image",
+      fx: "image",
+    },
+    idleTimeoutMs: 0,
+  });
+  await manager.startInstance({
+    harness: "codex",
+    agentId: "agent",
+    workspace: "/workspace",
+  });
+  await manager.reapIdle();
+  expect(calls).toContainEqual(["docker", "rm", "-f", "erneste-codex"]);
+  const auth = new HarnessAuth(runner);
+  await auth.login("antigravity");
+  await auth.login("codex");
+  await auth.login("opencode");
+  await auth.login("fx", "test-key");
+  expect(calls).toContainEqual([
+    "docker",
+    "exec",
+    "-i",
+    "erneste-antigravity",
+    "agy",
+    "auth",
+    "login",
+    "--no-browser",
+  ]);
+  expect(calls).toContainEqual([
+    "docker",
+    "exec",
+    "-i",
+    "erneste-codex",
+    "codex",
+    "login",
+  ]);
+  expect(calls).toContainEqual([
+    "docker",
+    "exec",
+    "-i",
+    "erneste-opencode",
+    "opencode",
+    "auth",
+    "login",
+  ]);
+  expect(calls).toContainEqual([
+    "docker",
+    "exec",
+    "-i",
+    "-e",
+    "FX_API_KEY=test-key",
+    "erneste-fx",
+    "fx",
+  ]);
 });

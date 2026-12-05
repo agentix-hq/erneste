@@ -78,5 +78,32 @@ describe('apps/server integration', () => {
     expect(searchRes.status).toBe(200);
     const searchBody = (await searchRes.json()) as { sessions: Array<{ title: string }> };
     expect(searchBody.sessions.length).toBe(1);
+
+    // External MCP Gateway (/api/mcp) with invalid vs valid Bearer token
+    const badMcpRes = await app.request('/api/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer invalid_token' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
+    });
+    expect(badMcpRes.status).toBe(401);
+
+    const goodMcpRes = await app.request('/api/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokBody.secret}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+    });
+    expect(goodMcpRes.status).toBe(200);
+    const mcpJson = (await goodMcpRes.json()) as { result: { tools: Array<{ name: string }> } };
+    expect(mcpJson.result.tools.map((t) => t.name)).toEqual(['search_tools', 'execute', 'web_search']);
+
+    // Tools & Sandboxes & Audit logs
+    const pluginsRes = await app.request('/api/tools/plugins');
+    expect(pluginsRes.status).toBe(200);
+    const sandboxesRes = await app.request('/api/sandboxes');
+    expect(sandboxesRes.status).toBe(200);
+    const auditRes = await app.request('/api/audit-logs');
+    expect(auditRes.status).toBe(200);
+    const auditBody = (await auditRes.json()) as { logs: Array<{ decision: string }> };
+    expect(auditBody.logs.length).toBeGreaterThanOrEqual(1);
   });
 });
