@@ -1,4 +1,4 @@
-import type { MetaCapability } from '@erneste/shared';
+import type { MetaCapability } from '../../../shared/src/index';
 import type { Plugin } from '../plugins';
 
 export interface ErnesteMetaHandlers {

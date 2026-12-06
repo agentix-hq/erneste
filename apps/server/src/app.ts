@@ -25,8 +25,25 @@ const validTier = (value: unknown): value is ContextTier =>
 const rpcInput = <Input extends { json?: object; query?: object }>() =>
   createMiddleware<{}, string, { in: Input }>(async (_c, next) => next());
 
+import { MetaCapabilitySchema, type MetaCapability } from '@erneste/shared';
 type AgentInput = Partial<Pick<typeof schema.agentProfiles.$inferSelect,
-  'name' | 'hatColor' | 'hatGlyph' | 'defaultHarness' | 'defaultModel' | 'contextTier' | 'instructions' | 'pinned'>>;
+  'name' | 'hatColor' | 'hatGlyph' | 'defaultHarness' | 'defaultModel' | 'contextTier' | 'instructions' | 'pinned'>> & {
+  metaCapabilities?: MetaCapability[];
+};
+
+function parseMetaCapabilities(raw: string | null | undefined): MetaCapability[] {
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    const checked = MetaCapabilitySchema.array().safeParse(parsed);
+    return checked.success ? checked.data : [];
+  } catch {
+    return [];
+  }
+}
+
+function serializeAgent(row: typeof schema.agentProfiles.$inferSelect) {
+  return { ...row, metaCapabilities: parseMetaCapabilities(row.metaCapabilitiesJson) };
+}
 type SessionInput = Partial<Pick<typeof schema.chatSessions.$inferSelect,
   'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier'>>;
 type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled'>>;
@@ -106,7 +123,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     // Agent Profiles
     .get('/api/agents', (c) => {
       const rows = db.select().from(schema.agentProfiles).all();
-      return c.json({ agents: rows });
+      return c.json({ agents: rows.map(serializeAgent) });
     })
 
     .post('/api/agents', rpcInput<{ json: AgentInput }>(), async (c) => {
@@ -116,6 +133,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       }
       if (body.contextTier !== undefined && !validTier(body.contextTier)) {
         return c.json({ error: 'Invalid contextTier' }, 400);
+      }
+      let metaCapabilities: MetaCapability[] = [];
+      if (body.metaCapabilities !== undefined) {
+        const parsed = MetaCapabilitySchema.array().safeParse(body.metaCapabilities);
+        if (!parsed.success) return c.json({ error: 'Invalid metaCapabilities' }, 400);
+        metaCapabilities = parsed.data;
       }
       const now = new Date().toISOString();
       const id = `agent-${crypto.randomUUID().slice(0, 8)}`;
@@ -128,12 +151,13 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         defaultModel: String(body.defaultModel ?? 'gemini-4-neon'),
         contextTier: String(body.contextTier ?? 'standard'),
         instructions: String(body.instructions ?? ''),
+        metaCapabilitiesJson: JSON.stringify(metaCapabilities),
         pinned: Boolean(body.pinned ?? false),
         createdAt: now,
         updatedAt: now,
       };
       db.insert(schema.agentProfiles).values(record).run();
-      return c.json({ agent: record }, 201);
+      return c.json({ agent: serializeAgent(record) }, 201);
     })
 
     .patch('/api/agents/:id', rpcInput<{ json: AgentInput }>(), async (c) => {
@@ -144,6 +168,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       }
       if (body.contextTier !== undefined && !validTier(body.contextTier)) {
         return c.json({ error: 'Invalid contextTier' }, 400);
+      }
+      let metaCapabilitiesJson: string | undefined;
+      if (body.metaCapabilities !== undefined) {
+        const parsed = MetaCapabilitySchema.array().safeParse(body.metaCapabilities);
+        if (!parsed.success) return c.json({ error: 'Invalid metaCapabilities' }, 400);
+        metaCapabilitiesJson = JSON.stringify(parsed.data);
       }
       const existing = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, id)).get();
       if (!existing) return c.json({ error: 'Agent profile not found' }, 404);
@@ -156,11 +186,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         ...(body.defaultModel !== undefined ? { defaultModel: String(body.defaultModel) } : {}),
         ...(body.contextTier !== undefined ? { contextTier: String(body.contextTier) } : {}),
         ...(body.instructions !== undefined ? { instructions: String(body.instructions) } : {}),
+        ...(metaCapabilitiesJson !== undefined ? { metaCapabilitiesJson } : {}),
         ...(body.pinned !== undefined ? { pinned: Boolean(body.pinned) } : {}),
         updatedAt: new Date().toISOString(),
       };
       db.update(schema.agentProfiles).set(updated).where(eq(schema.agentProfiles.id, id)).run();
-      return c.json({ agent: updated });
+      return c.json({ agent: serializeAgent(updated) });
     })
 
     .delete('/api/agents/:id', (c) => {

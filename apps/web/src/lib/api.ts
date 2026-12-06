@@ -3,6 +3,7 @@ import type { AppType } from '../../../server/src/app';
 import type { ApprovalRequest } from '../../../../packages/mcp-gateway/src/permissions';
 import type * as Schema from '../../../server/src/db/schema';
 import type { HarnessType } from '../../../../packages/acp-bridge/src/types';
+import type { MetaCapability } from '../../../../packages/shared/src/index';
 
 export interface Agent {
   id: string;
@@ -13,6 +14,7 @@ export interface Agent {
   defaultModel: string;
   contextTier: string;
   instructions: string;
+  metaCapabilities?: MetaCapability[];
   pinned: boolean;
 }
 export interface Session {
