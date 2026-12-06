@@ -25,6 +25,8 @@ export class DockerHarnessManager {
     private options: {
       runner?: CommandRunner;
       proxyUrl: string;
+      proxyHost?: string;
+      addHostGateway?: boolean;
       mcpUrl: string;
       images: Record<Harness, string>;
       idleTimeoutMs?: number;
@@ -75,6 +77,9 @@ export class DockerHarnessManager {
     if (!/^[a-zA-Z0-9_-]+$/.test(agentId)) throw new Error("Invalid agent ID");
     await this.ensureNetwork();
     const name = `erneste-${harness}`;
+    const proxyHost = this.options.proxyHost ?? "host.docker.internal";
+    const proxyUrl = new URL(this.options.proxyUrl);
+    proxyUrl.hostname = proxyHost;
     await this.docker(
       "run",
       "-d",
@@ -82,6 +87,9 @@ export class DockerHarnessManager {
       name,
       "--network",
       "erneste-internal",
+      ...(this.options.addHostGateway ?? true
+        ? [`--add-host=${proxyHost}:host-gateway`]
+        : []),
       "-v",
       `erneste-auth-${harness}:/home/agent`,
       "-v",
@@ -89,9 +97,15 @@ export class DockerHarnessManager {
       "-w",
       `/agents/${agentId}`,
       "-e",
-      `HTTP_PROXY=${this.options.proxyUrl}`,
+      "HOME=/home/agent",
       "-e",
-      `HTTPS_PROXY=${this.options.proxyUrl}`,
+      "XDG_CONFIG_HOME=/home/agent/.config",
+      "-e",
+      "XDG_DATA_HOME=/home/agent/.local/share",
+      "-e",
+      `HTTP_PROXY=${proxyUrl.toString().replace(/\/$/, "")}`,
+      "-e",
+      `HTTPS_PROXY=${proxyUrl.toString().replace(/\/$/, "")}`,
       "-e",
       `ERNESTE_MCP_URL=${this.options.mcpUrl}`,
       this.options.images[harness],

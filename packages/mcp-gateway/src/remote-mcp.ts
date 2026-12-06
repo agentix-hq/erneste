@@ -11,9 +11,35 @@ export class RemoteMcpClient implements ConnectorToolTransport {
     if (!response.ok) throw new Error(`MCP HTTP ${response.status}`);
     this.sessionId = response.headers.get('mcp-session-id') ?? this.sessionId;
     if (notification) return;
-    const text = await response.text();
-    const payloads = response.headers.get('content-type')?.includes('text/event-stream') ? text.split(/\r?\n\r?\n/).map(event => event.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).replace(/^ /, '')).join('\n')).filter(Boolean) : [text];
-    for (const payload of payloads) { const json = JSON.parse(payload); if (json.id !== id) continue; if (json.error) throw new Error(json.error.message); return json.result; }
+    const parse = (payload: string) => {
+      const json = JSON.parse(payload);
+      if (json.id !== id) return undefined;
+      if (json.error) throw new Error(json.error.message);
+      return { result: json.result };
+    };
+    if (response.headers.get('content-type')?.includes('text/event-stream')) {
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error('Missing MCP response');
+      const decoder = new TextDecoder();
+      let buffer = '';
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          buffer += decoder.decode(value, { stream: !done });
+          let delimiter: RegExpExecArray | null;
+          while ((delimiter = /\r?\n\r?\n/.exec(buffer))) {
+            const event = buffer.slice(0, delimiter.index);
+            buffer = buffer.slice(delimiter.index + delimiter[0].length);
+            const payload = event.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).replace(/^ /, '')).join('\n');
+            if (payload) { const result = parse(payload); if (result) return result.result; }
+          }
+          if (done) break;
+        }
+      } finally { void reader.cancel().catch(() => {}); }
+    } else {
+      const result = parse(await response.text());
+      if (result) return result.result;
+    }
     throw new Error('Missing MCP response');
   }
   async initialize(): Promise<void> {

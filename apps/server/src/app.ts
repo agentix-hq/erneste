@@ -31,7 +31,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
 
   // External MCP Gateway (Streamable HTTP authenticated by per-profile Bearer token)
-  app.post('/api/mcp', async (c) => {
+  app.on(['POST', 'DELETE'], '/api/mcp', async (c) => {
     return handleMcpHttpRequest(c.req.raw, runtime.gateway, async (token) => {
       const tokenHash = hashToken(token);
       const found = db.select().from(schema.bearerTokens).where(eq(schema.bearerTokens.tokenHash, tokenHash)).get();

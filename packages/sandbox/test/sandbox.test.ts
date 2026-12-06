@@ -79,8 +79,25 @@ test("docker command includes isolation and mounts", async () => {
   await manager.startInstance("opencode", "agent", "/workspace");
   expect(calls[1]).toContain("--internal");
   expect(calls[2]).toContain("erneste-auth-opencode:/home/agent");
+  expect(calls[2]).toContain("--add-host=host.docker.internal:host-gateway");
+  expect(calls[2]).toContain("HOME=/home/agent");
+  expect(calls[2]).toContain("XDG_CONFIG_HOME=/home/agent/.config");
+  expect(calls[2]).toContain("XDG_DATA_HOME=/home/agent/.local/share");
   expect(calls[2]).toContain("/workspace:/agents/agent");
-  expect(calls[2]).toContain("HTTP_PROXY=http://proxy:8080");
+  expect(calls[2]).toContain("HTTP_PROXY=http://host.docker.internal:8080");
+  const custom = new DockerManager({
+    runner,
+    proxyUrl: "http://proxy:8080",
+    proxyHost: "proxy.example",
+    addHostGateway: false,
+    mcpUrl: "http://gateway:3000",
+    images: { opencode: "image", codex: "image", antigravity: "image", fx: "image" },
+  });
+  await custom.startInstance("fx", "agent", "/workspace");
+  const customRun = calls.at(-1)!;
+  expect(customRun).toContain("HTTP_PROXY=http://proxy.example:8080");
+  expect(customRun.some((arg) => arg.startsWith("--add-host="))).toBe(false);
+  expect(customRun).toContain("erneste-auth-fx:/home/agent");
 });
 
 test("CONNECT tunnels allowed destinations and blocks others", async () => {
