@@ -1,3 +1,5 @@
+import { hc } from 'hono/client';
+import type { AppType } from '../../../server/src/app';
 import type { ApprovalRequest } from '../../../../packages/mcp-gateway/src/permissions';
 import type * as Schema from '../../../server/src/db/schema';
 import type { HarnessType } from '../../../../packages/acp-bridge/src/types';
@@ -42,25 +44,36 @@ export interface Approval {
 export interface Sandbox {
   harness: string;
   status: string;
-  authStatus: string;
+  authStatus?: string;
   models: Array<string | { id: string; name?: string }>;
 }
 
-export async function api<T>(
-  path: string,
-  options: RequestInit = {},
-): Promise<T> {
-  const headers = new Headers(options.headers);
-  if (!headers.has('Content-Type'))
-    headers.set('Content-Type', 'application/json');
-  const response = await fetch('/api' + path, {
-    credentials: 'same-origin',
-    ...options,
-    headers,
-  });
+export const rpc = hc<AppType>('', { init: { credentials: 'include' } });
+
+type JsonResponse = Pick<Response, 'ok' | 'status' | 'text' | 'json'>;
+
+async function readJson<T>(pending: Promise<JsonResponse>): Promise<T> {
+  const response = await pending;
   if (!response.ok)
     throw new Error(`${response.status}: ${await response.text()}`);
-  return response.json() as Promise<T>;
+  return response.json();
+}
+
+function readSuccess<R extends JsonResponse>(pending: Promise<R>) {
+  return readJson<Awaited<ReturnType<Exclude<R, { ok: false }>['json']>>>(pending);
+}
+
+// Compatibility for callers that supply a path and RequestInit directly.
+export function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const { method = 'GET', headers: inputHeaders, ...init } = options;
+  const headers = new Headers(inputHeaders);
+  if (!headers.has('Content-Type'))
+    headers.set('Content-Type', 'application/json');
+  type RequestMethod = (args: {}, options: { init: RequestInit }) => Promise<Response>;
+  const dynamicRoutes = rpc as unknown as Record<string, Record<string, RequestMethod>>;
+  return readJson(dynamicRoutes['api' + path][`$${method.toLowerCase()}`]({}, {
+    init: { ...init, headers },
+  }));
 }
 
 export const post = <T>(path: string, body: unknown = {}) =>
@@ -69,44 +82,21 @@ export const patch = <T>(path: string, body: unknown) =>
   api<T>(path, { method: 'PATCH', body: JSON.stringify(body) });
 export const remove = <T>(path: string) => api<T>(path, { method: 'DELETE' });
 
-type AgentRecord = typeof Schema.agentProfiles.$inferSelect;
-type SessionRecord = typeof Schema.chatSessions.$inferSelect;
-type ApprovalRecord = typeof Schema.approvalRequests.$inferSelect;
 export type PermissionRule = typeof Schema.permissionRules.$inferSelect;
-type RemoteMcp = typeof Schema.remoteMcps.$inferSelect;
 type Plugin = typeof Schema.plugins.$inferSelect;
 type WebSearchProvider = typeof Schema.webSearchProviders.$inferSelect;
-type Connector = Omit<typeof Schema.connectors.$inferSelect, 'tokenHash'>;
-type BearerToken = Omit<typeof Schema.bearerTokens.$inferSelect, 'tokenHash'>;
-type AuditLog = typeof Schema.auditLogs.$inferSelect;
 type JsonDates<T> = { [K in keyof T]: T[K] extends Date ? string : T[K] };
 type AuthUser = JsonDates<typeof Schema.user.$inferSelect>;
 type AuthSession = JsonDates<typeof Schema.session.$inferSelect>;
 type Credentials = { email: string; password: string };
-type Deleted = { deleted: boolean };
 type AgentInput = Partial<Omit<Agent, 'id'>>;
 type SessionInput = Partial<
   Pick<Session, 'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier'>
 >;
-type RemoteMcpInput = Partial<Pick<RemoteMcp, 'name' | 'url' | 'enabled'>>;
+type RemoteMcpInput = Partial<Pick<typeof Schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled'>>;
 type ApprovalDecision = 'approved_once' | 'approved_session' | 'denied';
-type SearchResults = {
-  agents: AgentRecord[];
-  sessions: SessionRecord[];
-  tools: Plugin[];
-};
-type SandboxStatus = Pick<Sandbox, 'harness' | 'status' | 'models'>;
-type SandboxLogin = {
-  harness: HarnessType;
-  stdout: string;
-  stderr: string;
-  exitCode: number;
-};
 
-const segment = encodeURIComponent;
-const agentPath = (id: string) => `/agents/${segment(id)}`;
-const sessionPath = (id: string) => `/sessions/${segment(id)}`;
-const permissionsPath = (id: string) => `${agentPath(id)}/permissions`;
+const idParam = (id: string) => ({ id: encodeURIComponent(id) });
 
 type McpRequest = {
   jsonrpc: '2.0';
@@ -121,139 +111,116 @@ type McpReply = {
 } & ({ result: unknown } | { error: { code: number; message: string } });
 
 function mcpHeaders(token: string, sessionId?: string) {
-  const headers = new Headers({ Authorization: `Bearer ${token}` });
-  if (sessionId) headers.set('Mcp-Session-Id', sessionId);
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  if (sessionId) headers['Mcp-Session-Id'] = sessionId;
   return headers;
 }
 
 export const ernesteApi = {
-  health: () => api<{ status: 'ok'; service: 'erneste-server' }>('/health'),
+  health: () => readSuccess(rpc.api.health.$get()),
   auth: {
-    session: () =>
-      api<{ user: AuthUser; session: AuthSession } | null>('/auth/get-session'),
-    signIn: (body: Credentials & { rememberMe?: boolean }) =>
-      post<{ user: AuthUser; token: string; redirect: boolean; url?: string }>(
-        '/auth/sign-in/email',
-        body,
+    session: (signal?: AbortSignal) =>
+      readJson<{ user: AuthUser; session: AuthSession } | null>(
+        rpc.api.auth['get-session'].$get({}, { init: { signal } }),
       ),
-    signUp: (body: Credentials & { name: string }) =>
-      post<{ user: AuthUser; token: string | null }>(
-        '/auth/sign-up/email',
-        body,
+    signIn: (json: Credentials & { rememberMe?: boolean }) =>
+      readJson<{ user: AuthUser; token: string; redirect: boolean; url?: string }>(
+        rpc.api.auth['sign-in'].email.$post({ json }),
       ),
-    signOut: () => post<{ success: boolean }>('/auth/sign-out'),
+    signUp: (json: Credentials & { name: string }) =>
+      readJson<{ user: AuthUser; token: string | null }>(
+        rpc.api.auth['sign-up'].email.$post({ json }),
+      ),
+    signOut: () =>
+      readJson<{ success: boolean }>(rpc.api.auth['sign-out'].$post({ json: {} })),
   },
   agents: {
-    list: () => api<{ agents: AgentRecord[] }>('/agents'),
-    create: (body: AgentInput) => post<{ agent: AgentRecord }>('/agents', body),
-    update: (id: string, body: AgentInput) =>
-      patch<{ agent: AgentRecord }>(agentPath(id), body),
-    delete: (id: string) => remove<Deleted>(agentPath(id)),
+    list: () => readSuccess(rpc.api.agents.$get()),
+    create: (json: AgentInput) => readSuccess(rpc.api.agents.$post({ json })),
+    update: (id: string, json: AgentInput) =>
+      readSuccess(rpc.api.agents[':id'].$patch({ param: idParam(id), json })),
+    delete: (id: string) =>
+      readSuccess(rpc.api.agents[':id'].$delete({ param: idParam(id) })),
   },
   permissions: {
     list: (id: string, signal?: AbortSignal) =>
-      api<{ rules: PermissionRule[] }>(permissionsPath(id), { signal }),
-    create: (
-      id: string,
-      body: { toolPattern: string; action: 'allow' | 'ask' | 'deny' },
-    ) => post<{ rule: PermissionRule }>(permissionsPath(id), body),
+      readSuccess(rpc.api.agents[':id'].permissions.$get({ param: idParam(id) }, { init: { signal } })),
+    create: (id: string, json: { toolPattern: string; action: 'allow' | 'ask' | 'deny' }) =>
+      readSuccess(rpc.api.agents[':id'].permissions.$post({ param: idParam(id), json })),
     delete: (id: string, ruleId: string) =>
-      remove<Deleted>(`${permissionsPath(id)}/${segment(ruleId)}`),
+      readSuccess(rpc.api.agents[':id'].permissions[':ruleId'].$delete({
+        param: { ...idParam(id), ruleId: encodeURIComponent(ruleId) },
+      })),
   },
   sessions: {
-    list: () => api<{ sessions: SessionRecord[] }>('/sessions'),
-    create: (body: SessionInput & { agentProfileId?: string }) =>
-      post<{ session: SessionRecord }>('/sessions', body),
-    get: (id: string) =>
-      api<{
-        session: SessionRecord;
-        messages: (typeof Schema.messages.$inferSelect)[];
-        approvals: ApprovalRecord[];
-      }>(sessionPath(id)),
-    update: (id: string, body: SessionInput) =>
-      patch<{ session: SessionRecord; handoffSummary: string | null }>(
-        sessionPath(id),
-        body,
-      ),
-    delete: (id: string) => remove<Deleted>(sessionPath(id)),
+    list: () => readSuccess(rpc.api.sessions.$get()),
+    create: (json: SessionInput & { agentProfileId?: string }) =>
+      readSuccess(rpc.api.sessions.$post({ json })),
+    get: (id: string, signal?: AbortSignal) =>
+      readSuccess(rpc.api.sessions[':id'].$get({ param: idParam(id) }, { init: { signal } })),
+    update: (id: string, json: SessionInput) =>
+      readSuccess(rpc.api.sessions[':id'].$patch({ param: idParam(id), json })),
+    delete: (id: string) =>
+      readSuccess(rpc.api.sessions[':id'].$delete({ param: idParam(id) })),
     sendMessage: streamMessage,
   },
   approvals: {
-    list: () => api<{ approvals: ApprovalRecord[] }>('/approvals'),
+    list: () => readSuccess(rpc.api.approvals.$get()),
     decide: (id: string, decision: ApprovalDecision) =>
-      post<{ approval: ApprovalRecord }>(`/approvals/${segment(id)}/decide`, {
-        decision,
-      }),
+      readSuccess(rpc.api.approvals[':id'].decide.$post({
+        param: idParam(id), json: { decision },
+      })),
   },
   remoteMcps: {
-    list: () => api<{ remoteMcps: RemoteMcp[] }>('/tools/remote-mcps'),
-    create: (body: RemoteMcpInput) =>
-      post<{ remoteMcp: RemoteMcp }>('/tools/remote-mcps', body),
-    update: (id: string, body: RemoteMcpInput) =>
-      patch<{ remoteMcp: RemoteMcp }>(
-        `/tools/remote-mcps/${segment(id)}`,
-        body,
-      ),
+    list: () => readSuccess(rpc.api.tools['remote-mcps'].$get()),
+    create: (json: RemoteMcpInput) => readSuccess(rpc.api.tools['remote-mcps'].$post({ json })),
+    update: (id: string, json: RemoteMcpInput) =>
+      readSuccess(rpc.api.tools['remote-mcps'][':id'].$patch({ param: idParam(id), json })),
     delete: (id: string) =>
-      remove<Deleted>(`/tools/remote-mcps/${segment(id)}`),
+      readSuccess(rpc.api.tools['remote-mcps'][':id'].$delete({ param: idParam(id) })),
   },
   plugins: {
-    list: () => api<{ plugins: Plugin[] }>('/tools/plugins'),
-    update: (
-      id: string,
-      body: Partial<Pick<Plugin, 'enabled' | 'configJson'>>,
-    ) => patch<{ plugin: Plugin }>(`/tools/plugins/${segment(id)}`, body),
+    list: () => readSuccess(rpc.api.tools.plugins.$get()),
+    update: (id: string, json: Partial<Pick<Plugin, 'enabled' | 'configJson'>>) =>
+      readSuccess(rpc.api.tools.plugins[':id'].$patch({ param: idParam(id), json })),
   },
   webSearch: {
-    list: () => api<{ providers: WebSearchProvider[] }>('/tools/web-search'),
-    update: (
-      id: string,
-      body: Partial<Pick<WebSearchProvider, 'active' | 'endpoint'>>,
-    ) =>
-      patch<{ providers: WebSearchProvider[] }>(
-        `/tools/web-search/${segment(id)}`,
-        body,
-      ),
+    list: () => readSuccess(rpc.api.tools['web-search'].$get()),
+    update: (id: string, json: Partial<Pick<WebSearchProvider, 'active' | 'endpoint'>>) =>
+      readSuccess(rpc.api.tools['web-search'][':id'].$patch({ param: idParam(id), json })),
   },
-  auditLogs: () => api<{ logs: AuditLog[] }>('/audit-logs'),
+  auditLogs: () => readSuccess(rpc.api['audit-logs'].$get()),
   connectors: {
-    list: () => api<{ connectors: Connector[] }>('/connectors'),
-    create: (body: { name: string }) =>
-      post<{ connector: Connector; pairingToken: string }>('/connectors', body),
-    delete: (id: string) => remove<Deleted>(`/connectors/${segment(id)}`),
+    list: (signal?: AbortSignal) =>
+      readSuccess(rpc.api.connectors.$get({}, { init: { signal } })),
+    create: (json: { name: string }) => readSuccess(rpc.api.connectors.$post({ json })),
+    delete: (id: string) =>
+      readSuccess(rpc.api.connectors[':id'].$delete({ param: idParam(id) })),
   },
   sandboxes: {
-    list: () => api<{ sandboxes: SandboxStatus[] }>('/sandboxes'),
+    list: () => readSuccess(rpc.api.sandboxes.$get()),
     start: (harness: HarnessType, agentId?: string) =>
-      post<{
-        sandbox: { harness: HarnessType; status: 'running'; name: string };
-      }>(`/sandboxes/${harness}/start`, { agentId }),
+      readSuccess(rpc.api.sandboxes[':harness'].start.$post({ param: { harness }, json: { agentId } })),
     stop: (harness: HarnessType) =>
-      post<{ sandbox: { harness: HarnessType; status: 'stopped' } }>(
-        `/sandboxes/${harness}/stop`,
-      ),
+      readSuccess(rpc.api.sandboxes[':harness'].stop.$post({ param: { harness } })),
     login: (harness: HarnessType, apiKey?: string) =>
-      post<SandboxLogin>(`/sandboxes/${harness}/login`, { apiKey }),
+      readSuccess(rpc.api.sandboxes[':harness'].login.$post({ param: { harness }, json: { apiKey } })),
   },
   bearerTokens: {
-    list: () => api<{ tokens: BearerToken[] }>('/settings/tokens'),
-    create: (body: { agentProfileId: string; label: string }) =>
-      post<{ token: BearerToken; secret: string }>('/settings/tokens', body),
-    delete: (id: string) => remove<Deleted>(`/settings/tokens/${segment(id)}`),
+    list: () => readSuccess(rpc.api.settings.tokens.$get()),
+    create: (json: { agentProfileId: string; label: string }) =>
+      readSuccess(rpc.api.settings.tokens.$post({ json })),
+    delete: (id: string) =>
+      readSuccess(rpc.api.settings.tokens[':id'].$delete({ param: idParam(id) })),
   },
-  search: (query: string, signal?: AbortSignal) =>
-    api<SearchResults>(`/search?${new URLSearchParams({ q: query })}`, {
-      signal,
-    }),
+  search: (q: string, signal?: AbortSignal) =>
+    readSuccess(rpc.api.search.$get({ query: { q } }, { init: { signal } })),
   mcp: {
     async request(token: string, body: McpRequest, sessionId?: string) {
-      const headers = mcpHeaders(token, sessionId);
-      headers.set('Content-Type', 'application/json');
-      const response = await fetch('/api/mcp', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-      });
+      const response = await rpc.api.mcp.$post(
+        { json: body },
+        { headers: mcpHeaders(token, sessionId) },
+      );
       const reply = response.headers
         .get('Content-Type')
         ?.includes('application/json')
@@ -264,10 +231,10 @@ export const ernesteApi = {
       return { reply, sessionId: response.headers.get('Mcp-Session-Id') };
     },
     async close(token: string, sessionId: string) {
-      const response = await fetch('/api/mcp', {
-        method: 'DELETE',
-        headers: mcpHeaders(token, sessionId),
-      });
+      const response = await rpc.api.mcp.$delete(
+        {},
+        { headers: mcpHeaders(token, sessionId) },
+      );
       if (!response.ok)
         throw new Error(`MCP session close failed (${response.status})`);
     },
@@ -314,7 +281,7 @@ function subscribeToEvents<Name extends keyof WorkspaceEvents>(
   name: Name,
   onEvent: (data: WorkspaceEvents[Name]) => void,
 ) {
-  const source = new EventSource('/api/events');
+  const source = new EventSource(rpc.api.events.$path(), { withCredentials: true });
   source.addEventListener(name, (event: MessageEvent<string>) => {
     onEvent(JSON.parse(event.data) as WorkspaceEvents[Name]);
   });
@@ -326,14 +293,10 @@ export async function streamMessage(
   content: string,
   onEvent: (...args: EventArgs<MessageEvents>) => void,
 ) {
-  const response = await fetch(`/api${sessionPath(id)}/messages`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-    },
-    body: JSON.stringify({ content }),
-  });
+  const response = await rpc.api.sessions[':id'].messages.$post(
+    { param: idParam(id), json: { content } },
+    { headers: { Accept: 'text/event-stream' } },
+  );
   if (!response.ok || !response.body)
     throw new Error(`Message failed (${response.status})`);
 

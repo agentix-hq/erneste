@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, post, patch, remove, type Agent, type Sandbox } from '../lib/api';
+import { ernesteApi, rpc, type Agent, type Sandbox } from '../lib/api';
 import {
   Dialog,
   DialogPortal,
@@ -91,12 +91,12 @@ export function SettingsModal({
   async function load() {
     try {
       const [session, t, m, p, w, l] = await Promise.all([
-        api<{ user?: { email: string } } | null>('/auth/get-session'),
-        api<{ tokens: Item[] }>('/settings/tokens'),
-        api<{ remoteMcps: Item[] }>('/tools/remote-mcps'),
-        api<{ plugins: Item[] }>('/tools/plugins'),
-        api<{ providers: Item[] }>('/tools/web-search'),
-        api<{ logs: Item[] }>('/audit-logs'),
+        ernesteApi.auth.session(),
+        ernesteApi.bearerTokens.list(),
+        ernesteApi.remoteMcps.list(),
+        ernesteApi.plugins.list(),
+        ernesteApi.webSearch.list(),
+        ernesteApi.auditLogs(),
       ]);
       setSigned(session?.user?.email || '');
       setTokens(t.tokens);
@@ -126,9 +126,7 @@ export function SettingsModal({
 
       pending = true;
       try {
-        const result = await api<{ connectors: Item[] }>('/connectors', {
-          signal: controller.signal,
-        });
+        const result = await ernesteApi.connectors.list(controller.signal);
         if (!controller.signal.aborted) setConnectors(result.connectors);
       } catch (error) {
         if (!controller.signal.aborted) onError(String(error));
@@ -142,7 +140,7 @@ export function SettingsModal({
     }
 
     const source =
-      typeof EventSource === 'undefined' ? undefined : new EventSource('/api/events');
+      typeof EventSource === 'undefined' ? undefined : new EventSource(rpc.api.events.$path(), { withCredentials: true });
     source?.addEventListener('connector:updated', refreshConnectors);
     // Current servers do not emit connector updates.
     const interval = window.setInterval(refreshConnectors, 5_000);
@@ -264,7 +262,7 @@ export function SettingsModal({
                 </p>
                 {signed ? (
                   <Button
-                    onClick={() => void runAccountAction(() => post('/auth/sign-out'))}
+                    onClick={() => void runAccountAction(() => ernesteApi.auth.signOut())}
                   >
                     Sign out
                   </Button>
@@ -293,7 +291,7 @@ export function SettingsModal({
                     <Button
                       onClick={() =>
                         void runAccountAction(() =>
-                          post('/auth/sign-in/email', { email, password }),
+                          ernesteApi.auth.signIn({ email, password }),
                         )
                       }
                     >
@@ -303,7 +301,7 @@ export function SettingsModal({
                       variant="secondary"
                       onClick={() =>
                         void runAccountAction(() =>
-                          post('/auth/sign-up/email', {
+                          ernesteApi.auth.signUp({
                             email,
                             password,
                             name,
@@ -330,7 +328,7 @@ export function SettingsModal({
                     <Button
                       variant="secondary"
                       onClick={() =>
-                        void run(() => remove(`/settings/tokens/${t.id}`))
+                        void run(() => ernesteApi.bearerTokens.delete(t.id))
                       }
                     >
                       Revoke
@@ -359,10 +357,10 @@ export function SettingsModal({
                   disabled={!agentId || !label.trim()}
                   onClick={() =>
                     void run(async () => {
-                      const r = await post<{ secret: string }>(
-                        '/settings/tokens',
-                        { agentProfileId: agentId, label },
-                      );
+                      const r = await ernesteApi.bearerTokens.create({
+                        agentProfileId: agentId,
+                        label,
+                      });
                       setSecret(r.secret);
                     })
                   }
@@ -380,7 +378,7 @@ export function SettingsModal({
                   </div>
                 )}
                 <h3>Harness Login &amp; Sandboxes</h3>
-                {['antigravity', 'opencode', 'codex', 'fx'].map((h) => {
+                {(['antigravity', 'opencode', 'codex', 'fx'] as const).map((h) => {
                   const s = sandboxes.find((x) => x.harness === h);
                   return (
                     <div key={h}>
@@ -394,7 +392,7 @@ export function SettingsModal({
                             variant="secondary"
                             disabled={s?.status === 'running'}
                             onClick={() =>
-                              void run(() => post(`/sandboxes/${h}/start`))
+                              void run(() => ernesteApi.sandboxes.start(h))
                             }
                           >
                             Start
@@ -403,7 +401,7 @@ export function SettingsModal({
                             variant="secondary"
                             disabled={s?.status !== 'running'}
                             onClick={() =>
-                              void run(() => post(`/sandboxes/${h}/stop`))
+                              void run(() => ernesteApi.sandboxes.stop(h))
                             }
                           >
                             Stop
@@ -411,9 +409,7 @@ export function SettingsModal({
                           <Button
                             onClick={() =>
                               void run(async () => {
-                                const r = await post<Record<string, unknown>>(
-                                  `/sandboxes/${h}/login`,
-                                );
+                                const r = await ernesteApi.sandboxes.login(h);
                                 setLoginOutput((current) => ({
                                   ...current,
                                   [h]: JSON.stringify(r, null, 2),
@@ -468,7 +464,7 @@ export function SettingsModal({
                   disabled={!serverName.trim() || !url.trim()}
                   onClick={() =>
                     void run(async () => {
-                      await post('/tools/remote-mcps', {
+                      await ernesteApi.remoteMcps.create({
                         name: serverName,
                         url,
                       });
@@ -492,13 +488,13 @@ export function SettingsModal({
                         !!m.enabled,
                         (enabled) =>
                           void run(() =>
-                            patch(`/tools/remote-mcps/${m.id}`, { enabled }),
+                            ernesteApi.remoteMcps.update(m.id, { enabled }),
                           ),
                       )}{' '}
                       <Button
                         variant="secondary"
                         onClick={() =>
-                          void run(() => remove(`/tools/remote-mcps/${m.id}`))
+                          void run(() => ernesteApi.remoteMcps.delete(m.id))
                         }
                       >
                         Delete
@@ -516,7 +512,7 @@ export function SettingsModal({
                         !!p.enabled,
                         (enabled) =>
                           void run(() =>
-                            patch(`/tools/plugins/${p.id}`, { enabled }),
+                            ernesteApi.plugins.update(p.id, { enabled }),
                           ),
                       )}
                     </div>
@@ -538,7 +534,7 @@ export function SettingsModal({
                         try {
                           JSON.parse(configJson);
                           void run(() =>
-                            patch(`/tools/plugins/${p.id}`, { configJson }),
+                            ernesteApi.plugins.update(p.id, { configJson }),
                           );
                         } catch {
                           onError('Plugin configuration must be valid JSON');
@@ -560,7 +556,7 @@ export function SettingsModal({
                         disabled={p.active}
                         onClick={() =>
                           void run(() =>
-                            patch(`/tools/web-search/${p.id}`, {
+                            ernesteApi.webSearch.update(p.id, {
                               active: true,
                             }),
                           )
@@ -583,7 +579,7 @@ export function SettingsModal({
                       variant="secondary"
                       onClick={() =>
                         void run(() =>
-                          patch(`/tools/web-search/${p.id}`, {
+                          ernesteApi.webSearch.update(p.id, {
                             endpoint: endpoints[p.id] ?? p.endpoint,
                           }),
                         )
@@ -642,7 +638,7 @@ export function SettingsModal({
                     <Button
                       variant="secondary"
                       onClick={() =>
-                        void runConnectorAction(() => remove(`/connectors/${c.id}`))
+                        void runConnectorAction(() => ernesteApi.connectors.delete(c.id))
                       }
                     >
                       Revoke
@@ -659,10 +655,9 @@ export function SettingsModal({
                   disabled={!connectorName.trim()}
                   onClick={() =>
                     void runConnectorAction(async () => {
-                      const r = await post<{ pairingToken: string }>(
-                        '/connectors',
-                        { name: connectorName },
-                      );
+                      const r = await ernesteApi.connectors.create({
+                        name: connectorName,
+                      });
                       setPairingToken(r.pairingToken);
                     })
                   }

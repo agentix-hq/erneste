@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  api,
-  post,
-  patch,
-  remove,
+  ernesteApi,
+  rpc,
   streamMessage,
   type Agent,
   type Approval,
@@ -45,9 +43,9 @@ export default function App() {
   const refresh = useCallback(async () => {
     try {
       const [profiles, history, instances] = await Promise.all([
-        api<{ agents: Agent[] }>('/agents'),
-        api<{ sessions: Session[] }>('/sessions'),
-        api<{ sandboxes: Sandbox[] }>('/sandboxes'),
+        ernesteApi.agents.list(),
+        ernesteApi.sessions.list(),
+        ernesteApi.sandboxes.list(),
       ]);
       setAgents(profiles.agents);
       setSessions(history.sessions);
@@ -66,10 +64,7 @@ export default function App() {
     const controller = new AbortController();
     request.current = controller;
     try {
-      const result = await api<SessionDetail>(
-        `/sessions/${encodeURIComponent(id)}`,
-        { signal: controller.signal },
-      );
+      const result = await ernesteApi.sessions.get(id, controller.signal);
       if (!controller.signal.aborted) setDetail(result);
     } catch (error) {
       if (!controller.signal.aborted) setNotice(String(error));
@@ -79,7 +74,7 @@ export default function App() {
   useEffect(() => {
     void refresh();
     if (typeof EventSource === 'undefined') return;
-    const source = new EventSource('/api/events');
+    const source = new EventSource(rpc.api.events.$path(), { withCredentials: true });
     function sync() {
       void refresh();
       void loadSession();
@@ -136,7 +131,7 @@ export default function App() {
       return;
     }
     try {
-      const result = await post<{ session: Session }>('/sessions', {
+      const result = await ernesteApi.sessions.create({
         agentProfileId: agent.id,
         harness: agent.defaultHarness,
         model: agent.defaultModel,
@@ -151,7 +146,7 @@ export default function App() {
 
   async function deleteSession(id: string) {
     try {
-      await remove(`/sessions/${encodeURIComponent(id)}`);
+      await ernesteApi.sessions.delete(id);
       if (selectedSession.current === id) selectSession('');
       await refresh();
     } catch (error) {
@@ -161,7 +156,7 @@ export default function App() {
 
   async function changeSession(changes: Partial<Session>) {
     try {
-      await patch(`/sessions/${encodeURIComponent(sessionId)}`, changes);
+      await ernesteApi.sessions.update(sessionId, changes);
       await Promise.all([refresh(), loadSession()]);
     } catch (error) {
       setNotice(String(error));

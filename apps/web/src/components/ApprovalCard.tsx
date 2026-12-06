@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { post, type Approval } from '../lib/api';
+import { ernesteApi, type Approval } from '../lib/api';
 import { Button } from './ui/button';
 
 export function ApprovalCard({
@@ -39,9 +39,7 @@ export function ApprovalCard({
     if (submitting || seconds <= 0) return;
     setSubmitting(true);
     try {
-      await post(`/approvals/${encodeURIComponent(approval.id)}/decide`, {
-        decision,
-      });
+      await ernesteApi.approvals.decide(approval.id, decision);
       onChange();
     } catch (error) {
       onError(String(error));

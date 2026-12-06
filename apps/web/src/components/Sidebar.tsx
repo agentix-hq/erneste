@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Pencil, Plus, Search, Settings, Trash2 } from 'lucide-react';
 import { HatIcon } from './HatIcon';
-import { api, type Agent, type Session } from '../lib/api';
+import { ernesteApi, type Agent, type Session } from '../lib/api';
 
 export const accountChangedEvent = 'erneste:account-changed';
 
@@ -41,9 +41,7 @@ export function Sidebar({
       request?.abort();
       const controller = new AbortController();
       request = controller;
-      void api<{ user?: { name: string } } | null>('/auth/get-session', {
-        signal: controller.signal,
-      })
+      void ernesteApi.auth.session(controller.signal)
         .then((session) => {
           if (!controller.signal.aborted) {
             setUserName(session?.user?.name.trim() || '');
