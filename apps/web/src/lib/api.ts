@@ -120,6 +120,10 @@ function mcpHeaders(token: string, sessionId?: string) {
 
 export const ernesteApi = {
   health: () => readSuccess(rpc.api.health.$get()),
+  onboarding: {
+    status: () => readSuccess(rpc.api.onboarding.status.$get()),
+    complete: () => readSuccess(rpc.api.onboarding.complete.$post()),
+  },
   auth: {
     session: (signal?: AbortSignal) =>
       readJson<{ user: AuthUser; session: AuthSession } | null>(
@@ -143,8 +147,8 @@ export const ernesteApi = {
       readSuccess(rpc.api.agents[':id'].$patch({ param: idParam(id), json })),
     delete: (id: string) =>
       readSuccess(rpc.api.agents[':id'].$delete({ param: idParam(id) })),
-    importOpenWebUI: (models: unknown[]) =>
-      readSuccess(rpc.api.agents.import.openwebui.$post({ json: { models } })),
+    importOpenWebUI: (models: unknown[], replaceDefaults = false) =>
+      readSuccess(rpc.api.agents.import.openwebui.$post({ json: { models, replaceDefaults } })),
   },
   permissions: {
     list: (id: string, signal?: AbortSignal) =>
@@ -239,6 +243,8 @@ export const ernesteApi = {
       readSuccess(rpc.api.sandboxes[':harness'].stop.$post({ param: { harness } })),
     login: (harness: HarnessType, apiKey?: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].login.$post({ param: { harness }, json: { apiKey } })),
+    addFxProvider: (json: { name: string; baseUrl: string; apiKey?: string }) =>
+      readSuccess(rpc.api.sandboxes.fx.providers.$post({ json })),
   },
   bearerTokens: {
     list: () => readSuccess(rpc.api.settings.tokens.$get()),

@@ -80,6 +80,15 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   const routes = app
     .use('*', cors())
     .get('/api/health', (c) => c.json({ status: 'ok' as const, service: 'erneste-server' as const }))
+    .get('/api/onboarding/status', (c) => {
+      const hasOwner = db.select({ id: schema.user.id }).from(schema.user).all().length > 0;
+      const doneRow = db
+        .select()
+        .from(schema.appSettings)
+        .where(eq(schema.appSettings.key, 'onboarding_completed'))
+        .get();
+      return c.json({ hasOwner, completed: doneRow?.value === 'true' });
+    })
 
     // Better Auth owns these responses and handles additional auth paths.
     .get('/api/auth/get-session', (c) => handleAuth(c.req.raw))
@@ -219,10 +228,17 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       return c.json({ deleted: true });
     })
 
-    .post('/api/agents/import/openwebui', rpcInput<{ json: { models: unknown[] } }>(), async (c) => {
+    .post('/api/agents/import/openwebui', rpcInput<{ json: { models: unknown[]; replaceDefaults?: boolean } }>(), async (c) => {
       const body = await c.req.json();
       const rawModels = Array.isArray(body) ? body : Array.isArray(body?.models) ? body.models : [];
       if (!rawModels.length) return c.json({ error: 'No Open WebUI models provided' }, 400);
+
+      if (body?.replaceDefaults) {
+        for (const defaultId of ['agent-research', 'agent-smart-home', 'agent-kb']) {
+          db.delete(schema.permissionRules).where(eq(schema.permissionRules.agentProfileId, defaultId)).run();
+          db.delete(schema.agentProfiles).where(eq(schema.agentProfiles.id, defaultId)).run();
+        }
+      }
 
       const now = new Date().toISOString();
       const imported: Array<ReturnType<typeof serializeAgent>> = [];
@@ -952,6 +968,49 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         .filter((connector) => connector.name.toLowerCase().includes(q));
       return c.json({ agents, sessions, tools: [...pluginsList, ...remoteMcps, ...connectors], remoteMcps, connectors });
     })
+
+    // Onboarding completion & fx provider config
+    .post('/api/onboarding/complete', (c) => {
+      const now = new Date().toISOString();
+      db.insert(schema.appSettings)
+        .values({ key: 'onboarding_completed', value: 'true', updatedAt: now })
+        .onConflictDoUpdate({
+          target: schema.appSettings.key,
+          set: { value: 'true', updatedAt: now },
+        })
+        .run();
+      return c.json({ completed: true });
+    })
+    .post(
+      '/api/sandboxes/fx/providers',
+      rpcInput<{ json: { name: string; baseUrl: string; apiKey?: string } }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const name = String(body.name ?? '').trim();
+        const baseUrl = String(body.baseUrl ?? '').trim();
+        if (!name || !baseUrl) {
+          return c.json({ error: 'Provider name and baseUrl are required' }, 400);
+        }
+        const now = new Date().toISOString();
+        const existingRow = db
+          .select()
+          .from(schema.appSettings)
+          .where(eq(schema.appSettings.key, 'fx_providers'))
+          .get();
+        const list: Array<{ name: string; baseUrl: string; hasApiKey: boolean }> =
+          existingRow ? JSON.parse(existingRow.value) : [];
+        const entry = { name, baseUrl, hasApiKey: Boolean(body.apiKey) };
+        const next = [...list.filter((p) => p.name !== name), entry];
+        db.insert(schema.appSettings)
+          .values({ key: 'fx_providers', value: JSON.stringify(next), updatedAt: now })
+          .onConflictDoUpdate({
+            target: schema.appSettings.key,
+            set: { value: JSON.stringify(next), updatedAt: now },
+          })
+          .run();
+        return c.json({ provider: entry, providers: next }, 201);
+      },
+    )
 
     // Inbound MCP OAuth 2.1 Server (RFC 9728 / 8414 / 7591 / PKCE)
     .get('/.well-known/oauth-protected-resource', (c) =>

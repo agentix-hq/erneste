@@ -1,0 +1,387 @@
+import { useState } from 'react';
+import { ernesteApi } from '../lib/api';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { Textarea } from './ui/textarea';
+import { HatIcon } from './HatIcon';
+import type { HarnessType } from '../../../../packages/acp-bridge/src/types';
+
+export function OnboardingWizard({
+  hasOwner,
+  signedIn,
+  onComplete,
+}: {
+  hasOwner: boolean;
+  signedIn: boolean;
+  onComplete: () => void;
+}) {
+  const [step, setStep] = useState<1 | 2 | 3>(signedIn ? 2 : 1);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  // Step 1: Owner Account
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [repeatPassword, setRepeatPassword] = useState('');
+
+  // Step 2: Harness & fx provider
+  const [harness, setHarness] = useState<HarnessType>('antigravity');
+  const [apiKey, setApiKey] = useState('');
+  const [fxProviderName, setFxProviderName] = useState('LM Studio (Local)');
+  const [fxBaseUrl, setFxBaseUrl] = useState('http://brique-de-gaming:1234/v1');
+  const [loginStatus, setLoginStatus] = useState('');
+
+  // Step 3: Search & Migration
+  const [registrySource, setRegistrySource] = useState('');
+  const [openWebUiJson, setOpenWebUiJson] = useState('');
+  const [replaceDefaults, setReplaceDefaults] = useState(true);
+  const [step3Notice, setStep3Notice] = useState('');
+
+  async function submitStep1() {
+    setError('');
+    if (!hasOwner && password !== repeatPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    try {
+      if (!hasOwner) {
+        await ernesteApi.auth.signUp({
+          name: name.trim() || 'Owner',
+          email: email.trim(),
+          password,
+        });
+        setStep(2);
+      } else {
+        await ernesteApi.auth.signIn({ email: email.trim(), password });
+        const status = await ernesteApi.onboarding.status();
+        if (status.completed) {
+          onComplete();
+        } else {
+          setStep(2);
+        }
+      }
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runHarnessLogin() {
+    setError('');
+    setBusy(true);
+    try {
+      if (harness === 'fx') {
+        await ernesteApi.sandboxes.addFxProvider({
+          name: fxProviderName.trim() || 'Custom Provider',
+          baseUrl: fxBaseUrl.trim(),
+          apiKey: apiKey.trim() || undefined,
+        });
+      }
+      const res = await ernesteApi.sandboxes.login(
+        harness,
+        apiKey.trim() || undefined,
+      );
+      setLoginStatus(
+        typeof res === 'object' && res && 'message' in res
+          ? String((res as { message?: string }).message)
+          : `${harness} login started.`,
+      );
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function finishOnboarding() {
+    setError('');
+    setBusy(true);
+    try {
+      if (registrySource.trim()) {
+        const { registry } = await ernesteApi.registries.create({
+          name: 'Subpolar Registry',
+          source: registrySource.trim(),
+        });
+        await ernesteApi.registries.sync(registry.id);
+      }
+      if (openWebUiJson.trim()) {
+        const parsed = JSON.parse(openWebUiJson);
+        const models = Array.isArray(parsed) ? parsed : (parsed.models ?? []);
+        const res = await ernesteApi.agents.importOpenWebUI(
+          models,
+          replaceDefaults,
+        );
+        setStep3Notice(
+          `Imported ${res.imported.length} agents (skipped ${res.skipped.length}).`,
+        );
+      }
+      await ernesteApi.onboarding.complete();
+      onComplete();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[#141312] p-6 text-[#faf8f5]">
+      <div className="w-full max-w-[520px] rounded-2xl border border-[#302e2b] bg-[#1e1d1b] p-7 shadow-2xl">
+        <div className="mb-6 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <HatIcon color="#c85a32" glyph="mustache" size={34} />
+            <span className="font-serif text-2xl font-bold">Erneste</span>
+          </div>
+          <div className="flex items-center gap-1.5" aria-label={`Step ${step} of 3`}>
+            {[1, 2, 3].map((n) => (
+              <span
+                key={n}
+                className="h-1.5 w-6 rounded-full"
+                style={{
+                  background:
+                    n < step ? '#2e9e6b' : n === step ? '#c85a32' : '#302e2b',
+                }}
+              />
+            ))}
+          </div>
+        </div>
+
+        {error && (
+          <div className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+            {error}
+          </div>
+        )}
+
+        {step === 1 && (
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitStep1();
+            }}
+          >
+            <div>
+              <h1 className="font-serif text-2xl font-bold">
+                {hasOwner ? 'Sign in to Erneste' : 'Welcome to Erneste'}
+              </h1>
+              <p className="mt-1 text-sm text-[#a8a29e]">
+                {hasOwner
+                  ? 'Sign in with your owner account to continue.'
+                  : 'Create your single-operator owner account to secure your harnesses and MCP Gateway.'}
+              </p>
+            </div>
+            {!hasOwner && (
+              <label className="block space-y-1 text-xs text-[#a8a29e]">
+                Name
+                <Input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Andrew"
+                  required
+                />
+              </label>
+            )}
+            <label className="block space-y-1 text-xs text-[#a8a29e]">
+              Email
+              <Input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@home.lab"
+                required
+              />
+            </label>
+            <label className="block space-y-1 text-xs text-[#a8a29e]">
+              Password
+              <Input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+            </label>
+            {!hasOwner && (
+              <label className="block space-y-1 text-xs text-[#a8a29e]">
+                Repeat password
+                <Input
+                  type="password"
+                  value={repeatPassword}
+                  onChange={(e) => setRepeatPassword(e.target.value)}
+                  required
+                />
+              </label>
+            )}
+            <Button type="submit" className="w-full" disabled={busy}>
+              {busy
+                ? 'Working…'
+                : hasOwner
+                  ? 'Sign In →'
+                  : 'Create Owner Account →'}
+            </Button>
+          </form>
+        )}
+
+        {step === 2 && (
+          <div className="space-y-4">
+            <div>
+              <h1 className="font-serif text-2xl font-bold">
+                Connect First Harness
+              </h1>
+              <p className="mt-1 text-sm text-[#a8a29e]">
+                Authenticate a sandboxed harness natively (ToS-compliant). Select{' '}
+                <code>fx</code> to add a custom OpenAI-compatible provider &amp;
+                login.
+              </p>
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              {(['antigravity', 'opencode', 'codex', 'fx'] as HarnessType[]).map(
+                (h) => (
+                  <button
+                    key={h}
+                    type="button"
+                    onClick={() => setHarness(h)}
+                    className="rounded-lg border px-2 py-2 text-xs font-medium transition-colors"
+                    style={{
+                      borderColor: harness === h ? '#c85a32' : '#302e2b',
+                      background: harness === h ? '#2b231f' : '#171615',
+                    }}
+                  >
+                    {h === 'antigravity' ? 'agy' : h}
+                  </button>
+                ),
+              )}
+            </div>
+
+            {harness === 'fx' && (
+              <div className="space-y-2.5 rounded-xl border border-[#35322e] bg-[#171615] p-3.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-[#c85a32]">
+                  fx Provider + Login
+                </div>
+                <Input
+                  aria-label="fx provider name"
+                  placeholder="Provider name (e.g. LM Studio)"
+                  value={fxProviderName}
+                  onChange={(e) => setFxProviderName(e.target.value)}
+                />
+                <Input
+                  aria-label="fx provider base URL"
+                  placeholder="Base URL (e.g. http://brique-de-gaming:1234/v1)"
+                  value={fxBaseUrl}
+                  onChange={(e) => setFxBaseUrl(e.target.value)}
+                />
+              </div>
+            )}
+
+            <Input
+              type="password"
+              aria-label="API Key (optional)"
+              placeholder="API key (optional for no-browser / local login)"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+            />
+
+            <Button
+              type="button"
+              variant="secondary"
+              className="w-full"
+              disabled={busy}
+              onClick={() => void runHarnessLogin()}
+            >
+              {harness === 'fx'
+                ? 'Add fx Provider & Run Login'
+                : `Run ${harness} Login`}
+            </Button>
+
+            {loginStatus && (
+              <p className="rounded-lg bg-[#171615] p-2.5 text-xs text-emerald-400">
+                {loginStatus}
+              </p>
+            )}
+
+            <div className="flex items-center justify-between pt-2">
+              <button
+                type="button"
+                className="text-xs text-[#78716c] hover:text-[#faf8f5]"
+                onClick={() => setStep(3)}
+              >
+                Skip for now
+              </button>
+              <Button type="button" onClick={() => setStep(3)}>
+                Continue →
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="space-y-4">
+            <div>
+              <h1 className="font-serif text-2xl font-bold">
+                Tools &amp; Migration
+              </h1>
+              <p className="mt-1 text-sm text-[#a8a29e]">
+                Optionally sync a Subpolar plugin registry or import your Open
+                WebUI agents.
+              </p>
+            </div>
+
+            <label className="block space-y-1 text-xs text-[#a8a29e]">
+              Subpolar Plugin Registry (optional)
+              <Input
+                placeholder="Local path or https://.../catalog.json"
+                value={registrySource}
+                onChange={(e) => setRegistrySource(e.target.value)}
+              />
+            </label>
+
+            <label className="block space-y-1 text-xs text-[#a8a29e]">
+              Import Open WebUI Agents JSON (optional)
+              <Textarea
+                rows={4}
+                placeholder="Paste Open WebUI models export JSON..."
+                value={openWebUiJson}
+                onChange={(e) => setOpenWebUiJson(e.target.value)}
+              />
+            </label>
+
+            <label className="flex items-center gap-2 text-xs text-[#a8a29e]">
+              <input
+                type="checkbox"
+                checked={replaceDefaults}
+                onChange={(e) => setReplaceDefaults(e.target.checked)}
+              />
+              Replace default seeded agents on import
+            </label>
+
+            {step3Notice && (
+              <p className="text-xs text-emerald-400">{step3Notice}</p>
+            )}
+
+            <div className="flex items-center justify-between pt-2">
+              <button
+                type="button"
+                className="text-xs text-[#78716c] hover:text-[#faf8f5]"
+                disabled={busy}
+                onClick={() =>
+                  void ernesteApi.onboarding.complete().then(onComplete)
+                }
+              >
+                Skip for now
+              </button>
+              <Button
+                type="button"
+                disabled={busy}
+                onClick={() => void finishOnboarding()}
+              >
+                {busy ? 'Finishing…' : 'Finish & Open Erneste'}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
