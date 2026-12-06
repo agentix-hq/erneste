@@ -49,6 +49,7 @@ export interface Sandbox {
   harness: string;
   status: string;
   authStatus?: string;
+  added: boolean;
   models: Array<string | { id: string; name?: string }>;
 }
 
@@ -249,6 +250,7 @@ export const ernesteApi = {
   },
   sandboxes: {
     list: () => readSuccess(rpc.api.sandboxes.$get()),
+    add: (harness: HarnessType) => readSuccess(rpc.api.sandboxes[':harness'].add.$post({ param: { harness } })),
     start: (harness: HarnessType, agentId?: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].start.$post({ param: { harness }, json: { agentId } })),
     stop: (harness: HarnessType) =>

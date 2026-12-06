@@ -15,6 +15,7 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Badge } from './ui/badge';
 import { accountChangedEvent } from './Sidebar';
+import { applyTheme, parseTheme, saveThemes, selectTheme, selectedTheme, storedThemes } from '../lib/themes';
 
 type Item = {
   id: string;
@@ -61,11 +62,15 @@ export function SettingsModal({
   onError: (s: string) => void;
 }) {
   const [activeTab, setActiveTab] = useState('Account');
-  const [selectedHarness, setSelectedHarness] = useState<'antigravity' | 'opencode' | 'codex' | 'fx'>('codex');
+  const [selectedHarness, setSelectedHarness] = useState<'antigravity' | 'opencode' | 'codex' | 'fx' | null>(null);
+  const [addingHarness, setAddingHarness] = useState(false);
   const [connectorRevision, setConnectorRevision] = useState(0);
   const [theme, setTheme] = useState(
     () => localStorage.getItem('theme') || 'Dark',
   );
+  const [themes, setThemes] = useState(storedThemes);
+  const [themeId, setThemeId] = useState(selectedTheme);
+  const [themeError, setThemeError] = useState('');
   const [signed, setSigned] = useState('');
   const [accountName, setAccountName] = useState('');
   const [savedAccountName, setSavedAccountName] = useState('');
@@ -93,9 +98,9 @@ export function SettingsModal({
   const [openWebUiJson, setOpenWebUiJson] = useState('');
   const [importSummary, setImportSummary] = useState('');
   useEffect(() => {
-    document.documentElement.dataset.theme = theme.toLowerCase();
     localStorage.setItem('theme', theme);
-  }, [theme]);
+    applyTheme(theme, themeId, themes);
+  }, [theme, themeId, themes]);
   async function load() {
     try {
       const session = await ernesteApi.auth.session();
@@ -373,7 +378,7 @@ export function SettingsModal({
                 </div>
                 <div className="harness-settings-panel">
                   <div className="harness-list" aria-label="Harnesses">
-                    {(['codex', 'opencode', 'antigravity', 'fx'] as const).map((h) => {
+                    {(['codex', 'opencode', 'antigravity', 'fx'] as const).filter((h) => sandboxes.some((item) => item.harness === h && item.added)).map((h) => {
                       const sandbox = sandboxes.find((item) => item.harness === h);
                       const label = { codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[h];
                       return (
@@ -384,8 +389,16 @@ export function SettingsModal({
                         </button>
                       );
                     })}
+                    {addingHarness ? (
+                      <div className="harness-add-options">
+                        {(['codex', 'opencode', 'antigravity', 'fx'] as const).filter((h) => !sandboxes.some((item) => item.harness === h && item.added)).map((h) => (
+                          <button key={h} type="button" onClick={() => void run(async () => { await ernesteApi.sandboxes.add(h); setSelectedHarness(h); setAddingHarness(false); })}>+ {h}</button>
+                        ))}
+                        <button type="button" onClick={() => setAddingHarness(false)}>Cancel</button>
+                      </div>
+                    ) : <button type="button" className="harness-add" onClick={() => setAddingHarness(true)}>+ Add harness connection</button>}
                   </div>
-                  <div className="harness-detail">
+                  {selectedHarness && sandboxes.some((item) => item.harness === selectedHarness && item.added) ? <div className="harness-detail">
                     <h3>{{ codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[selectedHarness]}</h3>
                     <div className="harness-detail-section">
                       <h4>Status</h4>
@@ -409,26 +422,39 @@ export function SettingsModal({
                       })}>Login</Button>
                       {loginOutput[selectedHarness] && <pre>{loginOutput[selectedHarness]}</pre>}
                     </div>
-                  </div>
+                  </div> : <div className="harness-detail"><p>Select or add a harness connection.</p></div>}
                 </div>
               </TabsContent>
               <TabsContent value="Appearance">
-                <h3>Appearance</h3>
-                <p>Choose how Erneste looks on this device.</p>
-                <div className="themechoices">
-                  {['Dark', 'Light', 'System'].map((t) => (
-                    <Button
-                      key={t}
-                      variant={
-                        theme.toLowerCase() === t.toLowerCase()
-                          ? 'default'
-                          : 'secondary'
-                      }
-                      aria-pressed={theme.toLowerCase() === t.toLowerCase()}
-                      onClick={() => setTheme(t)}
-                    >
-                      {t}
-                    </Button>
+                <h3>Color scheme</h3>
+                <div className="scheme-grid">
+                  {['System', 'Light', 'Dark'].map((value) => (
+                    <button type="button" key={value} className="scheme-choice" aria-pressed={theme.toLowerCase() === value.toLowerCase()} onClick={() => setTheme(value)}>
+                      <span className={`scheme-preview scheme-${value.toLowerCase()}`} aria-hidden="true"><i /><b /><em /></span>
+                      <span>{value}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="themes-heading"><h3>Themes</h3><label className="theme-import">+ Add theme<input type="file" accept=".json,application/json" onChange={async (event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (!file) return;
+                  try {
+                    const imported = parseTheme(await file.text());
+                    const next = [...themes, imported];
+                    saveThemes(next); setThemes(next); setThemeId(imported.id); selectTheme(imported.id); setThemeError('');
+                  } catch (error) { setThemeError(`Could not import theme: ${error instanceof Error ? error.message : String(error)}`); }
+                }} /></label></div>
+                {themeError && <p role="alert">{themeError}</p>}
+                <div className="theme-grid">
+                  {[{ id: 'erneste', name: 'Erneste', appearance: 'dark' as const, colors: {} }, ...themes].map((item) => (
+                    <div className="theme-card" key={item.id}>
+                      <button type="button" className="theme-card-select" aria-pressed={themeId === item.id} onClick={() => { setThemeId(item.id); selectTheme(item.id); }}>
+                        <span className="theme-swatch" style={{ background: item.colors.accent || item.colors['button.background'] || '#d9622b' }} />
+                        <span>{item.name}</span>
+                      </button>
+                      {item.id !== 'erneste' && <button type="button" aria-label={`Remove ${item.name}`} onClick={() => { const next = themes.filter((entry) => entry.id !== item.id); saveThemes(next); setThemes(next); if (themeId === item.id) { setThemeId('erneste'); selectTheme('erneste'); } }}>×</button>}
+                    </div>
                   ))}
                 </div>
               </TabsContent>

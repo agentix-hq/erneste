@@ -11,6 +11,7 @@ import {
 } from './lib/api';
 import { Sidebar } from './components/Sidebar';
 import { HatIcon } from './components/HatIcon';
+import { applyTheme, selectedTheme } from './lib/themes';
 import { Pin } from 'lucide-react';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { SettingsModal } from './components/SettingsModal';
@@ -126,9 +127,10 @@ export default function App() {
   }, [refresh, loadSession]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = (
-      localStorage.getItem('theme') || 'dark'
-    ).toLowerCase();
+    const applyAppearance = () => applyTheme(localStorage.getItem('theme') || 'Dark', selectedTheme());
+    applyAppearance();
+    const media = window.matchMedia('(prefers-color-scheme: light)');
+    media.addEventListener('change', applyAppearance);
     function openSearch(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
@@ -136,7 +138,7 @@ export default function App() {
       }
     }
     window.addEventListener('keydown', openSearch);
-    return () => window.removeEventListener('keydown', openSearch);
+    return () => { window.removeEventListener('keydown', openSearch); media.removeEventListener('change', applyAppearance); };
   }, []);
 
   function selectSession(id: string) {

@@ -77,6 +77,16 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   const sseListeners = runtime.listeners;
 
   const handleAuth = createAuthHandler(db, auth);
+  function addedHarnesses(): Harness[] {
+    const row = db.select().from(schema.appSettings).where(eq(schema.appSettings.key, 'added_harnesses')).get();
+    try { const value = JSON.parse(row?.value ?? '[]'); return Array.isArray(value) ? value.filter(validHarness) : []; } catch { return []; }
+  }
+  function addHarness(harness: Harness) {
+    const value = JSON.stringify([...new Set([...addedHarnesses(), harness])]);
+    const updatedAt = new Date().toISOString();
+    db.insert(schema.appSettings).values({ key: 'added_harnesses', value, updatedAt })
+      .onConflictDoUpdate({ target: schema.appSettings.key, set: { value, updatedAt } }).run();
+  }
   const routes = app
     .use('*', cors())
     .get('/api/health', (c) => c.json({ status: 'ok' as const, service: 'erneste-server' as const }))
@@ -904,21 +914,29 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     // Sandboxes & Harness Login
     .get('/api/sandboxes', async (c) => {
       const statuses = await runtime.dockerManager.listStatuses();
+      const added = addedHarnesses();
       const sandboxes = await Promise.all(
         Object.entries(statuses).map(async ([harness, status]) => {
           const adapter = runtime.adapters.get(harness as Harness);
           const models = status === 'running' && adapter
             ? await adapter.listModels().catch(() => [])
             : [];
-          return { harness, status, models };
+          return { harness, status, models, added: added.includes(harness as Harness) };
         }),
       );
       return c.json({ sandboxes });
+    })
+    .post('/api/sandboxes/:harness/add', async (c) => {
+      const harness = c.req.param('harness');
+      if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
+      addHarness(harness);
+      return c.json({ added: true });
     })
     .post('/api/sandboxes/:harness/start', rpcInput<{ json: { agentId?: string } }>(), async (c) => {
       const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
       const body = await c.req.json().catch(() => ({}));
       const name = await runtime.dockerManager.startInstance(harness, String(body.agentId ?? 'default'), runtime.workspace);
+      addHarness(harness);
       broadcast('sandbox:status', { harness, status: 'running' }); return c.json({ sandbox: { harness, status: 'running' as const, name } });
     })
     .post('/api/sandboxes/:harness/stop', async (c) => {
@@ -927,7 +945,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     })
     .post('/api/sandboxes/:harness/login', rpcInput<{ json: { apiKey?: string } }>(), async (c) => {
       const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
-      const body = await c.req.json().catch(() => ({})); const result = await runtime.harnessAuth.login(harness, body.apiKey); return c.json({ harness, ...result });
+      const body = await c.req.json().catch(() => ({})); const result = await runtime.harnessAuth.login(harness, body.apiKey); addHarness(harness); return c.json({ harness, ...result });
     })
 
     // External MCP Gateway Bearer Tokens

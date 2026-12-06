@@ -1036,3 +1036,24 @@ footer span {
 .account-action-rows { border-top: 1px solid var(--border); }
 .settingscontent .account-action-rows button { display: flex; justify-content: space-between; align-items: center; width: 100%; margin: 0; padding: 14px 0; border-bottom: 1px solid var(--border); text-align: left; }
 .account-action-rows .account-delete { color: #e98c83; }
+
+.scheme-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 16px 0 30px; }
+.settingscontent .scheme-choice { display: grid; gap: 8px; width: 100%; margin: 0; padding: 8px; border: 1px solid var(--border); border-radius: 9px; color: var(--muted); text-align: center; }
+.settingscontent .scheme-choice[aria-pressed=true] { border-color: var(--accent); color: var(--text); }
+.scheme-preview { position: relative; display: block; height: 75px; overflow: hidden; border: 1px solid #4445; border-radius: 5px; background: #19191b; }
+.scheme-preview::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 25%; border-right: 1px solid #8884; background: #252528; }
+.scheme-preview i, .scheme-preview b, .scheme-preview em { position: absolute; left: 34%; right: 12%; height: 6px; border-radius: 6px; background: #7775; }
+.scheme-preview i { top: 24px; } .scheme-preview b { top: 39px; right: 30%; } .scheme-preview em { bottom: 8px; height: 12px; background: transparent; border: 1px solid #8885; }
+.scheme-light { background: #f9f9f9; } .scheme-light::before { background: #efefef; } .scheme-system { background: linear-gradient(90deg, #f8f8f8 50%, #19191b 50%); } .scheme-system::before { background: #efefef; }
+.themes-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.settingscontent .themes-heading h3 { margin: 0; }
+.theme-import { display: inline-flex; cursor: pointer; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; }
+.theme-import input { display: none; }
+.theme-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 16px; }
+.theme-card { display: flex; align-items: center; gap: 4px; padding: 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--side); }
+.settingscontent .theme-card-select { display: flex; align-items: center; flex: 1; min-width: 0; gap: 10px; margin: 0; text-align: left; }
+.theme-card-select[aria-pressed=true] { color: var(--accent); }
+.theme-swatch { display: block; width: 30px; height: 30px; flex: 0 0 30px; border-radius: 50%; box-shadow: inset 0 0 12px #fff4; }
+
+.settingscontent .harness-add, .settingscontent .harness-add-options button { display: block; width: 100%; margin: 0; padding: 14px 12px; color: var(--muted); text-align: left; }
+.settingscontent .harness-add:hover, .settingscontent .harness-add-options button:hover { background: var(--card); color: var(--text); }

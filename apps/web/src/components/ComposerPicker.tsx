@@ -39,7 +39,7 @@ export function ComposerPicker({
     session.harness;
   const running = sandbox?.status === 'running';
   const enabledHarnesses = harnesses.filter(
-    (harness) => sandboxes.find((item) => item.harness === harness.id)?.status === 'running',
+    (harness) => sandboxes.find((item) => item.harness === harness.id)?.added,
   );
   const filteredModels = models.filter((model) =>
     `${model.name ?? ''} ${model.id}`
@@ -110,7 +110,7 @@ export function ComposerPicker({
                     className={`flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-xs ${active ? 'bg-[#d9622b]/15 text-[#ec956c]' : 'text-[var(--muted)] hover:bg-[var(--card)]'}`}
                   >
                     <span>{harness.label}</span>
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    <span className={`h-1.5 w-1.5 rounded-full ${sandboxes.find((item) => item.harness === harness.id)?.status === 'running' ? 'bg-emerald-400' : 'bg-[#6b6760]'}`} />
                   </button>
                 );
               }) : (
