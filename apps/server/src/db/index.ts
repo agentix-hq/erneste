@@ -119,6 +119,14 @@ CREATE TABLE IF NOT EXISTS plugins (
   config_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS plugin_registries (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  source TEXT NOT NULL,
+  last_synced_at TEXT,
+  plugin_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS web_search_providers (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL,

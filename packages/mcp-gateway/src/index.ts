@@ -6,6 +6,7 @@ export * from './remote-mcp';
 export * from './mcp-oauth';
 export * from './web-search';
 export * from './gateway';
+export * from './code-mode';
 export * from './http-mcp';
 export * from './starter-plugins/obsidian';
 export * from './starter-plugins/smart-home';

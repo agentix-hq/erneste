@@ -6,6 +6,7 @@ import { createDefaultRegistry, type HarnessAdapterRegistry } from '@erneste/acp
 import { ConnectorHub } from '@erneste/connector';
 import {
   ApprovalManager,
+  ernesteMetaPlugin,
   ExaMcpProvider,
   FirecrawlMcpProvider,
   McpGateway,
@@ -103,6 +104,81 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   });
 
   const remoteMcpRegistry = new RemoteMcpRegistry();
+  let activeMetaProfileId: string | null = null;
+  pluginHost.register(
+    ernesteMetaPlugin({
+      getAllowedCapabilities: () => {
+        if (!activeMetaProfileId) return [];
+        const row = db
+          .select()
+          .from(schema.agentProfiles)
+          .where(eq(schema.agentProfiles.id, activeMetaProfileId))
+          .get();
+        if (!row) return [];
+        try {
+          const parsed = JSON.parse(row.metaCapabilitiesJson || '[]');
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
+        }
+      },
+      listProfiles: async () => db.select().from(schema.agentProfiles).all(),
+      upsertProfile: async (profile) => {
+        const now = new Date().toISOString();
+        const id =
+          typeof profile.id === 'string' && profile.id.trim()
+            ? profile.id
+            : `agent-${crypto.randomUUID().slice(0, 8)}`;
+        const existing = db
+          .select()
+          .from(schema.agentProfiles)
+          .where(eq(schema.agentProfiles.id, id))
+          .get();
+        if (existing) {
+          const updated = {
+            ...existing,
+            ...(profile.name !== undefined ? { name: String(profile.name) } : {}),
+            ...(profile.instructions !== undefined
+              ? { instructions: String(profile.instructions) }
+              : {}),
+            ...(Array.isArray(profile.metaCapabilities)
+              ? { metaCapabilitiesJson: JSON.stringify(profile.metaCapabilities) }
+              : {}),
+            updatedAt: now,
+          };
+          db.update(schema.agentProfiles)
+            .set(updated)
+            .where(eq(schema.agentProfiles.id, id))
+            .run();
+          return updated;
+        }
+        const created = {
+          id,
+          name: String(profile.name ?? 'New Agent'),
+          hatColor: '#d9622b',
+          hatGlyph: 'sparkles',
+          defaultHarness: 'antigravity',
+          defaultModel: 'gemini-4-neon',
+          contextTier: 'standard',
+          instructions: String(profile.instructions ?? ''),
+          metaCapabilitiesJson: JSON.stringify(
+            Array.isArray(profile.metaCapabilities) ? profile.metaCapabilities : [],
+          ),
+          pinned: false,
+          createdAt: now,
+          updatedAt: now,
+        };
+        db.insert(schema.agentProfiles).values(created).run();
+        return created;
+      },
+      listTools: async () => ({
+        remoteMcps: db.select().from(schema.remoteMcps).all(),
+        plugins: db.select().from(schema.plugins).all(),
+        registries: db.select().from(schema.pluginRegistries).all(),
+      }),
+      listConnectors: async () => db.select().from(schema.connectors).all(),
+    }),
+  );
   const localSources = [pluginHost, connectorHub.asGatewayTransport()];
   const sources: ConnectorToolTransport[] = [...localSources];
   const searchProviders: WebSearchProvider[] = [];
@@ -177,6 +253,9 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     remoteMcpRegistry,
     webSearchRouter,
     gateway,
+    setActiveProfileId(id: string | null) {
+      activeMetaProfileId = id;
+    },
     syncToolsFromDb,
     adapters: options.adapters ?? createDefaultRegistry(),
     dockerManager,

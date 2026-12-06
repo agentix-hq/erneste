@@ -130,6 +130,15 @@ export const plugins = sqliteTable('plugins', {
   createdAt: text('created_at').notNull(),
 });
 
+export const pluginRegistries = sqliteTable('plugin_registries', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  source: text('source').notNull(),
+  lastSyncedAt: text('last_synced_at'),
+  pluginCount: integer('plugin_count').notNull().default(0),
+  createdAt: text('created_at').notNull(),
+});
+
 export const webSearchProviders = sqliteTable('web_search_providers', {
   id: text('id').primaryKey(),
   kind: text('kind').notNull(),

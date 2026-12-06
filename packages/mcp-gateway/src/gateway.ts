@@ -6,7 +6,13 @@ import {
 import type { ConnectorToolTransport } from './remote-mcp';
 import type { ToolDefinition } from './plugins';
 import type { WebSearchProvider } from './web-search';
+import { runCodeMode } from './code-mode';
 export type ContextTier = 'compact' | 'standard' | 'full';
+export const OUTPUT_TIER_LIMITS: Record<ContextTier, number> = {
+  compact: 4_096,
+  standard: 16_384,
+  full: 65_536,
+};
 export interface GatewayContext {
   profileId: string;
   sessionId: string;
@@ -29,11 +35,49 @@ export function trimSchema(value: unknown, tier: ContextTier): unknown {
   );
 }
 export class McpGateway {
+  private outputHandles = new Map<string, string>();
   constructor(
     private sources: ConnectorToolTransport[],
     private approvals: ApprovalManager,
     private search: WebSearchProvider,
   ) {}
+  private capOutput(value: unknown, tier: ContextTier): unknown {
+    const limit = OUTPUT_TIER_LIMITS[tier];
+    const serialized =
+      typeof value === 'string' ? value : JSON.stringify(value);
+    if (!serialized || serialized.length <= limit) return value;
+    const outputHandle = `out-${crypto.randomUUID().slice(0, 8)}`;
+    this.outputHandles.set(outputHandle, serialized);
+    if (this.outputHandles.size > 100) {
+      const oldest = this.outputHandles.keys().next().value;
+      if (oldest) this.outputHandles.delete(oldest);
+    }
+    return {
+      truncated: true,
+      outputHandle,
+      totalChars: serialized.length,
+      preview: serialized.slice(0, limit),
+      nextOffset: limit,
+    };
+  }
+  read_output_chunk(outputHandle: string, offset = 0, limit = 4_096) {
+    const full = this.outputHandles.get(outputHandle);
+    if (full === undefined) throw new Error('Unknown or expired outputHandle');
+    const safeOffset = Math.max(0, Math.min(offset, full.length));
+    const safeLimit = Math.max(1, Math.min(limit, 65_536));
+    const chunk = full.slice(safeOffset, safeOffset + safeLimit);
+    const nextOffset =
+      safeOffset + chunk.length < full.length
+        ? safeOffset + chunk.length
+        : null;
+    return {
+      outputHandle,
+      offset: safeOffset,
+      totalChars: full.length,
+      chunk,
+      nextOffset,
+    };
+  }
   async search_tools(
     ctx: GatewayContext,
     query = '',
@@ -63,6 +107,13 @@ export class McpGateway {
     name: string,
     args: Record<string, unknown>,
   ) {
+    if (name === 'read_output_chunk') {
+      return this.read_output_chunk(
+        String(args.outputHandle ?? ''),
+        Number(args.offset ?? 0),
+        Number(args.limit ?? OUTPUT_TIER_LIMITS[ctx.tier]),
+      );
+    }
     if (
       !(await this.approvals.authorize(ctx.policy, {
         profileId: ctx.profileId,
@@ -74,8 +125,20 @@ export class McpGateway {
       throw new Error('Permission denied');
     for (const source of this.sources)
       if ((await source.tools()).some((t) => t.name === name))
-        return source.execute(name, args);
+        return this.capOutput(await source.execute(name, args), ctx.tier);
     throw new Error('Unknown tool');
+  }
+  async executeCode(
+    ctx: GatewayContext,
+    code: string,
+    timeoutMs = 10_000,
+  ): Promise<unknown> {
+    const result = await runCodeMode(
+      code,
+      (toolName, args) => this.execute(ctx, toolName, args),
+      timeoutMs,
+    );
+    return this.capOutput(result, ctx.tier);
   }
   async web_search(ctx: GatewayContext, query: string) {
     if (
@@ -86,6 +149,6 @@ export class McpGateway {
       }))
     )
       throw new Error('Permission denied');
-    return this.search.search(query);
+    return this.capOutput(await this.search.search(query), ctx.tier);
   }
 }

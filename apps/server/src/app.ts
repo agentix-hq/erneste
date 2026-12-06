@@ -35,6 +35,9 @@ import {
   generatePkce,
   registerOAuthClient,
 } from '../../../packages/mcp-gateway/src/index';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { InboundOAuthServer } from './inbound-oauth';
 import {
   getOAuthSecretKey,
   parseStoredOAuth,
@@ -70,6 +73,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   const requireAuth = options.requireAuth ?? process.env.ERNESTE_ALLOW_UNAUTH_DEV !== '1';
   const runtime = options.runtime ?? createRuntime(db);
   const { broadcast } = runtime;
+  const inboundOAuth = new InboundOAuthServer(db);
   const sseListeners = runtime.listeners;
 
   const handleAuth = createAuthHandler(db, auth);
@@ -215,6 +219,77 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       return c.json({ deleted: true });
     })
 
+    .post('/api/agents/import/openwebui', rpcInput<{ json: { models: unknown[] } }>(), async (c) => {
+      const body = await c.req.json();
+      const rawModels = Array.isArray(body) ? body : Array.isArray(body?.models) ? body.models : [];
+      if (!rawModels.length) return c.json({ error: 'No Open WebUI models provided' }, 400);
+
+      const now = new Date().toISOString();
+      const imported: Array<ReturnType<typeof serializeAgent>> = [];
+      const skipped: string[] = [];
+
+      // Skip `-local` duplicates when the base agent exists (handled by Erneste Context Tiers)
+      const ids = new Set(
+        rawModels
+          .map((m: any) => (typeof m?.id === 'string' ? m.id.toLowerCase() : ''))
+          .filter(Boolean),
+      );
+
+      for (const m of rawModels as any[]) {
+        const rawId = typeof m?.id === 'string' ? m.id.trim() : '';
+        const name = typeof m?.name === 'string' && m.name.trim() ? m.name.trim() : rawId;
+        if (!name) continue;
+        if (rawId.toLowerCase().endsWith('-local') && ids.has(rawId.toLowerCase().slice(0, -6))) {
+          skipped.push(rawId);
+          continue;
+        }
+        const id = `agent-${rawId ? rawId.toLowerCase().replace(/[^a-z0-9-]+/g, '-') : crypto.randomUUID().slice(0, 8)}`;
+        const existing = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, id)).get();
+        if (existing) {
+          skipped.push(rawId || name);
+          continue;
+        }
+        const isOmni = rawId.toLowerCase() === 'omni' || name.toLowerCase() === 'omni';
+        const metaCapabilities: MetaCapability[] = isOmni
+          ? ['profiles.read', 'profiles.write', 'tools.read', 'tools.write', 'connectors.read', 'permissions.read', 'permissions.write']
+          : [];
+        const instructions = String(m?.params?.system || m?.meta?.description || '');
+        const record = {
+          id,
+          name,
+          hatColor: isOmni ? '#805ad5' : '#d9622b',
+          hatGlyph: isOmni ? 'sparkles' : 'search',
+          defaultHarness: 'antigravity',
+          defaultModel: String(m?.base_model_id || 'gemini-4-neon'),
+          contextTier: 'standard',
+          instructions,
+          metaCapabilitiesJson: JSON.stringify(metaCapabilities),
+          pinned: false,
+          createdAt: now,
+          updatedAt: now,
+        };
+        db.insert(schema.agentProfiles).values(record).run();
+
+        const toolIds: string[] = Array.isArray(m?.meta?.toolIds) ? m.meta.toolIds : [];
+        for (const toolId of toolIds) {
+          const clean = String(toolId).replace(/^server:mcp:/, '');
+          const pattern = clean.includes('exa') || clean.includes('firecrawl') ? 'web_search' : `${clean}.*`;
+          db.insert(schema.permissionRules)
+            .values({
+              id: `rule-${crypto.randomUUID().slice(0, 8)}`,
+              agentProfileId: id,
+              toolPattern: pattern,
+              action: 'allow',
+              createdAt: now,
+            })
+            .run();
+        }
+        imported.push(serializeAgent(record));
+      }
+
+      return c.json({ imported, skipped }, 201);
+    })
+
     .get('/api/agents/:id/permissions', (c) => {
       const id = c.req.param('id');
       const rules = db.select().from(schema.permissionRules).where(eq(schema.permissionRules.agentProfileId, id)).all();
@@ -343,6 +418,104 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       db.delete(schema.messages).where(eq(schema.messages.sessionId, id)).run();
       db.delete(schema.chatSessions).where(eq(schema.chatSessions.id, id)).run();
       return c.json({ deleted: true });
+    })
+
+    .post('/api/sessions/:id/fork', rpcInput<{ json: { upToMessageId?: string } }>(), async (c) => {
+      const id = c.req.param('id');
+      const body = await c.req.json().catch(() => ({}));
+      const source = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
+      if (!source) return c.json({ error: 'Session not found' }, 404);
+      const allMsgs = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
+      let slice = allMsgs;
+      if (body?.upToMessageId) {
+        const idx = allMsgs.findIndex((m) => m.id === body.upToMessageId);
+        if (idx >= 0) slice = allMsgs.slice(0, idx + 1);
+      }
+      const now = new Date().toISOString();
+      const newSessionId = `session-${crypto.randomUUID().slice(0, 8)}`;
+      const forkedSession = {
+        ...source,
+        id: newSessionId,
+        title: `${source.title} (Fork)`,
+        createdAt: now,
+        updatedAt: now,
+      };
+      db.insert(schema.chatSessions).values(forkedSession).run();
+      const copied = slice.map((m) => ({
+        ...m,
+        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+        sessionId: newSessionId,
+      }));
+      if (copied.length > 0) db.insert(schema.messages).values(copied).run();
+      return c.json({ session: forkedSession, messages: copied }, 201);
+    })
+
+    .get('/api/sessions/:id/export.md', (c) => {
+      const id = c.req.param('id');
+      const sess = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
+      if (!sess) return c.text('Session not found', 404);
+      const agent = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, sess.agentProfileId)).get();
+      const msgs = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
+      const lines = [
+        `# ${sess.title}`,
+        '',
+        `- **Agent**: ${agent?.name ?? sess.agentProfileId}`,
+        `- **Harness / Model**: ${sess.harness} · ${sess.model} (${sess.contextTier})`,
+        `- **Exported**: ${new Date().toISOString()}`,
+        '',
+        '---',
+        '',
+      ];
+      for (const m of msgs) {
+        lines.push(`## ${m.role === 'user' ? 'User' : 'Assistant'}`, '', m.content, '');
+      }
+      return c.text(lines.join('\n'), 200, {
+        'Content-Type': 'text/markdown; charset=utf-8',
+      });
+    })
+
+    .post('/api/sessions/:id/attachments', async (c) => {
+      const id = c.req.param('id');
+      const sess = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
+      if (!sess) return c.json({ error: 'Session not found' }, 404);
+      const contentType = c.req.header('content-type') ?? '';
+      let fileName = 'upload.bin';
+      let mimeType = 'application/octet-stream';
+      let data: Uint8Array;
+      if (contentType.includes('multipart/form-data')) {
+        const form = await c.req.formData();
+        const file = form.get('file');
+        if (!(file instanceof File)) return c.json({ error: 'Missing file' }, 400);
+        fileName = file.name || fileName;
+        mimeType = file.type || mimeType;
+        data = new Uint8Array(await file.arrayBuffer());
+      } else {
+        const body = await c.req.json();
+        fileName = String(body.name ?? fileName);
+        mimeType = String(body.mimeType ?? mimeType);
+        data = Buffer.from(String(body.contentBase64 ?? ''), 'base64');
+      }
+      const safeName = `${Date.now()}-${path.basename(fileName).replace(/[^a-zA-Z0-9._-]+/g, '_')}`;
+      const uploadDir = path.resolve(
+        process.env.ERNESTE_WORKSPACE_ROOT ?? '.erneste-workspaces',
+        sess.agentProfileId,
+        'uploads',
+      );
+      await mkdir(uploadDir, { recursive: true });
+      const filePath = path.join(uploadDir, safeName);
+      await writeFile(filePath, data);
+      return c.json(
+        {
+          attachment: {
+            id: `att-${crypto.randomUUID().slice(0, 8)}`,
+            name: fileName,
+            mimeType,
+            size: data.byteLength,
+            path: filePath,
+          },
+        },
+        201,
+      );
     })
 
     .post('/api/sessions/:id/messages', rpcInput<{ json: { content: string } }>(), async (c) => {
@@ -602,6 +775,42 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     })
 
     .get('/api/tools/plugins', (c) => c.json({ plugins: db.select().from(schema.plugins).all() }))
+    .get('/api/tools/registries', (c) =>
+      c.json({ registries: db.select().from(schema.pluginRegistries).all() }),
+    )
+    .post('/api/tools/registries', rpcInput<{ json: { name: string; source: string } }>(), async (c) => {
+      const body = await c.req.json();
+      const source = String(body.source ?? '').trim();
+      if (!source) return c.json({ error: 'Registry source is required' }, 400);
+      const record = {
+        id: `reg-${crypto.randomUUID().slice(0, 8)}`,
+        name: String(body.name ?? 'Subpolar Registry').trim() || 'Subpolar Registry',
+        source,
+        lastSyncedAt: null as string | null,
+        pluginCount: 0,
+        createdAt: new Date().toISOString(),
+      };
+      db.insert(schema.pluginRegistries).values(record).run();
+      return c.json({ registry: record }, 201);
+    })
+    .post('/api/tools/registries/:id/sync', async (c) => {
+      const id = c.req.param('id');
+      const existing = db.select().from(schema.pluginRegistries).where(eq(schema.pluginRegistries.id, id)).get();
+      if (!existing) return c.json({ error: 'Registry not found' }, 404);
+      try {
+        const manifests = await runtime.pluginHost.loadRegistry(existing.source);
+        const now = new Date().toISOString();
+        const updated = { ...existing, lastSyncedAt: now, pluginCount: manifests.length };
+        db.update(schema.pluginRegistries).set(updated).where(eq(schema.pluginRegistries.id, id)).run();
+        return c.json({ registry: updated, plugins: manifests });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    })
+    .delete('/api/tools/registries/:id', (c) => {
+      db.delete(schema.pluginRegistries).where(eq(schema.pluginRegistries.id, c.req.param('id'))).run();
+      return c.json({ deleted: true });
+    })
     .patch('/api/tools/plugins/:id', rpcInput<{ json: Partial<Pick<typeof schema.plugins.$inferSelect, 'enabled' | 'configJson'>> }>(), async (c) => {
       const id = c.req.param('id');
       const body = await c.req.json();
@@ -742,6 +951,75 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         .from(schema.connectors).all()
         .filter((connector) => connector.name.toLowerCase().includes(q));
       return c.json({ agents, sessions, tools: [...pluginsList, ...remoteMcps, ...connectors], remoteMcps, connectors });
+    })
+
+    // Inbound MCP OAuth 2.1 Server (RFC 9728 / 8414 / 7591 / PKCE)
+    .get('/.well-known/oauth-protected-resource', (c) =>
+      c.json(inboundOAuth.protectedResourceMetadata(new URL(c.req.url).origin)),
+    )
+    .get('/.well-known/oauth-authorization-server', (c) =>
+      c.json(inboundOAuth.authorizationServerMetadata(new URL(c.req.url).origin)),
+    )
+    .post('/oauth/register', async (c) => {
+      try {
+        const body = await c.req.json();
+        return c.json(inboundOAuth.registerClient(body), 201);
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    })
+    .get('/oauth/authorize', (c) => {
+      const clientId = c.req.query('client_id') ?? '';
+      const redirectUri = c.req.query('redirect_uri') ?? '';
+      const codeChallenge = c.req.query('code_challenge') ?? '';
+      const state = c.req.query('state') ?? '';
+      const agentProfileId =
+        c.req.query('agent_profile_id') ??
+        db.select().from(schema.agentProfiles).all()[0]?.id ??
+        'agent-research';
+      try {
+        const code = inboundOAuth.issueAuthorizationCode({
+          clientId,
+          redirectUri,
+          codeChallenge,
+          agentProfileId,
+        });
+        const target = new URL(redirectUri);
+        target.searchParams.set('code', code);
+        if (state) target.searchParams.set('state', state);
+        return c.redirect(target.toString(), 302);
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    })
+    .post('/oauth/token', async (c) => {
+      const contentType = c.req.header('content-type') ?? '';
+      const params: Record<string, string> = contentType.includes('application/x-www-form-urlencoded')
+        ? Object.fromEntries(new URLSearchParams(await c.req.text()))
+        : ((await c.req.json().catch(() => ({}))) as Record<string, string>);
+      try {
+        if (params.grant_type === 'authorization_code') {
+          return c.json(
+            inboundOAuth.exchangeCode({
+              code: params.code ?? '',
+              clientId: params.client_id ?? '',
+              redirectUri: params.redirect_uri ?? '',
+              codeVerifier: params.code_verifier ?? '',
+            }),
+          );
+        }
+        if (params.grant_type === 'refresh_token') {
+          return c.json(
+            inboundOAuth.exchangeRefreshToken({
+              refreshToken: params.refresh_token ?? '',
+              clientId: params.client_id ?? '',
+            }),
+          );
+        }
+        return c.json({ error: 'unsupported_grant_type' }, 400);
+      } catch (err) {
+        return c.json({ error: 'invalid_grant', error_description: err instanceof Error ? err.message : String(err) }, 400);
+      }
     });
 
   return routes;
