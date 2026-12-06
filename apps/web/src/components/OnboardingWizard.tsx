@@ -69,6 +69,30 @@ export function OnboardingWizard({
     }
   }
 
+  async function submitTestLogin() {
+    setError('');
+    setBusy(true);
+    try {
+      const credentials = {
+        email: 'default@erneste.local',
+        password: 'erneste-default-dev-password',
+      };
+      if (!hasOwner) {
+        await ernesteApi.auth.signUp({ ...credentials, name: 'Default User' });
+        setStep(2);
+      } else {
+        await ernesteApi.auth.signIn(credentials);
+        const status = await ernesteApi.onboarding.status();
+        if (status.completed) onComplete();
+        else setStep(2);
+      }
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function runHarnessLogin() {
     setError('');
     setBusy(true);
@@ -128,99 +152,123 @@ export function OnboardingWizard({
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#141312] p-6 text-[#faf8f5]">
-      <div className="w-full max-w-[520px] rounded-2xl border border-[#302e2b] bg-[#1e1d1b] p-7 shadow-2xl">
-        <div className="mb-6 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+    <main className="onboarding-page">
+      <section className="onboarding-card">
+        <div className="onboarding-header">
+          <div className="onboarding-logo">
             <HatIcon color="#c85a32" glyph="mustache" size={34} />
             <span className="font-serif text-2xl font-bold">Erneste</span>
           </div>
-          <div className="flex items-center gap-1.5" aria-label={`Step ${step} of 3`}>
-            {[1, 2, 3].map((n) => (
-              <span
-                key={n}
-                className="h-1.5 w-6 rounded-full"
-                style={{
-                  background:
-                    n < step ? '#2e9e6b' : n === step ? '#c85a32' : '#302e2b',
-                }}
-              />
-            ))}
-          </div>
+          {step > 1 && (
+            <div className="onboarding-progress" aria-label={`Setup step ${step} of 3`}>
+              {[1, 2, 3].map((n) => (
+                <span
+                  key={n}
+                className="onboarding-progress-step"
+                  style={{
+                    background:
+                      n < step ? '#2e9e6b' : n === step ? '#c85a32' : '#302e2b',
+                  }}
+                />
+              ))}
+            </div>
+          )}
         </div>
 
         {error && (
-          <div className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+          <div className="onboarding-error">
             {error}
           </div>
         )}
 
         {step === 1 && (
           <form
-            className="space-y-4"
+            className="onboarding-form"
             onSubmit={(e) => {
               e.preventDefault();
               void submitStep1();
             }}
           >
             <div>
-              <h1 className="font-serif text-2xl font-bold">
+              <h1 className="onboarding-title">
                 {hasOwner ? 'Sign in to Erneste' : 'Welcome to Erneste'}
               </h1>
-              <p className="mt-1 text-sm text-[#a8a29e]">
+              <p className="onboarding-description">
                 {hasOwner
                   ? 'Sign in with your owner account to continue.'
                   : 'Create your single-operator owner account to secure your harnesses and MCP Gateway.'}
               </p>
             </div>
             {!hasOwner && (
-              <label className="block space-y-1 text-xs text-[#a8a29e]">
+              <label className="onboarding-field">
                 Name
                 <Input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Andrew"
+                  className="onboarding-input"
                   required
                 />
               </label>
             )}
-            <label className="block space-y-1 text-xs text-[#a8a29e]">
+            <label className="onboarding-field">
               Email
               <Input
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@home.lab"
+                  className="onboarding-input"
                 required
               />
             </label>
-            <label className="block space-y-1 text-xs text-[#a8a29e]">
+            <label className="onboarding-field">
               Password
               <Input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                  className="onboarding-input"
                 required
               />
             </label>
             {!hasOwner && (
-              <label className="block space-y-1 text-xs text-[#a8a29e]">
+              <label className="onboarding-field">
                 Repeat password
                 <Input
                   type="password"
                   value={repeatPassword}
                   onChange={(e) => setRepeatPassword(e.target.value)}
+                  className="onboarding-input"
                   required
                 />
               </label>
             )}
-            <Button type="submit" className="w-full" disabled={busy}>
+            <Button type="submit" className="onboarding-submit" disabled={busy}>
               {busy
                 ? 'Working…'
                 : hasOwner
                   ? 'Sign In →'
                   : 'Create Owner Account →'}
             </Button>
+            {import.meta.env.DEV && (
+              <div className="onboarding-dev-login">
+                <div className="onboarding-dev-divider">
+                  <span />
+                  local development
+                  <span />
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="onboarding-submit"
+                  disabled={busy}
+                  onClick={() => void submitTestLogin()}
+                >
+                  {busy ? 'Working…' : 'Continue as Default User'}
+                </Button>
+              </div>
+            )}
           </form>
         )}
 
@@ -381,7 +429,7 @@ export function OnboardingWizard({
             </div>
           </div>
         )}
-      </div>
-    </div>
+      </section>
+    </main>
   );
 }

@@ -52,12 +52,18 @@ export interface Sandbox {
 
 export const rpc = hc<AppType>('', { init: { credentials: 'include' } });
 
-type JsonResponse = Pick<Response, 'ok' | 'status' | 'text' | 'json'>;
+type JsonResponse = Pick<Response, 'ok' | 'status' | 'text' | 'json' | 'headers' | 'url'>;
 
 async function readJson<T>(pending: Promise<JsonResponse>): Promise<T> {
   const response = await pending;
   if (!response.ok)
     throw new Error(`${response.status}: ${await response.text()}`);
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      `Expected JSON from ${response.url || 'the API'}, received ${contentType || 'an unknown content type'}. Check that the Erneste API server is running.`,
+    );
+  }
   return response.json();
 }
 

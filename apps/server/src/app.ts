@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
-import { compactSessionForHandoff, MODEL_CATALOGS } from '@erneste/acp-bridge';
+import { compactSessionForHandoff } from '@erneste/acp-bridge';
 import { handleMcpHttpRequest, type ApprovalChoice } from '@erneste/mcp-gateway';
 import { buildTurnOnePreamble, generateIdentityLayer, type ContextTier, type Harness } from '@erneste/sandbox';
 import { createRuntime, type ErnesteRuntime } from './runtime';
@@ -70,7 +70,7 @@ type Credentials = { email: string; password: string };
 export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime } = {}) {
   const app = new Hono();
   const auth = createAuth(db);
-  const requireAuth = options.requireAuth ?? process.env.ERNESTE_ALLOW_UNAUTH_DEV !== '1';
+  const requireAuth = options.requireAuth ?? true;
   const runtime = options.runtime ?? createRuntime(db);
   const { broadcast } = runtime;
   const inboundOAuth = new InboundOAuthServer(db);
@@ -899,7 +899,16 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     // Sandboxes & Harness Login
     .get('/api/sandboxes', async (c) => {
       const statuses = await runtime.dockerManager.listStatuses();
-      return c.json({ sandboxes: Object.entries(statuses).map(([harness, status]) => ({ harness, status, models: MODEL_CATALOGS[harness as Harness] })) });
+      const sandboxes = await Promise.all(
+        Object.entries(statuses).map(async ([harness, status]) => {
+          const adapter = runtime.adapters.get(harness as Harness);
+          const models = status === 'running' && adapter
+            ? await adapter.listModels().catch(() => [])
+            : [];
+          return { harness, status, models };
+        }),
+      );
+      return c.json({ sandboxes });
     })
     .post('/api/sandboxes/:harness/start', rpcInput<{ json: { agentId?: string } }>(), async (c) => {
       const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);

@@ -1,13 +1,13 @@
 import { AcpClient, StdioTransport, type Transport } from "../acp-client";
-import type { HarnessAdapter, HarnessType } from "../types";
+import type { HarnessAdapter, HarnessModel, HarnessType } from "../types";
 export class AcpAdapter implements HarnessAdapter {
   private client?: AcpClient;
   private initialized?: Promise<unknown>;
+  private discoveredModels?: Promise<HarnessModel[]>;
   constructor(
     public readonly id: string,
     public readonly harness: HarnessType,
     private command: string[],
-    private models: string[],
     private transport?: Transport,
   ) {}
   private getClient() {
@@ -35,7 +35,34 @@ export class AcpAdapter implements HarnessAdapter {
       return false;
     }
   }
-  async listModels() {
-    return [...this.models];
+  listModels() {
+    return (this.discoveredModels ??= this.discoverModels().catch((error) => {
+      this.discoveredModels = undefined;
+      throw error;
+    }));
+  }
+  private async discoverModels(): Promise<HarnessModel[]> {
+    const client = this.getClient();
+    await (this.initialized ??= client.initialize());
+    const session = await client.request('session/new', {
+      cwd: process.cwd(),
+      mcpServers: [],
+    });
+    const options = Array.isArray(session?.configOptions)
+      ? session.configOptions.find(
+          (option: any) => option.category === 'model' || option.id === 'model' || option.configId === 'model',
+        )?.options
+      : undefined;
+    return Array.isArray(options)
+      ? options.map((option: any) => ({
+          id: String(option.value ?? option.id ?? ''),
+          name: String(option.name ?? option.value ?? option.id ?? ''),
+        })).filter((model: HarnessModel) => model.id && model.name)
+      : (Array.isArray(session?.models?.availableModels)
+          ? session.models.availableModels.map((model: any) => ({
+              id: String(model.modelId ?? model.id ?? ''),
+              name: String(model.name ?? model.modelId ?? model.id ?? ''),
+            })).filter((model: HarnessModel) => model.id && model.name)
+          : []);
   }
 }

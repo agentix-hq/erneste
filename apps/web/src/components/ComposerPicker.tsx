@@ -6,6 +6,7 @@ import {
   PopoverPortal,
   PopoverTrigger,
 } from './ui/popover';
+import { ChevronDown } from 'lucide-react';
 
 const harnesses = [
   { id: 'antigravity', label: 'agy' },
@@ -18,10 +19,12 @@ export function ComposerPicker({
   session,
   sandboxes,
   onChange,
+  profileMode = false,
 }: {
-  session: Session;
+  session: Pick<Session, 'harness' | 'model' | 'thinkingLevel' | 'contextTier'>;
   sandboxes: Sandbox[];
   onChange: (changes: Partial<Session>) => void;
+  profileMode?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -35,6 +38,9 @@ export function ComposerPicker({
     harnesses.find((harness) => harness.id === session.harness)?.label ||
     session.harness;
   const running = sandbox?.status === 'running';
+  const enabledHarnesses = harnesses.filter(
+    (harness) => sandboxes.find((item) => item.harness === harness.id)?.status === 'running',
+  );
   const filteredModels = models.filter((model) =>
     `${model.name ?? ''} ${model.id}`
       .toLowerCase()
@@ -52,17 +58,12 @@ export function ComposerPicker({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="flex max-w-full items-center gap-2 rounded-full border border-[#393630] bg-[var(--card)] px-3 py-1.5 text-xs text-[var(--text)]"
+          className="composer-picker-trigger"
+          aria-label={`${harnessLabel} · ${modelName} · ${session.thinkingLevel} · Docker`}
         >
-          <span
-            className={`h-1.5 w-1.5 shrink-0 rounded-full ${running ? 'bg-emerald-400' : 'bg-[#77736c]'}`}
-          />
-          <span className="truncate">
-            {harnessLabel} · {modelName} · {session.thinkingLevel}
-          </span>
-          <span className="rounded border border-[#45413b] px-1.5 py-0.5 text-[10px] text-[#aaa49b]">
-            Docker
-          </span>
+          <span className={`composer-picker-status${running ? ' is-running' : ''}`} />
+          <span className="composer-picker-label">{modelName}</span>
+          <ChevronDown size={14} className="composer-picker-chevron" />
         </button>
       </PopoverTrigger>
       <PopoverPortal>
@@ -82,16 +83,13 @@ export function ComposerPicker({
           }}
           className="z-50 w-[620px] max-w-[92vw] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--side)] p-0 text-[var(--text)] shadow-2xl"
         >
-          <div className="grid min-h-[280px] grid-cols-[auto_minmax(0,1fr)] sm:grid-cols-[6rem_minmax(0,1fr)_11rem]">
+          <div className={profileMode ? "grid min-h-[280px] grid-cols-[6rem_minmax(0,1fr)]" : "grid min-h-[280px] grid-cols-[auto_minmax(0,1fr)] sm:grid-cols-[6rem_minmax(0,1fr)_11rem]"}>
             <div className="w-24 shrink-0 border-r border-[var(--border)] p-2">
               <div className="px-2 py-2 text-[10px] font-medium uppercase tracking-wide text-[#8e8980]">
                 Sandboxes
               </div>
-              {harnesses.map((harness) => {
+              {enabledHarnesses.length ? enabledHarnesses.map((harness) => {
                 const active = harness.id === session.harness;
-                const isRunning =
-                  sandboxes.find((s) => s.harness === harness.id)?.status ===
-                  'running';
                 return (
                   <button
                     type="button"
@@ -112,12 +110,12 @@ export function ComposerPicker({
                     className={`flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-xs ${active ? 'bg-[#d9622b]/15 text-[#ec956c]' : 'text-[var(--muted)] hover:bg-[var(--card)]'}`}
                   >
                     <span>{harness.label}</span>
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${isRunning ? 'bg-emerald-400' : 'bg-[#6b6760]'}`}
-                    />
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                   </button>
                 );
-              })}
+              }) : (
+                <p className="px-2 py-2 text-xs text-[var(--muted)]">Start a sandbox to enable it here.</p>
+              )}
             </div>
             <div className="min-w-0 flex-1 border-r border-[var(--border)] p-3">
               <input
@@ -154,7 +152,7 @@ export function ComposerPicker({
                 ))}
               </div>
             </div>
-            <div className="col-span-2 border-t border-[var(--border)] p-3 sm:col-span-1 sm:border-t-0">
+            {!profileMode && <div className="col-span-2 border-t border-[var(--border)] p-3 sm:col-span-1 sm:border-t-0">
               <div className="mb-2 text-[10px] font-medium uppercase tracking-wide text-[#8e8980]">
                 Thinking Level
               </div>
@@ -189,7 +187,7 @@ export function ComposerPicker({
                   </button>
                 ))}
               </div>
-            </div>
+            </div>}
           </div>
           <div className="flex justify-between gap-2 border-t border-[var(--border)] px-3 py-2 text-xs text-[#8e8980]">
             <span>

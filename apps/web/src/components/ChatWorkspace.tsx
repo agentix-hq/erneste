@@ -10,6 +10,7 @@ import {
 import { ScrollArea } from './ui/scroll-area';
 import { ApprovalCard } from './ApprovalCard';
 import { ComposerPicker } from './ComposerPicker';
+import { HatIcon } from './HatIcon';
 
 function inline(text: string): ReactNode[] {
   return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) =>
@@ -182,9 +183,80 @@ export function ChatWorkspace({
   }
   const status =
     sandboxes.find((s) => s.harness === session?.harness)?.status || 'unknown';
+  const isNewChat = Boolean(session && messages.length === 0 && approvals.length === 0);
+  const composer = session && (
+    <div className="message-composer">
+      <textarea
+        aria-label="Message"
+        ref={textarea}
+        rows={1}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          e.currentTarget.style.height = 'auto';
+          e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
+        }}
+        onKeyDown={(e) => {
+          if (
+            e.key === 'Enter' &&
+            !e.shiftKey &&
+            !e.nativeEvent.isComposing
+          ) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+        placeholder="How can I help you today?"
+      />
+      {attachments.length > 0 && (
+        <div className="composer-attachments">
+          {attachments.map((att) => (
+            <span key={att.id}>{att.name}</span>
+          ))}
+        </div>
+      )}
+      <div className="composer-toolbar">
+        <div>
+          <input
+            ref={fileInput}
+            type="file"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file || !session) return;
+              void ernesteApi.sessions
+                .uploadAttachment(session.id, file)
+                .then(({ attachment }) =>
+                  setAttachments((prev) => [
+                    ...prev,
+                    { id: attachment.id, name: attachment.name },
+                  ]),
+                )
+                .catch((err) => onError(String(err)));
+              e.target.value = '';
+            }}
+          />
+          <button type="button" aria-label="Attach file" disabled={!session.id} title={!session.id ? "Send a message before attaching a file" : undefined} onClick={() => fileInput.current?.click()}>
+            <Paperclip size={17} />
+          </button>
+        </div>
+        <div className="composer-actions">
+          <ComposerPicker session={session} sandboxes={sandboxes} onChange={onChange} />
+          <button
+            className="composer-send"
+            aria-label="Send message"
+            disabled={busy || sending || !text.trim()}
+            onClick={() => void send()}
+          >
+            <ArrowUp size={18} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
   return (
     <main className="flex min-h-0 flex-1 flex-col">
-      <header className="flex items-center gap-2 border-b border-[var(--border)] px-6 py-4 text-sm">
+      {!isNewChat && <header className="flex items-center gap-2 border-b border-[var(--border)] px-6 py-4 text-sm">
         <span>{agent?.name || 'Erneste'}</span>
         <span className="text-[#77746d]">/</span>
         <strong>{session?.title || 'Select a session'}</strong>
@@ -214,7 +286,27 @@ export function ChatWorkspace({
             </span>
           </div>
         )}
-      </header>
+      </header>}
+      {isNewChat ? (
+        <section className="new-chat-view">
+          <div className="new-chat-content">
+            <div className="new-chat-agent">
+              <HatIcon
+                size={32}
+                color={agent?.hatColor}
+                glyph={agent?.hatGlyph}
+              />
+              <h1>{agent?.name || 'Erneste'}</h1>
+            </div>
+            <p className="new-chat-description">
+              {agent?.name === 'Research'
+                ? 'Web search and deep research for finding, checking, and citing information.'
+                : agent?.instructions || 'Ready to help with your next task.'}
+            </p>
+            {composer}
+          </div>
+        </section>
+      ) : <>
       <ScrollArea className="min-h-0 flex-1 overflow-hidden">
         <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6 px-6 py-6">
           {messages.map((m) =>
@@ -250,93 +342,8 @@ export function ChatWorkspace({
           <div ref={bottom} />
         </div>
       </ScrollArea>
-      {session && (
-        <div className="mx-auto w-full max-w-[760px] px-6 pb-4">
-          <div className="rounded-2xl border border-[var(--border)] bg-[var(--side)] p-3">
-            <textarea
-              aria-label="Message"
-              ref={textarea}
-              rows={1}
-              className="max-h-48 w-full resize-none bg-transparent p-1 text-sm outline-none"
-              value={text}
-              onChange={(e) => {
-                setText(e.target.value);
-                e.currentTarget.style.height = 'auto';
-                e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
-              }}
-              onKeyDown={(e) => {
-                if (
-                  e.key === 'Enter' &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing
-                ) {
-                  e.preventDefault();
-                  void send();
-                }
-              }}
-              placeholder={`Message ${agent?.name || 'agent'} agent...`}
-            />
-            {attachments.length > 0 && (
-              <div className="mb-2 flex flex-wrap gap-1.5">
-                {attachments.map((att) => (
-                  <span
-                    key={att.id}
-                    className="rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5 text-xs text-[#c8c4ba]"
-                  >
-                    {att.name}
-                  </span>
-                ))}
-              </div>
-            )}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
-                <input
-                  ref={fileInput}
-                  type="file"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (!file || !session) return;
-                    void ernesteApi.sessions
-                      .uploadAttachment(session.id, file)
-                      .then(({ attachment }) =>
-                        setAttachments((prev) => [
-                          ...prev,
-                          { id: attachment.id, name: attachment.name },
-                        ]),
-                      )
-                      .catch((err) => onError(String(err)));
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  aria-label="Attach file"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[#96938a] hover:bg-[var(--card)] hover:text-white"
-                  onClick={() => fileInput.current?.click()}
-                >
-                  <Paperclip size={16} />
-                </button>
-              </div>
-              <div className="flex items-center gap-2">
-                <ComposerPicker
-                  session={session}
-                  sandboxes={sandboxes}
-                  onChange={onChange}
-                />
-                <button
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#d9622b] text-white disabled:opacity-50"
-                  aria-label="Send message"
-                  disabled={busy || sending || !text.trim()}
-                  onClick={() => void send()}
-                >
-                  <ArrowUp size={17} />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {composer && <div className="composer-bottom">{composer}</div>}
+      </>}
     </main>
   );
 }

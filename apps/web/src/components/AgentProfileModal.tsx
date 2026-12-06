@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ernesteApi, type Agent } from '../lib/api';
+import { ernesteApi, type Agent, type Sandbox } from '../lib/api';
 import {
   Dialog,
   DialogPortal,
@@ -12,6 +12,8 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Badge } from './ui/badge';
 import { HatIcon } from './HatIcon';
+import { ComposerPicker } from './ComposerPicker';
+import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
 import { Textarea } from './ui/textarea';
 import type { MetaCapability } from '../../../../packages/shared/src/index';
 const permissionActions = ['allow', 'ask', 'deny'] as const;
@@ -35,11 +37,13 @@ type Rule = { key: string; id?: string; toolPattern: string; action: string };
 
 export function AgentProfileModal({
   agent,
+  sandboxes,
   onClose,
   onSaved,
   onError,
 }: {
   agent?: Agent;
+  sandboxes: Sandbox[];
   onClose: () => void;
   onSaved: (a: Agent) => void;
   onError: (s: string) => void;
@@ -179,79 +183,54 @@ export function AgentProfileModal({
             }}
           >
             <fieldset disabled={busy}>
+              <div className="profile-identity-row">
+              <div className="hat-editor">
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <button type="button" className="hat-editor-trigger" aria-label="Choose hat color and icon">
+                      <HatIcon color={hatColor} glyph={hatGlyph} size={40} />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverPortal>
+                    <PopoverContent className="hat-editor-popover" sideOffset={8} align="start">
+                      <div className="hat-editor-heading" id="hat-color-label">Color</div>
+                      <div role="group" aria-labelledby="hat-color-label" className="hat-editor-options">
+                        {['#d9622b', '#2f855a', '#3182ce', '#805ad5', '#d69e2e'].map((color) => (
+                          <button key={color} type="button" aria-label={`Hat color ${color}`}
+                            aria-pressed={hatColor === color} onClick={() => setColor(color)}
+                            className="hat-color-option" style={{ background: color }} />
+                        ))}
+                      </div>
+                      <div className="hat-editor-heading" id="hat-icon-label">Icon</div>
+                      <div role="group" aria-labelledby="hat-icon-label" className="hat-editor-options">
+                        {['mustache', 'search', 'home', 'book', 'code', 'terminal', 'sparkles'].map((glyph) => (
+                          <button key={glyph} type="button" aria-label={`Hat icon ${glyph}`}
+                            aria-pressed={hatGlyph === glyph} onClick={() => setGlyph(glyph)} className="hat-icon-option">
+                            <HatIcon color={hatColor} glyph={glyph} size={30} />
+                          </button>
+                        ))}
+                      </div>
+                    </PopoverContent>
+                  </PopoverPortal>
+                </Popover>
+              </div>
               <label>
                 Name
                 <Input value={name} onChange={(e) => setName(e.target.value)} />
               </label>
-              <div id="hat-color-label" className="mb-2 text-[var(--muted)]">
-                Hat color
               </div>
-              <div
-                role="group"
-                aria-labelledby="hat-color-label"
-                className="flex gap-2.5"
-              >
-                {['#d9622b', '#2f855a', '#3182ce', '#805ad5', '#d69e2e'].map(
-                  (color) => (
-                    <button
-                      key={color}
-                      type="button"
-                      aria-label={`Hat color ${color}`}
-                      aria-pressed={hatColor === color}
-                      className="focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2"
-                      onClick={() => setColor(color)}
-                      style={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: '50%',
-                        background: color,
-                        outline:
-                          hatColor === color ? '2px solid white' : 'none',
-                        outlineOffset: 2,
-                      }}
-                    />
-                  ),
-                )}
-              </div>
-              <div style={{ marginTop: 12 }}>
-                <HatIcon color={hatColor} glyph={hatGlyph} size={36} />
-              </div>
-              <label>
-                Glyph
-                <select
-                  value={hatGlyph}
-                  onChange={(e) => setGlyph(e.target.value)}
-                >
-                  {[
-                    'search',
-                    'home',
-                    'book',
-                    'code',
-                    'terminal',
-                    'sparkles',
-                  ].map((x) => (
-                    <option key={x}>{x}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Default harness
-                <select
-                  value={defaultHarness}
-                  onChange={(e) => setHarness(e.target.value)}
-                >
-                  {['antigravity', 'opencode', 'codex', 'fx'].map((x) => (
-                    <option key={x}>{x}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Default model
-                <Input
-                  value={defaultModel}
-                  onChange={(e) => setModel(e.target.value)}
+              <div className="profile-model-picker">
+                <span>Default harness and model</span>
+                <ComposerPicker
+                  profileMode
+                  session={{ harness: defaultHarness, model: defaultModel, thinkingLevel: 'Low', contextTier }}
+                  sandboxes={sandboxes}
+                  onChange={(changes) => {
+                    if (changes.harness !== undefined) setHarness(changes.harness);
+                    if (changes.model !== undefined) setModel(changes.model);
+                  }}
                 />
-              </label>
+              </div>
               <label>
                 Context Tier
                 <select

@@ -1,4 +1,4 @@
-import { MODEL_CATALOGS } from "./registry";
+import { FX_MODEL_CATALOG } from "./registry";
 import type { HarnessAdapter, StreamEvent } from "../types";
 
 /** Runs each prompt as a direct fx process in the session's working directory. */
@@ -66,6 +66,6 @@ export class FxAdapter implements HarnessAdapter {
     return !!Bun.which(this.command[0]);
   }
   async listModels() {
-    return [...MODEL_CATALOGS.fx];
+    return FX_MODEL_CATALOG.map((name) => ({ id: name, name }));
   }
 }

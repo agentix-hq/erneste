@@ -61,14 +61,12 @@ export function SettingsModal({
   onError: (s: string) => void;
 }) {
   const [activeTab, setActiveTab] = useState('Account');
+  const [selectedHarness, setSelectedHarness] = useState<'antigravity' | 'opencode' | 'codex' | 'fx'>('codex');
   const [connectorRevision, setConnectorRevision] = useState(0);
   const [theme, setTheme] = useState(
     () => localStorage.getItem('theme') || 'Dark',
   );
-  const [email, setEmail] = useState(''),
-    [password, setPassword] = useState(''),
-    [name, setName] = useState(''),
-    [signed, setSigned] = useState('');
+  const [signed, setSigned] = useState('');
   const [tokens, setTokens] = useState<Item[]>([]),
     [mcps, setMcps] = useState<Item[]>([]),
     [plugins, setPlugins] = useState<Item[]>([]),
@@ -98,8 +96,13 @@ export function SettingsModal({
   }, [theme]);
   async function load() {
     try {
-      const [session, t, m, p, w, l, r] = await Promise.all([
-        ernesteApi.auth.session(),
+      const session = await ernesteApi.auth.session();
+      if (!session?.user) {
+        onClose();
+        window.location.reload();
+        return;
+      }
+      const [t, m, p, w, l, r] = await Promise.all([
         ernesteApi.bearerTokens.list(),
         ernesteApi.remoteMcps.list(),
         ernesteApi.plugins.list(),
@@ -246,7 +249,7 @@ export function SettingsModal({
           <Tabs
             value={activeTab}
             onValueChange={setActiveTab}
-            style={{ display: 'flex', width: '100%', minWidth: 0 }}
+            style={{ display: 'flex', width: '100%', minWidth: 0, height: '100%' }}
           >
             <div className="settingsnav">
               <DialogTitle>Settings</DialogTitle>
@@ -254,20 +257,20 @@ export function SettingsModal({
                 Manage your workspace
               </DialogDescription>
               <TabsList aria-label="Settings sections">
-                {['Account', 'Appearance', 'Tools', 'Connectors'].map((tab) => (
+                {['Account', 'Harnesses', 'Appearance', 'Tools', 'Connectors'].map((tab) => (
                   <TabsTrigger key={tab} value={tab}>
                     {tab}
                   </TabsTrigger>
                 ))}
               </TabsList>
+              <DialogClose className="settingsclose" aria-label="Close settings">
+                Close
+              </DialogClose>
             </div>
             <div
               className="settingscontent scrollmodal"
-              style={{ minWidth: 0, overflowY: 'auto', maxHeight: '90vh' }}
+              style={{ minWidth: 0, height: '100%', overflowY: 'auto' }}
             >
-              <div className="modalhead justify-end">
-                <DialogClose aria-label="Close settings">×</DialogClose>
-              </div>
               <TabsContent value="Account" className="space-y-2">
                 <h3>Account</h3>
                 <p>
@@ -275,58 +278,18 @@ export function SettingsModal({
                     ? `Signed in as ${signed}`
                     : 'Sign in or create an account'}
                 </p>
-                {signed ? (
+                {signed && (
                   <Button
-                    onClick={() => void runAccountAction(() => ernesteApi.auth.signOut())}
+                    onClick={() =>
+                      void runAccountAction(async () => {
+                        await ernesteApi.auth.signOut();
+                        onClose();
+                        window.location.reload();
+                      })
+                    }
                   >
                     Sign out
                   </Button>
-                ) : (
-                  <>
-                    <Input
-                      aria-label="Name"
-                      placeholder="Name (for sign up)"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                    <Input
-                      aria-label="Email"
-                      type="email"
-                      placeholder="Email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                    />
-                    <Input
-                      aria-label="Password"
-                      type="password"
-                      placeholder="Password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                    />
-                    <Button
-                      onClick={() =>
-                        void runAccountAction(() =>
-                          ernesteApi.auth.signIn({ email, password }),
-                        )
-                      }
-                    >
-                      Sign in
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      onClick={() =>
-                        void runAccountAction(() =>
-                          ernesteApi.auth.signUp({
-                            email,
-                            password,
-                            name,
-                          }),
-                        )
-                      }
-                    >
-                      Sign up
-                    </Button>
-                  </>
                 )}
                 <h3>External MCP Gateway Bearer Tokens</h3>
                 {tokens.map((t) => (
@@ -392,54 +355,52 @@ export function SettingsModal({
                     </Button>
                   </div>
                 )}
-                <h3>Harness Login &amp; Sandboxes</h3>
-                {(['antigravity', 'opencode', 'codex', 'fx'] as const).map((h) => {
-                  const s = sandboxes.find((x) => x.harness === h);
-                  return (
-                    <div key={h}>
-                      <div className="settingrow">
-                        <span>
-                          {h} · <Badge>{s?.status || 'unknown'}</Badge> ·{' '}
-                          {s?.authStatus || 'Login status unavailable'}
-                        </span>
-                        <span>
-                          <Button
-                            variant="secondary"
-                            disabled={s?.status === 'running'}
-                            onClick={() =>
-                              void run(() => ernesteApi.sandboxes.start(h))
-                            }
-                          >
-                            Start
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            disabled={s?.status !== 'running'}
-                            onClick={() =>
-                              void run(() => ernesteApi.sandboxes.stop(h))
-                            }
-                          >
-                            Stop
-                          </Button>
-                          <Button
-                            onClick={() =>
-                              void run(async () => {
-                                const r = await ernesteApi.sandboxes.login(h);
-                                setLoginOutput((current) => ({
-                                  ...current,
-                                  [h]: JSON.stringify(r, null, 2),
-                                }));
-                              })
-                            }
-                          >
-                            Login
-                          </Button>
-                        </span>
-                      </div>
-                      {loginOutput[h] && <pre>{loginOutput[h]}</pre>}
+              </TabsContent>
+              <TabsContent value="Harnesses" className="harness-settings">
+                <div className="harness-settings-heading">
+                  <div><h3>Harnesses</h3><p>Manage your sandboxed harnesses</p></div>
+                  <button type="button" className="harness-refresh" onClick={onRefresh}>Refresh</button>
+                </div>
+                <div className="harness-settings-panel">
+                  <div className="harness-list" aria-label="Harnesses">
+                    {(['codex', 'opencode', 'antigravity', 'fx'] as const).map((h) => {
+                      const sandbox = sandboxes.find((item) => item.harness === h);
+                      const label = { codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[h];
+                      return (
+                        <button type="button" key={h} className="harness-list-item" aria-pressed={selectedHarness === h} onClick={() => setSelectedHarness(h)}>
+                          <span className="harness-list-icon" aria-hidden="true">{label.slice(0, 1)}</span>
+                          <span className="harness-list-copy"><strong>{label}</strong><small>{sandbox?.status === 'running' ? 'Running' : 'Stopped'}</small></span>
+                          <span className={sandbox?.status === 'running' ? 'harness-status running' : 'harness-status'} aria-hidden="true" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="harness-detail">
+                    <h3>{{ codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[selectedHarness]}</h3>
+                    <div className="harness-detail-section">
+                      <h4>Status</h4>
+                      <p>{sandboxes.find((item) => item.harness === selectedHarness)?.status === 'running' ? 'Sandbox running' : 'Sandbox stopped'}</p>
+                      <p>{sandboxes.find((item) => item.harness === selectedHarness)?.authStatus || 'Login status unavailable'}</p>
                     </div>
-                  );
-                })}
+                    <div className="harness-detail-section">
+                      <h4>Sandbox</h4>
+                      <p>Start or stop the sandbox for this harness.</p>
+                      <div className="harness-actions">
+                        <Button variant="secondary" disabled={sandboxes.find((item) => item.harness === selectedHarness)?.status === 'running'} onClick={() => void run(() => ernesteApi.sandboxes.start(selectedHarness))}>Start</Button>
+                        <Button variant="secondary" disabled={sandboxes.find((item) => item.harness === selectedHarness)?.status !== 'running'} onClick={() => void run(() => ernesteApi.sandboxes.stop(selectedHarness))}>Stop</Button>
+                      </div>
+                    </div>
+                    <div className="harness-detail-section">
+                      <h4>Authentication</h4>
+                      <p>Sign in to this harness inside its sandbox.</p>
+                      <Button onClick={() => void run(async () => {
+                        const result = await ernesteApi.sandboxes.login(selectedHarness);
+                        setLoginOutput((current) => ({ ...current, [selectedHarness]: JSON.stringify(result, null, 2) }));
+                      })}>Login</Button>
+                      {loginOutput[selectedHarness] && <pre>{loginOutput[selectedHarness]}</pre>}
+                    </div>
+                  </div>
+                </div>
               </TabsContent>
               <TabsContent value="Appearance">
                 <h3>Appearance</h3>

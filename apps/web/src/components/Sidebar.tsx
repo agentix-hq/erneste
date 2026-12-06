@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Pencil, Plus, Search, Settings, Trash2 } from 'lucide-react';
+import { Plus, Search, Settings, MoreHorizontal } from 'lucide-react';
 import { HatIcon } from './HatIcon';
+import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
 import { ernesteApi, type Agent, type Session } from '../lib/api';
 
 export const accountChangedEvent = 'erneste:account-changed';
@@ -13,9 +14,13 @@ export function Sidebar({
   onAgent,
   onSession,
   onDelete,
+  onRename,
+  onFork,
   onNew,
   onAgentNew,
   onAgentEdit,
+  onAgentDelete,
+  onAgentUnpin,
   onSettings,
   onSearch,
 }: {
@@ -26,9 +31,13 @@ export function Sidebar({
   onAgent: (id: string) => void;
   onSession: (id: string) => void;
   onDelete: (id: string) => void;
+  onRename: (id: string, title: string) => void;
+  onFork: (id: string) => void;
   onNew: () => void;
   onAgentNew: () => void;
-  onAgentEdit: () => void;
+  onAgentEdit: (id: string) => void;
+  onAgentDelete: (id: string) => void;
+  onAgentUnpin: (id: string) => void;
   onSettings: () => void;
   onSearch: () => void;
 }) {
@@ -97,13 +106,13 @@ export function Sidebar({
     >
       <div className="brand">
         <HatIcon />
-        <span className="max-[650px]:sr-only">Erneste</span>
+        <span>Erneste</span>
         <button aria-label="New session" onClick={onNew}>
           <Plus size={16} />
         </button>
       </div>
       <div className="sidecontent">
-        <div className="label">Pinned agents</div>
+        <div className="label">Pinned Agents</div>
         {agents
           .filter((a) => a.pinned)
           .map((a) => (
@@ -117,20 +126,24 @@ export function Sidebar({
                 <HatIcon color={a.hatColor} glyph={a.hatGlyph} size={23} />
                 {a.name}
               </button>
-              <button
-                className="p-1 opacity-100 [@media(hover:hover)]:opacity-0 group-hover:opacity-100! group-focus-within:opacity-100!"
-                aria-label={`Edit ${a.name}`}
-                onClick={() => {
-                  onAgent(a.id);
-                  onAgentEdit();
-                }}
-              >
-                <Pencil size={14} />
-              </button>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button type="button" className="session-menu-trigger" aria-label={`Actions for ${a.name}`}>
+                    <MoreHorizontal size={16} />
+                  </button>
+                </PopoverTrigger>
+                <PopoverPortal>
+                  <PopoverContent className="session-action-menu" side="right" align="start" sideOffset={4}>
+                    <button type="button" onClick={() => onAgentEdit(a.id)}>Edit</button>
+                    <button type="button" onClick={() => onAgentUnpin(a.id)}>Unpin</button>
+                    <button type="button" className="session-action-delete" onClick={() => onAgentDelete(a.id)}>Delete</button>
+                  </PopoverContent>
+                </PopoverPortal>
+              </Popover>
             </div>
           ))}
         <button className="sideitem muted" onClick={onAgentNew}>
-          <Plus size={15} /> New Agent
+          <Plus size={15} /> New agent
         </button>
         {groups.map(
           ({ label, sessions: rows }) =>
@@ -148,13 +161,24 @@ export function Sidebar({
                     >
                       {s.title}
                     </button>
-                    <button
-                      className="p-1 opacity-100 [@media(hover:hover)]:opacity-0 group-hover:opacity-100! group-focus-within:opacity-100!"
-                      aria-label={`Delete ${s.title}`}
-                      onClick={() => onDelete(s.id)}
-                    >
-                      <Trash2 size={12} />
-                    </button>
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <button className="session-menu-trigger" aria-label={`Actions for ${s.title}`}>
+                          <MoreHorizontal size={16} />
+                        </button>
+                      </PopoverTrigger>
+                      <PopoverPortal>
+                        <PopoverContent className="session-action-menu" side="right" align="start" sideOffset={4}>
+                          <button type="button" onClick={() => {
+                            const title = window.prompt('Rename session', s.title)?.trim();
+                            if (title && title !== s.title) onRename(s.id, title);
+                          }}>Rename</button>
+                          <button type="button" onClick={() => onFork(s.id)}>Fork session</button>
+                          <a href={ernesteApi.sessions.exportMarkdownUrl(s.id)} download={`${s.title.replace(/[^a-z0-9-_]+/gi, '_')}.md`}>Export Markdown</a>
+                          <button type="button" className="session-action-delete" onClick={() => onDelete(s.id)}>Delete</button>
+                        </PopoverContent>
+                      </PopoverPortal>
+                    </Popover>
                   </div>
                 ))}
               </div>

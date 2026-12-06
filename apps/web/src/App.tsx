@@ -30,6 +30,7 @@ export default function App() {
   const [sandboxes, setSandboxes] = useState<Sandbox[]>([]);
   const [agentId, setAgentId] = useState('');
   const [sessionId, setSessionId] = useState('');
+  const [draftSession, setDraftSession] = useState<Session>();
   const [detail, setDetail] = useState<SessionDetail>();
   const [pending, setPending] = useState<Record<string, PendingTurn>>({});
   const [completedCalls, setCompletedCalls] = useState<Record<string, string>>(
@@ -43,7 +44,7 @@ export default function App() {
     hasOwner: boolean;
     signedIn: boolean;
     completed: boolean;
-  }>({ checked: false, hasOwner: true, signedIn: true, completed: true });
+  }>({ checked: false, hasOwner: false, signedIn: false, completed: false });
   const request = useRef<AbortController | null>(null);
   const selectedSession = useRef('');
 
@@ -92,7 +93,12 @@ export default function App() {
         });
       })
       .catch(() => {
-        setOnboarding((prev) => ({ ...prev, checked: true }));
+        setOnboarding({
+          checked: true,
+          hasOwner: false,
+          signedIn: false,
+          completed: false,
+        });
       });
   }, []);
 
@@ -134,6 +140,7 @@ export default function App() {
     request.current?.abort();
     selectedSession.current = id;
     setSessionId(id);
+    if (id) setDraftSession(undefined);
     setNotice('');
     void loadSession();
   }
@@ -141,32 +148,29 @@ export default function App() {
   function selectAgent(id: string) {
     setAgentId(id);
     selectSession('');
+    setDraftSession(undefined);
   }
 
   const currentDetail = detail?.session.id === sessionId ? detail : undefined;
   const session =
-    currentDetail?.session ?? sessions.find((item) => item.id === sessionId);
+    currentDetail?.session ?? sessions.find((item) => item.id === sessionId) ?? (!sessionId ? draftSession : undefined);
   const agent = agents.find(
     (item) => item.id === (session?.agentProfileId ?? agentId),
   );
 
-  async function createSession() {
-    if (!agent) {
+  function createSession(profile = agent) {
+    if (!profile) {
       setNotice('Create an Agent Profile first.');
       return;
     }
-    try {
-      const result = await ernesteApi.sessions.create({
-        agentProfileId: agent.id,
-        harness: agent.defaultHarness,
-        model: agent.defaultModel,
-        contextTier: agent.contextTier,
-      });
-      setSessions((items) => [result.session, ...items]);
-      selectSession(result.session.id);
-    } catch (error) {
-      setNotice(String(error));
-    }
+    selectSession('');
+    setAgentId(profile.id);
+    setDraftSession({
+      id: '', agentProfileId: profile.id, title: 'New Session',
+      harness: profile.defaultHarness, model: profile.defaultModel,
+      thinkingLevel: 'Low', contextTier: profile.contextTier,
+      createdAt: '', updatedAt: '',
+    });
   }
 
   async function deleteSession(id: string) {
@@ -180,6 +184,10 @@ export default function App() {
   }
 
   async function changeSession(changes: Partial<Session>) {
+    if (!sessionId) {
+      setDraftSession((draft) => draft ? { ...draft, ...changes } : draft);
+      return;
+    }
     try {
       await ernesteApi.sessions.update(sessionId, changes);
       await Promise.all([refresh(), loadSession()]);
@@ -189,8 +197,26 @@ export default function App() {
   }
 
   async function send(content: string) {
-    const id = sessionId;
-    if (!id || pending[id]) return;
+    let id = sessionId;
+    if (!id) {
+      if (!draftSession) return;
+      try {
+        const result = await ernesteApi.sessions.create({
+          agentProfileId: draftSession.agentProfileId,
+          harness: draftSession.harness,
+          model: draftSession.model,
+          thinkingLevel: draftSession.thinkingLevel,
+          contextTier: draftSession.contextTier,
+        });
+        id = result.session.id;
+        setSessions((items) => [result.session, ...items]);
+        selectSession(id);
+      } catch (error) {
+        setNotice(String(error));
+        return;
+      }
+    }
+    if (pending[id]) return;
     const createdAt = new Date().toISOString();
     const user = {
       id: crypto.randomUUID(),
@@ -284,6 +310,14 @@ export default function App() {
     : savedMessages;
   const closeModal = () => setModal(null);
 
+  if (!onboarding.checked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#141312] text-sm text-[#a8a29e]">
+        Checking sign-in…
+      </div>
+    );
+  }
+
   if (
     onboarding.checked &&
     (!onboarding.hasOwner || !onboarding.signedIn || !onboarding.completed)
@@ -312,17 +346,44 @@ export default function App() {
         sessions={sessions}
         agentId={agent?.id ?? agentId}
         sessionId={sessionId}
-        onAgent={selectAgent}
+        onAgent={(id) => {
+          const profile = agents.find((item) => item.id === id);
+          selectAgent(id);
+          if (profile) void createSession(profile);
+        }}
         onSession={selectSession}
         onDelete={deleteSession}
+        onRename={(id, title) => {
+          void ernesteApi.sessions.update(id, { title }).then(() => {
+            void refresh();
+            if (selectedSession.current === id) void loadSession();
+          }).catch((error) => setNotice(String(error)));
+        }}
+        onFork={(id) => {
+          void ernesteApi.sessions.fork(id).then(({ session: forked }) => {
+            selectSession(forked.id);
+            void refresh();
+          }).catch((error) => setNotice(String(error)));
+        }}
         onNew={() => void createSession()}
         onAgentNew={() => setModal('agent')}
-        onAgentEdit={() => setModal('edit-agent')}
+        onAgentEdit={(id) => { selectAgent(id); setModal('edit-agent'); }}
+        onAgentUnpin={(id) => {
+          void ernesteApi.agents.update(id, { pinned: false }).then(() => refresh()).catch((error) => setNotice(String(error)));
+        }}
+        onAgentDelete={(id) => {
+          const profile = agents.find((item) => item.id === id);
+          if (!profile || !window.confirm(`Delete ${profile.name}?`)) return;
+          void ernesteApi.agents.delete(id).then(() => {
+            if (agentId === id) { setAgentId(''); selectSession(''); }
+            void refresh();
+          }).catch((error) => setNotice(String(error)));
+        }}
         onSettings={() => setModal('settings')}
         onSearch={() => setModal('search')}
       />
       <ChatWorkspace
-        key={sessionId}
+        key={sessionId || `draft-${draftSession?.agentProfileId ?? ''}`}
         agent={agent}
         session={session}
         messages={messages}
@@ -366,6 +427,7 @@ export default function App() {
       {(modal === 'agent' || modal === 'edit-agent') && (
         <AgentProfileModal
           agent={modal === 'edit-agent' ? agent : undefined}
+          sandboxes={sandboxes}
           onClose={closeModal}
           onSaved={(profile) => {
             selectAgent(profile.id);
