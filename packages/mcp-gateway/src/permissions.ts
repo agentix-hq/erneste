@@ -1,21 +1,47 @@
 export type Decision = 'allow' | 'ask' | 'deny';
-export interface Rule { pattern: string; decision: Decision }
-export interface ProfilePolicy { rules: Rule[]; defaultDecision?: Decision }
+export interface Rule {
+  pattern: string;
+  decision: Decision;
+}
+export interface ProfilePolicy {
+  rules: Rule[];
+  defaultDecision?: Decision;
+}
 
 /** Evaluate rules in order, denying unmatched tools by default. */
-export function evaluatePolicy(policy: ProfilePolicy, toolName: string): Decision {
+export function evaluatePolicy(
+  policy: ProfilePolicy,
+  toolName: string,
+): Decision {
   for (const rule of policy.rules) {
-    const pattern = rule.pattern.split('*').map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*');
+    const pattern = rule.pattern
+      .split('*')
+      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .join('.*');
     if (new RegExp(`^${pattern}$`).test(toolName)) return rule.decision;
   }
   return policy.defaultDecision ?? 'deny';
 }
 
-export interface ApprovalRequest { id: string; profileId: string; sessionId: string; tool: string; metadata?: unknown; createdAt: number }
+export interface ApprovalRequest {
+  id: string;
+  profileId: string;
+  sessionId: string;
+  tool: string;
+  metadata?: unknown;
+  createdAt: number;
+}
 export type ApprovalChoice = 'approved_once' | 'approved_session' | 'denied';
 type LegacyChoice = 'once' | 'session' | 'deny';
 type Outcome = ApprovalChoice | 'expired';
-export interface AuditEntry { agentProfileId: string; sessionId: string; toolName: string; decision: string; latencyMs: number; timestamp: string }
+export interface AuditEntry {
+  agentProfileId: string;
+  sessionId: string;
+  toolName: string;
+  decision: string;
+  latencyMs: number;
+  timestamp: string;
+}
 type RequestDetails = Omit<ApprovalRequest, 'id' | 'createdAt'>;
 type Listener = (event: string, data: unknown) => void;
 
@@ -25,29 +51,76 @@ export class ApprovalManager {
   private resolvers = new Map<string, (choice: Outcome) => void>();
   private sessionAllows = new Set<string>();
   private listeners = new Set<Listener>();
-  constructor(private options: { timeoutMs?: number; emit?: Listener; onAudit?: (entry: AuditEntry) => void; audit?: (entry: any) => void } = {}) {}
+  constructor(
+    private options: {
+      timeoutMs?: number;
+      emit?: Listener;
+      onAudit?: (entry: AuditEntry) => void;
+      audit?: (entry: any) => void;
+    } = {},
+  ) {}
 
   /** Subscribe to approval events; returns an unsubscribe function. */
-  onEvent(listener: Listener): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
-  private emit(event: string, data: unknown): void { this.options.emit?.(event, data); for (const listener of this.listeners) listener(event, data); }
+  onEvent(listener: Listener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+  private emit(event: string, data: unknown): void {
+    this.options.emit?.(event, data);
+    for (const listener of this.listeners) listener(event, data);
+  }
   /** Return currently unresolved requests. */
-  listPending(): ApprovalRequest[] { return [...this.pending.values()]; }
+  listPending(): ApprovalRequest[] {
+    return [...this.pending.values()];
+  }
   /** Resolve a pending request, returning false if it has already settled. */
   decide(id: string, choice: ApprovalChoice): boolean {
-    if (!['approved_once', 'approved_session', 'denied'].includes(choice)) return false;
-    const finish = this.resolvers.get(id); if (!finish) return false; finish(choice); return true;
+    if (!['approved_once', 'approved_session', 'denied'].includes(choice))
+      return false;
+    const finish = this.resolvers.get(id);
+    if (!finish) return false;
+    finish(choice);
+    return true;
   }
   /** Compatibility alias for older clients. */
-  resolve(id: string, choice: LegacyChoice): boolean { return this.decide(id, choice === 'once' ? 'approved_once' : choice === 'session' ? 'approved_session' : 'denied'); }
+  resolve(id: string, choice: LegacyChoice): boolean {
+    return this.decide(
+      id,
+      choice === 'once'
+        ? 'approved_once'
+        : choice === 'session'
+          ? 'approved_session'
+          : 'denied',
+    );
+  }
   /** Request approval, failing closed when the timeout expires. */
   async requestApproval(request: RequestDetails): Promise<boolean> {
-    const key = JSON.stringify([request.profileId, request.sessionId, request.tool]);
+    const key = JSON.stringify([
+      request.profileId,
+      request.sessionId,
+      request.tool,
+    ]);
     if (this.sessionAllows.has(key)) return true;
-    const approval: ApprovalRequest = { ...request, id: crypto.randomUUID(), createdAt: Date.now() };
+    const approval: ApprovalRequest = {
+      ...request,
+      id: crypto.randomUUID(),
+      createdAt: Date.now(),
+    };
     this.pending.set(approval.id, approval);
-    const choice = await new Promise<Outcome>(resolve => {
-      const finish = (value: Outcome) => { clearTimeout(timer); this.resolvers.delete(approval.id); this.pending.delete(approval.id); this.emit('approval:resolved', { ...approval, choice: value }); resolve(value); };
-      const timer = setTimeout(() => finish('expired'), this.options.timeoutMs ?? 300_000);
+    const choice = await new Promise<Outcome>((resolve) => {
+      const finish = (value: Outcome) => {
+        clearTimeout(timer);
+        this.resolvers.delete(approval.id);
+        this.pending.delete(approval.id);
+        this.emit('approval:resolved', { ...approval, choice: value });
+        resolve(value);
+      };
+      const timer = setTimeout(
+        () => finish('expired'),
+        this.options.timeoutMs ?? 300_000,
+      );
       this.resolvers.set(approval.id, finish);
       this.emit('approval:created', approval);
     });
@@ -55,11 +128,28 @@ export class ApprovalManager {
     return choice === 'approved_once' || choice === 'approved_session';
   }
   /** Apply policy and record the authorization outcome. */
-  async authorize(policy: ProfilePolicy, request: RequestDetails): Promise<boolean> {
+  async authorize(
+    policy: ProfilePolicy,
+    request: RequestDetails,
+  ): Promise<boolean> {
     const start = Date.now();
     const decision = evaluatePolicy(policy, request.tool);
-    const allowed = decision === 'allow' || (decision === 'ask' && await this.requestApproval(request));
-    const entry: AuditEntry = { agentProfileId: request.profileId, sessionId: request.sessionId, toolName: request.tool, decision: decision === 'ask' ? (allowed ? 'ask->approved' : 'ask->denied') : decision, latencyMs: Date.now() - start, timestamp: new Date().toISOString() };
+    const allowed =
+      decision === 'allow' ||
+      (decision === 'ask' && (await this.requestApproval(request)));
+    const entry: AuditEntry = {
+      agentProfileId: request.profileId,
+      sessionId: request.sessionId,
+      toolName: request.tool,
+      decision:
+        decision === 'ask'
+          ? allowed
+            ? 'ask->approved'
+            : 'ask->denied'
+          : decision,
+      latencyMs: Date.now() - start,
+      timestamp: new Date().toISOString(),
+    };
     this.options.onAudit?.(entry);
     this.options.audit?.({ ...entry, request });
     return allowed;

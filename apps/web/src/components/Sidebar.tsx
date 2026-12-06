@@ -1,9 +1,147 @@
 import { Pencil, Plus, Search, Settings, Trash2 } from 'lucide-react';
 import { HatIcon } from './HatIcon';
 import type { Agent, Session } from '../lib/api';
-export function Sidebar({agents,sessions,agentId,sessionId,onAgent,onSession,onDelete,onNew,onAgentNew,onAgentEdit,onSettings,onSearch}:{agents:Agent[];sessions:Session[];agentId:string;sessionId:string;onAgent:(id:string)=>void;onSession:(id:string)=>void;onDelete:(id:string)=>void;onNew:()=>void;onAgentNew:()=>void;onAgentEdit:()=>void;onSettings:()=>void;onSearch:()=>void}) {
- const today=new Date().toDateString(), yesterday=new Date(); yesterday.setDate(yesterday.getDate()-1);
- const date=(s:Session)=>new Date(s.updatedAt || s.createdAt).toDateString();
- const groups:[string,Session[]][]=[['Today',sessions.filter(s=>date(s)===today)],['Yesterday',sessions.filter(s=>date(s)===yesterday.toDateString())],['Earlier',sessions.filter(s=>date(s)!==today && date(s)!==yesterday.toDateString())]];
- return <aside className="bg-[#1b1a18] border-r border-[#2e2c28] w-64 flex flex-col" style={{width:256,background:'#1b1a18',borderRight:'1px solid #2e2c28'}}><style>{`.sessionrow > button:last-child { opacity: 0; color: #89867f; } .sessionrow:hover > button:last-child, .sessionrow:focus-within > button:last-child { opacity: 1; }`}</style><div className="brand"><HatIcon/><span>Erneste</span><button aria-label="New session" onClick={onNew}><Plus size={16}/></button></div><div className="sidecontent"><div className="label">Pinned agents</div>{agents.filter(a=>a.pinned).map(a=><div className="sessionrow" key={a.id} style={{display:'flex',alignItems:'center'}}><button className={'sideitem '+(agentId===a.id?'active':'')} onClick={()=>onAgent(a.id)}><HatIcon color={a.hatColor} glyph={a.hatGlyph} size={23}/>{a.name}</button><button aria-label={`Edit ${a.name}`} onClick={()=>{onAgent(a.id);onAgentEdit()}}><Pencil size={14}/></button></div>)}<button className="sideitem muted" onClick={onAgentNew}><Plus size={15}/> New Agent</button>{groups.map(([label,rows])=>rows.length>0&&<div key={label}><div className="label space">{label}</div>{rows.map(s=><div className="sessionrow" key={s.id} style={{display:'flex',alignItems:'center'}}><button className={'session '+(sessionId===s.id?'chosen':'')} onClick={()=>onSession(s.id)}>{s.title}</button><button aria-label={`Delete ${s.title}`} onClick={()=>onDelete(s.id)}><Trash2 size={12}/></button></div>)}</div>)}</div><div className="sidebottom"><button className="searchbutton" onClick={onSearch}><Search size={14}/> Search... <kbd>⌘ K</kbd></button><button className="profile" aria-label="Open settings" onClick={onSettings}><span className="avatar">A</span><span>Andrew<small>Settings</small></span><Settings size={15}/></button></div></aside>;
+export function Sidebar({
+  agents,
+  sessions,
+  agentId,
+  sessionId,
+  onAgent,
+  onSession,
+  onDelete,
+  onNew,
+  onAgentNew,
+  onAgentEdit,
+  onSettings,
+  onSearch,
+}: {
+  agents: Agent[];
+  sessions: Session[];
+  agentId: string;
+  sessionId: string;
+  onAgent: (id: string) => void;
+  onSession: (id: string) => void;
+  onDelete: (id: string) => void;
+  onNew: () => void;
+  onAgentNew: () => void;
+  onAgentEdit: () => void;
+  onSettings: () => void;
+  onSearch: () => void;
+}) {
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const groups = [
+    { label: 'Today', sessions: [] as Session[] },
+    { label: 'Yesterday', sessions: [] as Session[] },
+    { label: 'Earlier', sessions: [] as Session[] },
+  ];
+
+  for (const session of sessions) {
+    const date = new Date(
+      session.updatedAt || session.createdAt,
+    ).toDateString();
+    const group =
+      date === today.toDateString()
+        ? groups[0]
+        : date === yesterday.toDateString()
+          ? groups[1]
+          : groups[2];
+    group.sessions.push(session);
+  }
+
+  return (
+    <aside
+      aria-label="Workspace sidebar"
+      className="min-[651px]:w-64! [&_button]:rounded-md [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-[var(--accent)]"
+    >
+      <div className="brand">
+        <HatIcon />
+        <span className="max-[650px]:sr-only">Erneste</span>
+        <button aria-label="New session" onClick={onNew}>
+          <Plus size={16} />
+        </button>
+      </div>
+      <div className="sidecontent">
+        <div className="label">Pinned agents</div>
+        {agents
+          .filter((a) => a.pinned)
+          .map((a) => (
+            <div className="sessionrow group" key={a.id}>
+              <button
+                className={'sideitem ' + (agentId === a.id ? 'active' : '')}
+                aria-current={agentId === a.id || undefined}
+                aria-label={a.name}
+                onClick={() => onAgent(a.id)}
+              >
+                <HatIcon color={a.hatColor} glyph={a.hatGlyph} size={23} />
+                {a.name}
+              </button>
+              <button
+                className="p-1 opacity-100 [@media(hover:hover)]:opacity-0 group-hover:opacity-100! group-focus-within:opacity-100!"
+                aria-label={`Edit ${a.name}`}
+                onClick={() => {
+                  onAgent(a.id);
+                  onAgentEdit();
+                }}
+              >
+                <Pencil size={14} />
+              </button>
+            </div>
+          ))}
+        <button className="sideitem muted" onClick={onAgentNew}>
+          <Plus size={15} /> New Agent
+        </button>
+        {groups.map(
+          ({ label, sessions: rows }) =>
+            rows.length > 0 && (
+              <div key={label}>
+                <div className="label space">{label}</div>
+                {rows.map((s) => (
+                  <div className="sessionrow group" key={s.id}>
+                    <button
+                      className={
+                        'session ' + (sessionId === s.id ? 'chosen' : '')
+                      }
+                      aria-current={sessionId === s.id || undefined}
+                      onClick={() => onSession(s.id)}
+                    >
+                      {s.title}
+                    </button>
+                    <button
+                      className="p-1 opacity-100 [@media(hover:hover)]:opacity-0 group-hover:opacity-100! group-focus-within:opacity-100!"
+                      aria-label={`Delete ${s.title}`}
+                      onClick={() => onDelete(s.id)}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ),
+        )}
+      </div>
+      <div className="sidebottom">
+        <button
+          className="searchbutton"
+          aria-label="Search"
+          aria-keyshortcuts="Meta+K Control+K"
+          onClick={onSearch}
+        >
+          <Search size={14} /> Search... <kbd>⌘ K</kbd>
+        </button>
+        <button
+          className="profile"
+          aria-label="Open settings"
+          onClick={onSettings}
+        >
+          <span className="avatar">A</span>
+          <span>
+            Andrew<small>Settings</small>
+          </span>
+          <Settings size={15} />
+        </button>
+      </div>
+    </aside>
+  );
 }

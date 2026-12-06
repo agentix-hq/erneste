@@ -1,20 +1,346 @@
-import { useCallback,useEffect,useState } from 'react';
-import { api,post,patch,remove,streamMessage,type Agent,type Approval,type Message,type Sandbox,type Session } from './lib/api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  api,
+  post,
+  patch,
+  remove,
+  streamMessage,
+  type Agent,
+  type Approval,
+  type Message,
+  type Sandbox,
+  type Session,
+} from './lib/api';
 import { Sidebar } from './components/Sidebar';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { SettingsModal } from './components/SettingsModal';
 import { AgentProfileModal } from './components/AgentProfileModal';
 import { CommandPalette } from './components/CommandPalette';
-export default function App(){
- const [agents,setAgents]=useState<Agent[]>([]),[sessions,setSessions]=useState<Session[]>([]),[sandboxes,setSandboxes]=useState<Sandbox[]>([]),[agentId,setAgentId]=useState(''),[sessionId,setSessionId]=useState(''),[messages,setMessages]=useState<Message[]>([]),[approvals,setApprovals]=useState<Approval[]>([]),[modal,setModal]=useState(''),[notice,setNotice]=useState(''),[handoff,setHandoff]=useState('');
- const refresh=useCallback(async()=>{try{const [a,s,b]=await Promise.all([api<{agents:Agent[]}>('/agents'),api<{sessions:Session[]}>('/sessions'),api<{sandboxes:Sandbox[]}>('/sandboxes')]);setAgents(a.agents);setSessions(s.sessions);setSandboxes(b.sandboxes);setNotice('');setAgentId(id=>id||a.agents[0]?.id||'');}catch(e){setNotice(`Unable to load workspace: ${String(e)}`)}},[]);
- const loadSession=useCallback(async()=>{if(!sessionId){setMessages([]);setApprovals([]);return}try{const r=await api<{session:Session;messages:Message[];approvals:Approval[]}>(`/sessions/${encodeURIComponent(sessionId)}`);setMessages(r.messages);setApprovals(r.approvals);setAgentId(r.session.agentProfileId)}catch(e){setNotice(String(e))}},[sessionId]);
- useEffect(()=>{void refresh()},[refresh]);useEffect(()=>{void loadSession()},[loadSession]);
- useEffect(()=>{const events=new EventSource('/api/events');const update=()=>{void refresh();void loadSession()};['handoff','sandbox:status','approval:resolved'].forEach(e=>events.addEventListener(e,update));return()=>events.close()},[refresh,loadSession]);
- useEffect(()=>{const f=(e:KeyboardEvent)=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();setModal('search')}if(e.key==='Escape')setModal('')};window.addEventListener('keydown',f);return()=>window.removeEventListener('keydown',f)},[]);
- async function createSession(){const a=agents.find(x=>x.id===agentId);if(!a){setNotice('Create an agent profile first.');return}try{const r=await post<{session:Session}>('/sessions',{agentProfileId:a.id,harness:a.defaultHarness,model:a.defaultModel,contextTier:a.contextTier});await refresh();setSessionId(r.session.id)}catch(e){setNotice(String(e))}}
- async function change(c:Partial<Session>){try{const r=await patch<{session:Session;handoffSummary:string|null}>(`/sessions/${sessionId}`,c);if(c.harness)setHandoff(`Handoff to ${r.session.harness}: ${r.handoffSummary||'No previous context'}`);await refresh();await loadSession()}catch(e){setNotice(String(e))}}
- async function send(content:string){try{const id=sessionId;setMessages(m=>[...m,{id:'local-user',sessionId:id,role:'user',content,createdAt:new Date().toISOString()},{id:'stream',sessionId:id,role:'assistant',content:'',createdAt:new Date().toISOString()}]);await streamMessage(id,content,(event,data)=>{if(event==='text_delta')setMessages(m=>m.map(x=>x.id==='stream'?{...x,content:x.content+data.delta}:x))});await loadSession();await refresh()}catch(e){setNotice(String(e));await loadSession()}}
- const session=sessions.find(s=>s.id===sessionId),agent=agents.find(a=>a.id===agentId);
- return <div className="app"><Sidebar agents={agents} sessions={sessions} agentId={agentId} sessionId={sessionId} onAgent={id=>{setAgentId(id);setSessionId('')}} onSession={setSessionId} onDelete={async id=>{try{await remove(`/sessions/${id}`);if(id===sessionId)setSessionId('');await refresh()}catch(e){setNotice(String(e))}}} onNew={()=>void createSession()} onAgentNew={()=>setModal('agent')} onAgentEdit={()=>setModal('edit-agent')} onSettings={()=>setModal('settings')} onSearch={()=>setModal('search')}/><ChatWorkspace agent={agent} session={session} messages={messages} approvals={approvals} sandboxes={sandboxes} handoff={handoff} onChange={c=>void change(c)} onSend={send} onRefresh={()=>void loadSession()} onError={setNotice}/>{notice&&<div className="globalnotice" role="status">{notice}<button onClick={()=>setNotice('')}>×</button><button onClick={()=>setModal('settings')}>Settings</button></div>}{modal==='settings'&&<SettingsModal agents={agents} sandboxes={sandboxes} onClose={()=>setModal('')} onRefresh={()=>void refresh()} onError={setNotice}/>} {(modal==='agent'||modal==='edit-agent')&&<AgentProfileModal agent={modal==='edit-agent'?agent:undefined} onClose={()=>setModal('')} onSaved={a=>{setAgentId(a.id);setModal('');void refresh()}} onError={setNotice}/>} {modal==='search'&&<CommandPalette onClose={()=>setModal('')} onAgent={id=>{setAgentId(id);setSessionId('')}} onSession={setSessionId}/>}</div>;
+
+type Modal = 'settings' | 'agent' | 'edit-agent' | 'search' | null;
+type SessionDetail = {
+  session: Session;
+  messages: Message[];
+  approvals: Approval[];
+};
+type PendingTurn = { user: Message; assistant: Message };
+
+export default function App() {
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [sandboxes, setSandboxes] = useState<Sandbox[]>([]);
+  const [agentId, setAgentId] = useState('');
+  const [sessionId, setSessionId] = useState('');
+  const [detail, setDetail] = useState<SessionDetail>();
+  const [pending, setPending] = useState<Record<string, PendingTurn>>({});
+  const [completedCalls, setCompletedCalls] = useState<Record<string, string>>(
+    {},
+  );
+  const [modal, setModal] = useState<Modal>(null);
+  const [notice, setNotice] = useState('');
+  const [offline, setOffline] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const selectedSession = useRef('');
+
+  const refresh = useCallback(async () => {
+    try {
+      const [profiles, history, instances] = await Promise.all([
+        api<{ agents: Agent[] }>('/agents'),
+        api<{ sessions: Session[] }>('/sessions'),
+        api<{ sandboxes: Sandbox[] }>('/sandboxes'),
+      ]);
+      setAgents(profiles.agents);
+      setSessions(history.sessions);
+      setSandboxes(instances.sandboxes);
+      setAgentId((id) => id || profiles.agents[0]?.id || '');
+      setOffline(false);
+    } catch {
+      setOffline(true);
+    }
+  }, []);
+
+  const loadSession = useCallback(async () => {
+    const id = selectedSession.current;
+    if (!id) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    try {
+      const result = await api<SessionDetail>(
+        `/sessions/${encodeURIComponent(id)}`,
+        { signal: controller.signal },
+      );
+      if (!controller.signal.aborted) setDetail(result);
+    } catch (error) {
+      if (!controller.signal.aborted) setNotice(String(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    if (typeof EventSource === 'undefined') return;
+    const source = new EventSource('/api/events');
+    function sync() {
+      void refresh();
+      void loadSession();
+    }
+    source.addEventListener('connected', sync);
+    source.addEventListener('handoff', sync);
+    source.addEventListener('sandbox:status', () => void refresh());
+    source.addEventListener('approval:created', loadSession);
+    source.addEventListener('approval:resolved', loadSession);
+    source.onerror = () => setOffline(true);
+    return () => {
+      source.close();
+      request.current?.abort();
+    };
+  }, [refresh, loadSession]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = (
+      localStorage.getItem('theme') || 'dark'
+    ).toLowerCase();
+    function openSearch(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setModal('search');
+      }
+    }
+    window.addEventListener('keydown', openSearch);
+    return () => window.removeEventListener('keydown', openSearch);
+  }, []);
+
+  function selectSession(id: string) {
+    request.current?.abort();
+    selectedSession.current = id;
+    setSessionId(id);
+    setNotice('');
+    void loadSession();
+  }
+
+  function selectAgent(id: string) {
+    setAgentId(id);
+    selectSession('');
+  }
+
+  const currentDetail = detail?.session.id === sessionId ? detail : undefined;
+  const session =
+    currentDetail?.session ?? sessions.find((item) => item.id === sessionId);
+  const agent = agents.find(
+    (item) => item.id === (session?.agentProfileId ?? agentId),
+  );
+
+  async function createSession() {
+    if (!agent) {
+      setNotice('Create an Agent Profile first.');
+      return;
+    }
+    try {
+      const result = await post<{ session: Session }>('/sessions', {
+        agentProfileId: agent.id,
+        harness: agent.defaultHarness,
+        model: agent.defaultModel,
+        contextTier: agent.contextTier,
+      });
+      setSessions((items) => [result.session, ...items]);
+      selectSession(result.session.id);
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  async function deleteSession(id: string) {
+    try {
+      await remove(`/sessions/${encodeURIComponent(id)}`);
+      if (selectedSession.current === id) selectSession('');
+      await refresh();
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  async function changeSession(changes: Partial<Session>) {
+    try {
+      await patch(`/sessions/${encodeURIComponent(sessionId)}`, changes);
+      await Promise.all([refresh(), loadSession()]);
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  async function send(content: string) {
+    const id = sessionId;
+    if (!id || pending[id]) return;
+    const createdAt = new Date().toISOString();
+    const user = {
+      id: crypto.randomUUID(),
+      sessionId: id,
+      role: 'user',
+      content,
+      createdAt,
+    };
+    let assistant = {
+      id: crypto.randomUUID(),
+      sessionId: id,
+      role: 'assistant',
+      content: '',
+      createdAt,
+      toolCallsJson: '',
+    };
+    const toolCalls = new Map<string, Record<string, unknown>>();
+
+    const initialReply = assistant;
+    setPending((turns) => ({
+      ...turns,
+      [id]: { user, assistant: initialReply },
+    }));
+    try {
+      await streamMessage(id, content, (event, data) => {
+        if (event === 'error') throw new Error(data.error);
+        if (event === 'text_delta') {
+          assistant = { ...assistant, content: assistant.content + data.delta };
+        } else if (
+          event === 'tool_call_start' ||
+          event === 'tool_call_result'
+        ) {
+          const key = String(data.id);
+          const details = data.data;
+          const fields =
+            typeof details === 'object' && details !== null
+              ? details
+              : { details };
+          toolCalls.set(key, { ...toolCalls.get(key), ...fields });
+          assistant = {
+            ...assistant,
+            toolCallsJson: JSON.stringify([...toolCalls.values()]),
+          };
+        } else {
+          if (event === 'done' && assistant.toolCallsJson) {
+            const calls = assistant.toolCallsJson;
+            setCompletedCalls((current) => ({
+              ...current,
+              [data.message.id]: calls,
+            }));
+          }
+          return;
+        }
+        const update = assistant;
+        setPending((turns) => ({
+          ...turns,
+          [id]: { user, assistant: update },
+        }));
+      });
+    } catch (error) {
+      setNotice(String(error));
+    } finally {
+      if (selectedSession.current === id) await loadSession();
+      setPending((turns) => {
+        const next = { ...turns };
+        delete next[id];
+        return next;
+      });
+      void refresh();
+    }
+  }
+
+  const savedMessages = (currentDetail?.messages ?? []).map((message) => {
+    const calls = completedCalls[message.id];
+    return calls && !message.toolCallsJson
+      ? { ...message, toolCallsJson: calls }
+      : message;
+  });
+  const turn = pending[sessionId];
+  const savedUser = savedMessages.at(-1);
+  const userAlreadySaved =
+    savedUser?.role === 'user' &&
+    savedUser.content === turn?.user.content &&
+    savedUser.createdAt >= turn.user.createdAt;
+  const messages = turn
+    ? [
+        ...savedMessages,
+        ...(userAlreadySaved ? [] : [turn.user]),
+        turn.assistant,
+      ]
+    : savedMessages;
+  const closeModal = () => setModal(null);
+
+  return (
+    <div className="app">
+      <Sidebar
+        agents={agents}
+        sessions={sessions}
+        agentId={agent?.id ?? agentId}
+        sessionId={sessionId}
+        onAgent={selectAgent}
+        onSession={selectSession}
+        onDelete={deleteSession}
+        onNew={() => void createSession()}
+        onAgentNew={() => setModal('agent')}
+        onAgentEdit={() => setModal('edit-agent')}
+        onSettings={() => setModal('settings')}
+        onSearch={() => setModal('search')}
+      />
+      <ChatWorkspace
+        key={sessionId}
+        agent={agent}
+        session={session}
+        messages={messages}
+        approvals={currentDetail?.approvals ?? []}
+        sandboxes={sandboxes}
+        busy={Boolean(turn)}
+        onChange={(changes) => void changeSession(changes)}
+        onSend={send}
+        onRefresh={() => void loadSession()}
+        onError={setNotice}
+      />
+      {(notice || offline) && (
+        <div className="globalnotice" role="status">
+          {notice || 'Workspace disconnected. Reconnecting…'}
+          {notice && (
+            <button aria-label="Dismiss notice" onClick={() => setNotice('')}>
+              ×
+            </button>
+          )}
+          {offline && (
+            <button
+              onClick={() => {
+                void refresh();
+                void loadSession();
+              }}
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+      {modal === 'settings' && (
+        <SettingsModal
+          agents={agents}
+          sandboxes={sandboxes}
+          onClose={closeModal}
+          onRefresh={() => void refresh()}
+          onError={setNotice}
+        />
+      )}
+      {(modal === 'agent' || modal === 'edit-agent') && (
+        <AgentProfileModal
+          agent={modal === 'edit-agent' ? agent : undefined}
+          onClose={closeModal}
+          onSaved={(profile) => {
+            selectAgent(profile.id);
+            closeModal();
+            void refresh();
+          }}
+          onError={setNotice}
+        />
+      )}
+      {modal === 'search' && (
+        <CommandPalette
+          onClose={closeModal}
+          onAgent={selectAgent}
+          onSession={selectSession}
+        />
+      )}
+    </div>
+  );
 }
