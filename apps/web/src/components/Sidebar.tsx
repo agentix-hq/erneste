@@ -116,7 +116,7 @@ export function Sidebar({
         {agents
           .filter((a) => a.pinned)
           .map((a) => (
-            <div className="sessionrow group" key={a.id}>
+            <div className={'sessionrow group' + (agentId === a.id ? ' sessionrow-selected' : '')} key={a.id}>
               <button
                 className={'sideitem ' + (agentId === a.id ? 'active' : '')}
                 aria-current={agentId === a.id || undefined}
@@ -151,7 +151,7 @@ export function Sidebar({
               <div key={label}>
                 <div className="label space">{label}</div>
                 {rows.map((s) => (
-                  <div className="sessionrow group" key={s.id}>
+                  <div className={'sessionrow group' + (sessionId === s.id ? ' sessionrow-selected' : '')} key={s.id}>
                     <button
                       className={
                         'session ' + (sessionId === s.id ? 'chosen' : '')

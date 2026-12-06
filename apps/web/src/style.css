@@ -224,7 +224,7 @@ aside {
   font-size: 12px;
 }
 
-.sideitem.active,.session.chosen,.selected {
+.selected {
   background: var(--card);
 }
 
@@ -836,6 +836,13 @@ footer span {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.sessionrow-selected {
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.sessionrow-selected .session, .sessionrow-selected .sideitem { color: var(--text); }
 
 .sessionrow>button:last-child {
   color: var(--muted);
