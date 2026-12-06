@@ -444,6 +444,7 @@ header>span:first-child,.slash {
   gap: 12px;
 }
 .new-chat-agent h1 { margin: 0; font-size: 22px; font-weight: 600; }
+.new-chat-agent + .message-composer { margin-top: 20px; }
 .new-chat-description {
   max-width: 580px;
   margin: 12px auto 20px;
@@ -710,6 +711,9 @@ footer span {
   padding: 10px;
   border-radius: 5px;
 }
+
+.settingsnav button.settings-tab { display: flex; align-items: center; gap: 10px; }
+.settings-tab svg { flex: 0 0 auto; }
 
 .settingsnav .settingsclose {
   margin-top: auto;
@@ -1002,3 +1006,33 @@ footer span {
   .sessionrow:focus-within .session-menu-trigger,
   .sessionrow .session-menu-trigger[data-state=open] { opacity: 1; }
 }
+
+.agent-directory { flex: 1; min-width: 0; overflow: auto; padding: 28px 32px; }
+.agent-directory-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
+.agent-directory-header h1 { margin: 0; font-size: 20px; }
+.agent-directory-header button { color: var(--muted); }
+.agent-directory-columns, .agent-directory-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px 120px; align-items: center; gap: 16px; }
+.agent-directory-columns { padding: 8px 12px; color: var(--muted); font-size: 11px; }
+.agent-directory-row { min-height: 58px; padding: 5px 12px; border-radius: 8px; }
+.agent-directory-row:hover, .agent-directory-row:focus-within { background: var(--card); }
+.agent-directory-profile { display: flex; align-items: center; gap: 12px; min-width: 0; text-align: left; }
+.agent-directory-icon { position: relative; display: inline-flex; flex: 0 0 auto; }
+.agent-pin-badge { position: absolute; right: -3px; bottom: -3px; display: grid; place-items: center; width: 14px; height: 14px; border: 1px solid var(--border); border-radius: 50%; background: var(--side); color: var(--text); }
+.agent-directory-profile > span:last-child { display: grid; gap: 4px; min-width: 0; }
+.agent-directory-profile strong { font-size: 13px; }
+.agent-directory-profile small { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.agent-directory-date { color: var(--muted); font-size: 12px; }
+.agent-directory-actions { display: flex; justify-content: flex-end; gap: 12px; color: var(--muted); font-size: 12px; }
+.agent-directory-empty { color: var(--muted); }
+@media (max-width: 700px) { .agent-directory { padding: 20px 14px; } .agent-directory-columns, .agent-directory-row { grid-template-columns: minmax(0, 1fr) auto; } .agent-directory-columns span:nth-child(2), .agent-directory-date { display: none; } }
+
+.account-profile { display: flex; align-items: center; gap: 12px; margin: 14px 0 20px; }
+.account-avatar { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border-radius: 50%; background: var(--accent); color: white; font-weight: 600; }
+.account-profile > div { display: grid; gap: 4px; }
+.account-profile small, .account-name-field small { color: var(--muted); font-size: 11px; }
+.settingscontent .account-name-field { display: grid; gap: 6px; margin: 0 0 10px; color: var(--muted); font-size: 12px; }
+.account-name-field input { width: 100%; }
+
+.account-action-rows { border-top: 1px solid var(--border); }
+.settingscontent .account-action-rows button { display: flex; justify-content: space-between; align-items: center; width: 100%; margin: 0; padding: 14px 0; border-bottom: 1px solid var(--border); text-align: left; }
+.account-action-rows .account-delete { color: #e98c83; }

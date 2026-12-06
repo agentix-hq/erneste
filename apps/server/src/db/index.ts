@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS agent_profiles (
   default_harness TEXT NOT NULL DEFAULT 'antigravity',
   default_model TEXT NOT NULL DEFAULT 'gemini-4-neon',
   context_tier TEXT NOT NULL DEFAULT 'full',
+  description TEXT NOT NULL DEFAULT '',
   instructions TEXT NOT NULL DEFAULT '',
   meta_capabilities_json TEXT NOT NULL DEFAULT '[]',
   pinned INTEGER NOT NULL DEFAULT 0,
@@ -163,6 +164,9 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   const sqlite = new Database(dbPath, { create: true });
   sqlite.exec(BOOTSTRAP_SQL);
   const cols = sqlite.query('PRAGMA table_info(agent_profiles)').all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'description')) {
+    sqlite.exec("ALTER TABLE agent_profiles ADD COLUMN description TEXT NOT NULL DEFAULT ''");
+  }
   if (!cols.some((c) => c.name === 'meta_capabilities_json')) {
     sqlite.exec("ALTER TABLE agent_profiles ADD COLUMN meta_capabilities_json TEXT NOT NULL DEFAULT '[]'");
   }

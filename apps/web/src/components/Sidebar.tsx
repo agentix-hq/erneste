@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Plus, Search, Settings, MoreHorizontal } from 'lucide-react';
+import { Plus, Search, Settings, MoreHorizontal, ArrowRight } from 'lucide-react';
 import { HatIcon } from './HatIcon';
 import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
 import { ernesteApi, type Agent, type Session } from '../lib/api';
@@ -18,6 +18,7 @@ export function Sidebar({
   onFork,
   onNew,
   onAgentNew,
+  onMoreAgents,
   onAgentEdit,
   onAgentDelete,
   onAgentUnpin,
@@ -35,6 +36,7 @@ export function Sidebar({
   onFork: (id: string) => void;
   onNew: () => void;
   onAgentNew: () => void;
+  onMoreAgents: () => void;
   onAgentEdit: (id: string) => void;
   onAgentDelete: (id: string) => void;
   onAgentUnpin: (id: string) => void;
@@ -112,7 +114,7 @@ export function Sidebar({
         </button>
       </div>
       <div className="sidecontent">
-        <div className="label">Pinned Agents</div>
+        <div className="label" title="Pinned agents">Agents</div>
         {agents
           .filter((a) => a.pinned)
           .map((a) => (
@@ -142,6 +144,9 @@ export function Sidebar({
               </Popover>
             </div>
           ))}
+        <button className="sideitem muted" onClick={onMoreAgents}>
+          <ArrowRight size={15} /> More agents
+        </button>
         <button className="sideitem muted" onClick={onAgentNew}>
           <Plus size={15} /> New agent
         </button>

@@ -298,11 +298,9 @@ export function ChatWorkspace({
               />
               <h1>{agent?.name || 'Erneste'}</h1>
             </div>
-            <p className="new-chat-description">
-              {agent?.name === 'Research'
-                ? 'Web search and deep research for finding, checking, and citing information.'
-                : agent?.instructions || 'Ready to help with your next task.'}
-            </p>
+            {agent?.description && (
+              <p className="new-chat-description">{agent.description}</p>
+            )}
             {composer}
           </div>
         </section>

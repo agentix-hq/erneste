@@ -51,6 +51,7 @@ export const verification = sqliteTable('verification', {
 export const agentProfiles = sqliteTable('agent_profiles', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
+  description: text('description').notNull().default(''),
   hatColor: text('hat_color').notNull().default('#d9622b'),
   hatGlyph: text('hat_glyph').notNull().default('search'),
   defaultHarness: text('default_harness').notNull().default('antigravity'),

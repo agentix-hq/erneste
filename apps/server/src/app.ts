@@ -45,7 +45,7 @@ import {
   type StoredRemoteMcpOAuth,
 } from './oauth-store';
 type AgentInput = Partial<Pick<typeof schema.agentProfiles.$inferSelect,
-  'name' | 'hatColor' | 'hatGlyph' | 'defaultHarness' | 'defaultModel' | 'contextTier' | 'instructions' | 'pinned'>> & {
+  'name' | 'description' | 'hatColor' | 'hatGlyph' | 'defaultHarness' | 'defaultModel' | 'contextTier' | 'instructions' | 'pinned'>> & {
   metaCapabilities?: MetaCapability[];
 };
 
@@ -95,6 +95,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     .post('/api/auth/sign-in/email', rpcInput<{ json: Credentials & { rememberMe?: boolean } }>(), (c) => handleAuth(c.req.raw))
     .post('/api/auth/sign-up/email', rpcInput<{ json: Credentials & { name: string } }>(), (c) => handleAuth(c.req.raw))
     .post('/api/auth/sign-out', rpcInput<{ json: Record<string, never> }>(), (c) => handleAuth(c.req.raw))
+    .post('/api/auth/update-user', rpcInput<{ json: { name: string } }>(), (c) => handleAuth(c.req.raw))
+    .post('/api/auth/delete-user', rpcInput<{ json: Record<string, never> }>(), (c) => handleAuth(c.req.raw))
     .on(['GET', 'POST'], '/api/auth/*', (c) => handleAuth(c.req.raw))
 
     // External MCP Gateway (Streamable HTTP authenticated by per-profile Bearer token)
@@ -178,6 +180,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         defaultHarness: String(body.defaultHarness ?? 'antigravity'),
         defaultModel: String(body.defaultModel ?? 'gemini-4-neon'),
         contextTier: String(body.contextTier ?? 'standard'),
+        description: String(body.description ?? ''),
         instructions: String(body.instructions ?? ''),
         metaCapabilitiesJson: JSON.stringify(metaCapabilities),
         pinned: Boolean(body.pinned ?? false),
@@ -213,6 +216,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         ...(body.defaultHarness !== undefined ? { defaultHarness: String(body.defaultHarness) } : {}),
         ...(body.defaultModel !== undefined ? { defaultModel: String(body.defaultModel) } : {}),
         ...(body.contextTier !== undefined ? { contextTier: String(body.contextTier) } : {}),
+        ...(body.description !== undefined ? { description: String(body.description) } : {}),
         ...(body.instructions !== undefined ? { instructions: String(body.instructions) } : {}),
         ...(metaCapabilitiesJson !== undefined ? { metaCapabilitiesJson } : {}),
         ...(body.pinned !== undefined ? { pinned: Boolean(body.pinned) } : {}),
@@ -269,7 +273,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         const metaCapabilities: MetaCapability[] = isOmni
           ? ['profiles.read', 'profiles.write', 'tools.read', 'tools.write', 'connectors.read', 'permissions.read', 'permissions.write']
           : [];
-        const instructions = String(m?.params?.system || m?.meta?.description || '');
+        const instructions = String(m?.params?.system ?? '');
         const record = {
           id,
           name,
@@ -278,6 +282,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           defaultHarness: 'antigravity',
           defaultModel: String(m?.base_model_id || 'gemini-4-neon'),
           contextTier: 'standard',
+          description: String(m?.meta?.description ?? ''),
           instructions,
           metaCapabilitiesJson: JSON.stringify(metaCapabilities),
           pinned: false,

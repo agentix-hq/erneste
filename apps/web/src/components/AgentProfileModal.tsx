@@ -58,6 +58,7 @@ export function AgentProfileModal({
     agent?.defaultModel ?? 'gemini-4-neon',
   );
   const [contextTier, setTier] = useState(agent?.contextTier ?? 'standard');
+  const [description, setDescription] = useState(agent?.description ?? '');
   const [instructions, setInstructions] = useState(agent?.instructions ?? '');
   const [metaCapabilities, setMetaCapabilities] = useState<MetaCapability[]>(
     agent?.metaCapabilities ?? [],
@@ -121,6 +122,7 @@ export function AgentProfileModal({
         defaultHarness,
         defaultModel,
         contextTier,
+        description,
         instructions,
         metaCapabilities,
         pinned: agent?.pinned ?? true,
@@ -215,10 +217,14 @@ export function AgentProfileModal({
                 </Popover>
               </div>
               <label>
-                Name
-                <Input value={name} onChange={(e) => setName(e.target.value)} />
+                {!agent && 'Name'}
+                <Input aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} />
               </label>
               </div>
+              <label>
+                Description
+                <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Describe this agent" />
+              </label>
               <div className="profile-model-picker">
                 <span>Default harness and model</span>
                 <ComposerPicker

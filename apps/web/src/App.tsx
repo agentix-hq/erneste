@@ -10,6 +10,8 @@ import {
   type Session,
 } from './lib/api';
 import { Sidebar } from './components/Sidebar';
+import { HatIcon } from './components/HatIcon';
+import { Pin } from 'lucide-react';
 import { ChatWorkspace } from './components/ChatWorkspace';
 import { SettingsModal } from './components/SettingsModal';
 import { AgentProfileModal } from './components/AgentProfileModal';
@@ -29,6 +31,7 @@ export default function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sandboxes, setSandboxes] = useState<Sandbox[]>([]);
   const [agentId, setAgentId] = useState('');
+  const [showAgents, setShowAgents] = useState(false);
   const [sessionId, setSessionId] = useState('');
   const [draftSession, setDraftSession] = useState<Session>();
   const [detail, setDetail] = useState<SessionDetail>();
@@ -142,6 +145,7 @@ export default function App() {
     setSessionId(id);
     if (id) setDraftSession(undefined);
     setNotice('');
+    if (id && window.location.pathname === '/new') window.history.pushState(null, '', '/');
     void loadSession();
   }
 
@@ -158,7 +162,7 @@ export default function App() {
     (item) => item.id === (session?.agentProfileId ?? agentId),
   );
 
-  function createSession(profile = agent) {
+  function createSession(profile = agent, updateUrl = true) {
     if (!profile) {
       setNotice('Create an Agent Profile first.');
       return;
@@ -171,7 +175,23 @@ export default function App() {
       thinkingLevel: 'Low', contextTier: profile.contextTier,
       createdAt: '', updatedAt: '',
     });
+    if (updateUrl) window.history.pushState(null, '', `/new?agent=${encodeURIComponent(profile.name)}`);
   }
+
+  useEffect(() => {
+    function syncNewSessionFromUrl() {
+      if (window.location.pathname !== '/new') return;
+      const name = new URLSearchParams(window.location.search).get('agent');
+      const profile = agents.find((item) => item.name === name);
+      if (profile && (sessionId || draftSession?.agentProfileId !== profile.id)) {
+        setShowAgents(false);
+        createSession(profile, false);
+      }
+    }
+    syncNewSessionFromUrl();
+    window.addEventListener('popstate', syncNewSessionFromUrl);
+    return () => window.removeEventListener('popstate', syncNewSessionFromUrl);
+  }, [agents, sessionId, draftSession?.agentProfileId]);
 
   async function deleteSession(id: string) {
     try {
@@ -348,10 +368,11 @@ export default function App() {
         sessionId={sessionId}
         onAgent={(id) => {
           const profile = agents.find((item) => item.id === id);
+          setShowAgents(false);
           selectAgent(id);
           if (profile) void createSession(profile);
         }}
-        onSession={selectSession}
+        onSession={(id) => { setShowAgents(false); selectSession(id); }}
         onDelete={deleteSession}
         onRename={(id, title) => {
           void ernesteApi.sessions.update(id, { title }).then(() => {
@@ -365,7 +386,8 @@ export default function App() {
             void refresh();
           }).catch((error) => setNotice(String(error)));
         }}
-        onNew={() => void createSession()}
+        onNew={() => { setShowAgents(false); createSession(); }}
+        onMoreAgents={() => setShowAgents(true)}
         onAgentNew={() => setModal('agent')}
         onAgentEdit={(id) => { selectAgent(id); setModal('edit-agent'); }}
         onAgentUnpin={(id) => {
@@ -382,7 +404,29 @@ export default function App() {
         onSettings={() => setModal('settings')}
         onSearch={() => setModal('search')}
       />
-      <ChatWorkspace
+      {showAgents ? (
+        <main className="agent-directory">
+          <header className="agent-directory-header"><h1>Agents</h1><button type="button" onClick={() => setModal('agent')}>+ New agent</button></header>
+          <div className="agent-directory-columns"><span>Name</span><span>Updated</span><span /></div>
+          {agents.map((profile) => (
+            <div className="agent-directory-row" key={profile.id}>
+              <button type="button" className="agent-directory-profile" onClick={() => { setShowAgents(false); selectAgent(profile.id); createSession(profile); }}>
+                <span className="agent-directory-icon">
+                  <HatIcon color={profile.hatColor} glyph={profile.hatGlyph} size={32} />
+                  {profile.pinned && <span className="agent-pin-badge" aria-label="Pinned"><Pin size={8} /></span>}
+                </span>
+                <span><strong>{profile.name}</strong>{profile.description && <small>{profile.description}</small>}</span>
+              </button>
+              <span className="agent-directory-date">{profile.updatedAt ? new Date(profile.updatedAt).toLocaleDateString() : '—'}</span>
+              <div className="agent-directory-actions">
+                <button type="button" onClick={() => { selectAgent(profile.id); setModal('edit-agent'); }}>Edit</button>
+                <button type="button" onClick={() => void ernesteApi.agents.update(profile.id, { pinned: !profile.pinned }).then(() => refresh()).catch((error) => setNotice(String(error)))}>{profile.pinned ? 'Unpin' : 'Pin'}</button>
+              </div>
+            </div>
+          ))}
+          {agents.length === 0 && <p className="agent-directory-empty">No agents yet.</p>}
+        </main>
+      ) : <ChatWorkspace
         key={sessionId || `draft-${draftSession?.agentProfileId ?? ''}`}
         agent={agent}
         session={session}
@@ -394,7 +438,7 @@ export default function App() {
         onSend={send}
         onRefresh={() => void loadSession()}
         onError={setNotice}
-      />
+      />}
       {(notice || offline) && (
         <div className="globalnotice" role="status">
           {notice || 'Workspace disconnected. Reconnecting…'}

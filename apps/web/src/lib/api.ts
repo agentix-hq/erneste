@@ -8,6 +8,8 @@ import type { MetaCapability } from '../../../../packages/shared/src/index';
 export interface Agent {
   id: string;
   name: string;
+  description: string;
+  updatedAt?: string;
   hatColor: string;
   hatGlyph: string;
   defaultHarness: string;
@@ -145,6 +147,10 @@ export const ernesteApi = {
       ),
     signOut: () =>
       readJson<{ success: boolean }>(rpc.api.auth['sign-out'].$post({ json: {} })),
+    updateUser: (name: string) =>
+      readJson<{ status: boolean }>(rpc.api.auth['update-user'].$post({ json: { name } })),
+    deleteUser: () =>
+      readJson<{ success: boolean }>(rpc.api.auth['delete-user'].$post({ json: {} })),
   },
   agents: {
     list: () => readSuccess(rpc.api.agents.$get()),

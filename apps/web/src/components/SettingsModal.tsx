@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { UserRound, Palette, Boxes, Wrench, Cable, Ellipsis } from 'lucide-react';
 import { ernesteApi, rpc, type Agent, type Sandbox } from '../lib/api';
 import {
   Dialog,
@@ -6,7 +7,6 @@ import {
   DialogOverlay,
   DialogContent,
   DialogTitle,
-  DialogDescription,
   DialogClose,
 } from './ui/dialog';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
@@ -67,6 +67,8 @@ export function SettingsModal({
     () => localStorage.getItem('theme') || 'Dark',
   );
   const [signed, setSigned] = useState('');
+  const [accountName, setAccountName] = useState('');
+  const [savedAccountName, setSavedAccountName] = useState('');
   const [tokens, setTokens] = useState<Item[]>([]),
     [mcps, setMcps] = useState<Item[]>([]),
     [plugins, setPlugins] = useState<Item[]>([]),
@@ -111,6 +113,8 @@ export function SettingsModal({
         ernesteApi.registries.list(),
       ]);
       setSigned(session?.user?.email || '');
+      setAccountName(session.user.name);
+      setSavedAccountName(session.user.name);
       setTokens(t.tokens);
       setMcps(m.remoteMcps);
       setPlugins(p.plugins);
@@ -235,6 +239,7 @@ export function SettingsModal({
         <DialogOverlay className="overlay" />
         <DialogContent
           className="modal settingsmodal"
+          aria-describedby={undefined}
           style={{
             position: 'fixed',
             top: '50%',
@@ -253,13 +258,13 @@ export function SettingsModal({
           >
             <div className="settingsnav">
               <DialogTitle>Settings</DialogTitle>
-              <DialogDescription className="muted">
-                Manage your workspace
-              </DialogDescription>
               <TabsList aria-label="Settings sections">
-                {['Account', 'Harnesses', 'Appearance', 'Tools', 'Connectors'].map((tab) => (
-                  <TabsTrigger key={tab} value={tab}>
-                    {tab}
+                {([
+                  ['Account', UserRound], ['Appearance', Palette], ['Harnesses', Boxes],
+                  ['Tools', Wrench], ['Connectors', Cable], ['More', Ellipsis],
+                ] as const).map(([label, Icon]) => (
+                  <TabsTrigger key={label} value={label} className="settings-tab">
+                    <Icon size={16} aria-hidden="true" />{label}
                   </TabsTrigger>
                 ))}
               </TabsList>
@@ -272,25 +277,30 @@ export function SettingsModal({
               style={{ minWidth: 0, height: '100%', overflowY: 'auto' }}
             >
               <TabsContent value="Account" className="space-y-2">
-                <h3>Account</h3>
-                <p>
-                  {signed
-                    ? `Signed in as ${signed}`
-                    : 'Sign in or create an account'}
-                </p>
-                {signed && (
-                  <Button
-                    onClick={() =>
-                      void runAccountAction(async () => {
-                        await ernesteApi.auth.signOut();
-                        onClose();
-                        window.location.reload();
-                      })
-                    }
-                  >
-                    Sign out
-                  </Button>
-                )}
+                <h3>Profile</h3>
+                <div className="account-profile">
+                  <span className="account-avatar" aria-hidden="true">{(accountName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('') || '?').toUpperCase()}</span>
+                  <div><strong>{savedAccountName}</strong><small>{signed}</small></div>
+                </div>
+                <div className="account-action-rows">
+                  <button type="button" onClick={() => {
+                    const name = window.prompt('Enter a new display name', savedAccountName)?.trim();
+                    if (name && name !== savedAccountName) void runAccountAction(() => ernesteApi.auth.updateUser(name));
+                  }}><span>Edit name</span><span aria-hidden="true">›</span></button>
+                  <button type="button" onClick={() => void runAccountAction(async () => {
+                    await ernesteApi.auth.signOut();
+                    onClose();
+                    window.location.reload();
+                  })}><span>Sign out</span><span aria-hidden="true">›</span></button>
+                  <button type="button" className="account-delete" onClick={() => {
+                    if (!window.confirm('Delete your account? You will need to create a new account to sign in.')) return;
+                    void runAccountAction(async () => {
+                      await ernesteApi.auth.deleteUser();
+                      onClose();
+                      window.location.reload();
+                    });
+                  }}><span>Delete account</span><span aria-hidden="true">›</span></button>
+                </div>
                 <h3>External MCP Gateway Bearer Tokens</h3>
                 {tokens.map((t) => (
                   <div className="settingrow" key={t.id}>
@@ -770,6 +780,10 @@ export function SettingsModal({
                     </Button>
                   </div>
                 )}
+              </TabsContent>
+              <TabsContent value="More">
+                <h3>More</h3>
+                <p>No additional settings yet.</p>
               </TabsContent>
             </div>
           </Tabs>
