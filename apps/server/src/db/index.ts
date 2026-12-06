@@ -133,6 +133,7 @@ CREATE TABLE IF NOT EXISTS web_search_providers (
   kind TEXT NOT NULL,
   name TEXT NOT NULL,
   endpoint TEXT NOT NULL DEFAULT '',
+  token_enc TEXT,
   active INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
@@ -171,6 +172,8 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
     sqlite.exec("ALTER TABLE agent_profiles ADD COLUMN meta_capabilities_json TEXT NOT NULL DEFAULT '[]'");
   }
   const mcpCols = sqlite.query('PRAGMA table_info(remote_mcps)').all() as Array<{ name: string }>;
+  const searchCols = sqlite.query('PRAGMA table_info(web_search_providers)').all() as Array<{ name: string }>;
+  if (!searchCols.some((c) => c.name === 'token_enc')) sqlite.exec('ALTER TABLE web_search_providers ADD COLUMN token_enc TEXT');
   if (!mcpCols.some((c) => c.name === 'oauth_json')) {
     sqlite.exec("ALTER TABLE remote_mcps ADD COLUMN oauth_json TEXT NOT NULL DEFAULT '{}'");
   }

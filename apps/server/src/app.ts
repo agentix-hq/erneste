@@ -77,6 +77,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   const sseListeners = runtime.listeners;
 
   const handleAuth = createAuthHandler(db, auth);
+  const serializeSearchProvider = ({ tokenEnc, ...provider }: typeof schema.webSearchProviders.$inferSelect) => ({ ...provider, hasToken: Boolean(tokenEnc) });
   function addedHarnesses(): Harness[] {
     const row = db.select().from(schema.appSettings).where(eq(schema.appSettings.key, 'added_harnesses')).get();
     try { const value = JSON.parse(row?.value ?? '[]'); return Array.isArray(value) ? value.filter(validHarness) : []; } catch { return []; }
@@ -857,9 +858,20 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     })
 
     .get('/api/tools/web-search', (c) =>
-      c.json({ providers: db.select().from(schema.webSearchProviders).all() }),
+      c.json({ providers: db.select().from(schema.webSearchProviders).all().filter((provider) => !({ 'ws-searxng': 'http://searxng.home.lab', 'ws-firecrawl': 'https://mcp.firecrawl.dev', 'ws-exa': 'https://mcp.exa.ai' } as Record<string, string>)[provider.id] || ({ 'ws-searxng': 'http://searxng.home.lab', 'ws-firecrawl': 'https://mcp.firecrawl.dev', 'ws-exa': 'https://mcp.exa.ai' } as Record<string, string>)[provider.id] !== provider.endpoint).map(serializeSearchProvider) }),
     )
-    .patch('/api/tools/web-search/:id', rpcInput<{ json: Partial<Pick<typeof schema.webSearchProviders.$inferSelect, 'active' | 'endpoint'>> }>(), async (c) => {
+    .post('/api/tools/web-search', rpcInput<{ json: { name: string; kind: string; endpoint: string; token?: string } }>(), async (c) => {
+      const body = await c.req.json();
+      const name = String(body.name ?? '').trim();
+      const endpoint = String(body.endpoint ?? '').trim();
+      if (!name || !endpoint || !['searxng', 'firecrawl', 'exa'].includes(body.kind)) return c.json({ error: 'Name, provider type, and endpoint are required' }, 400);
+      try { const url = new URL(endpoint); if (!['http:', 'https:'].includes(url.protocol)) throw new Error(); } catch { return c.json({ error: 'Enter a valid HTTP or HTTPS URL' }, 400); }
+      const provider = { id: `search-${crypto.randomUUID()}`, name, kind: body.kind, endpoint, active: false, tokenEnc: body.token?.trim() && body.kind !== 'searxng' ? encryptSecret(body.token.trim(), getOAuthSecretKey()) : null, createdAt: new Date().toISOString() };
+      db.insert(schema.webSearchProviders).values(provider).run();
+      runtime.syncToolsFromDb();
+      return c.json({ provider: serializeSearchProvider(provider) }, 201);
+    })
+    .patch('/api/tools/web-search/:id', rpcInput<{ json: Partial<Pick<typeof schema.webSearchProviders.$inferSelect, 'active' | 'endpoint'>> & { token?: string | null } }>(), async (c) => {
       const id = c.req.param('id');
       const body = await c.req.json();
       const existing = db.select().from(schema.webSearchProviders).where(eq(schema.webSearchProviders.id, id)).get();
@@ -868,6 +880,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         if (body.active) tx.update(schema.webSearchProviders).set({ active: false }).run();
         tx.update(schema.webSearchProviders)
           .set({
+            ...(body.token !== undefined ? { tokenEnc: body.token && existing.kind !== 'searxng' ? encryptSecret(body.token, getOAuthSecretKey()) : null } : {}),
             ...(body.active !== undefined ? { active: Boolean(body.active) } : {}),
             ...(body.endpoint !== undefined ? { endpoint: String(body.endpoint) } : {}),
           })
@@ -875,7 +888,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           .run();
       });
       runtime.syncToolsFromDb();
-      return c.json({ providers: db.select().from(schema.webSearchProviders).all() });
+      return c.json({ providers: db.select().from(schema.webSearchProviders).all().map(serializeSearchProvider) });
     })
 
     .get('/api/audit-logs', (c) => c.json({ logs: db.select().from(schema.auditLogs).all() }))

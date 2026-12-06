@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { UserRound, Palette, Boxes, Wrench, Cable, Ellipsis } from 'lucide-react';
+import { UserRound, Palette, Boxes, Wrench, Cable, Ellipsis, Plus } from 'lucide-react';
 import { ernesteApi, rpc, type Agent, type Sandbox } from '../lib/api';
 import {
   Dialog,
@@ -26,6 +26,8 @@ type Item = {
   active?: boolean;
   configJson?: string;
   endpoint?: string;
+  kind?: string;
+  hasToken?: boolean;
   status?: string;
   exposedToolsJson?: string;
   tokenPrefix?: string;
@@ -64,6 +66,13 @@ export function SettingsModal({
   const [activeTab, setActiveTab] = useState('Account');
   const [selectedHarness, setSelectedHarness] = useState<'antigravity' | 'opencode' | 'codex' | 'fx' | null>(null);
   const [addingHarness, setAddingHarness] = useState(false);
+  const [addingMcp, setAddingMcp] = useState(false);
+  const [addingSearch, setAddingSearch] = useState(false);
+  const [searchName, setSearchName] = useState('');
+  const [searchKind, setSearchKind] = useState('searxng');
+  const [searchEndpoint, setSearchEndpoint] = useState('');
+  const [searchToken, setSearchToken] = useState('');
+  const [searchTokens, setSearchTokens] = useState<Record<string, string>>({});
   const [connectorRevision, setConnectorRevision] = useState(0);
   const [theme, setTheme] = useState(
     () => localStorage.getItem('theme') || 'Dark',
@@ -71,6 +80,8 @@ export function SettingsModal({
   const [themes, setThemes] = useState(storedThemes);
   const [themeId, setThemeId] = useState(selectedTheme);
   const [themeError, setThemeError] = useState('');
+  const [addingTheme, setAddingTheme] = useState(false);
+  const [themeJson, setThemeJson] = useState('');
   const [signed, setSigned] = useState('');
   const [accountName, setAccountName] = useState('');
   const [savedAccountName, setSavedAccountName] = useState('');
@@ -435,16 +446,27 @@ export function SettingsModal({
                     </button>
                   ))}
                 </div>
-                <div className="themes-heading"><h3>Themes</h3><label className="theme-import">+ Add theme<input type="file" accept=".json,application/json" onChange={async (event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = '';
-                  if (!file) return;
-                  try {
-                    const imported = parseTheme(await file.text());
-                    const next = [...themes, imported];
-                    saveThemes(next); setThemes(next); setThemeId(imported.id); selectTheme(imported.id); setThemeError('');
-                  } catch (error) { setThemeError(`Could not import theme: ${error instanceof Error ? error.message : String(error)}`); }
-                }} /></label></div>
+                <div className="themes-heading">
+                  <h3>Themes</h3>
+                  <button type="button" className="theme-import" aria-expanded={addingTheme} onClick={() => { setAddingTheme((open) => !open); setThemeError(''); }}>+ Add theme</button>
+                </div>
+                {addingTheme && (
+                  <div className="theme-paste">
+                    <label htmlFor="theme-json">Theme JSON</label>
+                    <textarea id="theme-json" value={themeJson} onChange={(event) => setThemeJson(event.target.value)} placeholder="Paste theme JSON here" rows={6} />
+                    <div className="theme-paste-actions">
+                      <Button type="button" disabled={!themeJson.trim()} onClick={() => {
+                        try {
+                          const imported = parseTheme(themeJson);
+                          const next = [...themes, imported];
+                          saveThemes(next); setThemes(next); setThemeId(imported.id); selectTheme(imported.id);
+                          setThemeError(''); setThemeJson(''); setAddingTheme(false);
+                        } catch (error) { setThemeError(`Could not import theme: ${error instanceof Error ? error.message : String(error)}`); }
+                      }}>Add theme</Button>
+                      <Button type="button" variant="secondary" onClick={() => { setAddingTheme(false); setThemeError(''); }}>Cancel</Button>
+                    </div>
+                  </div>
+                )}
                 {themeError && <p role="alert">{themeError}</p>}
                 <div className="theme-grid">
                   {[{ id: 'erneste', name: 'Erneste', appearance: 'dark' as const, colors: {} }, ...themes].map((item) => (
@@ -459,34 +481,8 @@ export function SettingsModal({
                 </div>
               </TabsContent>
               <TabsContent value="Tools" className="space-y-2">
-                <h3>Remote MCP Servers</h3>
-                <Input
-                  aria-label="Server name"
-                  placeholder="Name"
-                  value={serverName}
-                  onChange={(e) => setServerName(e.target.value)}
-                />
-                <Input
-                  aria-label="Server URL"
-                  placeholder="URL"
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                />
-                <Button
-                  disabled={!serverName.trim() || !url.trim()}
-                  onClick={() =>
-                    void run(async () => {
-                      await ernesteApi.remoteMcps.create({
-                        name: serverName,
-                        url,
-                      });
-                      setServerName('');
-                      setUrl('');
-                    })
-                  }
-                >
-                  Add server
-                </Button>
+                <div className="tools-section-heading"><h3>MCP servers</h3><button type="button" aria-label="Add MCP server" onClick={() => setAddingMcp(true)}><Plus size={18} /></button></div>
+                {mcps.length === 0 && <p>No MCP servers added.</p>}
                 {mcps.map((m) => (
                   <div className="settingrow" key={m.id}>
                     <span>
@@ -546,6 +542,131 @@ export function SettingsModal({
                     </span>
                   </div>
                 ))}
+                <div className="tools-section-heading"><h3>Web search</h3><button type="button" aria-label="Add web search provider" onClick={() => setAddingSearch(true)}><Plus size={18} /></button></div>
+                {providers.length === 0 && <p>No web search providers configured.</p>}
+                {providers.map((p) => (
+                  <div key={p.id}>
+                    <div className="settingrow">
+                      <span>{p.name}</span>
+                      <Button
+                        variant={p.active ? 'default' : 'secondary'}
+                        aria-pressed={!!p.active}
+                        disabled={p.active}
+                        onClick={() =>
+                          void run(() =>
+                            ernesteApi.webSearch.update(p.id, {
+                              active: true,
+                            }),
+                          )
+                        }
+                      >
+                        {p.active ? 'Active' : 'Activate'}
+                      </Button>
+                    </div>
+                    <Input
+                      aria-label={`${p.name} endpoint`}
+                      value={endpoints[p.id] ?? p.endpoint ?? ''}
+                      onChange={(e) =>
+                        setEndpoints((current) => ({
+                          ...current,
+                          [p.id]: e.target.value,
+                        }))
+                      }
+                    />
+                    {(p.kind === 'firecrawl' || p.kind === 'exa') && (
+                      <div className="search-token-field">
+                        <label>API token {p.hasToken && <small>(saved)</small>}
+                          <Input type="password" autoComplete="off" placeholder={p.hasToken ? 'Leave blank to keep current token' : 'Optional API token'} value={searchTokens[p.id] ?? ''} onChange={(event) => setSearchTokens((current) => ({ ...current, [p.id]: event.target.value }))} />
+                        </label>
+                        {p.hasToken && <Button variant="secondary" onClick={() => void run(() => ernesteApi.webSearch.update(p.id, { token: null }))}>Remove token</Button>}
+                      </div>
+                    )}
+                    <Button
+                      variant="secondary"
+                      onClick={() =>
+                        void run(async () => {
+                          await ernesteApi.webSearch.update(p.id, {
+                            endpoint: endpoints[p.id] ?? p.endpoint,
+                            ...(searchTokens[p.id]?.trim() ? { token: searchTokens[p.id].trim() } : {}),
+                          });
+                          setSearchTokens((current) => ({ ...current, [p.id]: '' }));
+                        })
+                      }
+                    >
+                      Save
+                    </Button>
+                  </div>
+                ))}
+              </TabsContent>
+              <TabsContent value="Connectors" className="space-y-2">
+                <h3>Connectors</h3>
+                {connectors.map((c) => (
+                  <div className="settingrow" key={c.id}>
+                    <span>
+                      <span
+                        style={{
+                          color:
+                            c.status === 'online' ? '#34d399' : 'var(--muted)',
+                        }}
+                      >
+                        ●
+                      </span>{' '}
+                      {c.name} · {c.status}
+                      <br />
+                      {tools(c.exposedToolsJson).map((t) => (
+                        <Badge key={t} style={{ marginRight: 6 }}>
+                          {t}
+                        </Badge>
+                      ))}
+                    </span>
+                    <Button
+                      variant="secondary"
+                      onClick={() =>
+                        void runConnectorAction(() => ernesteApi.connectors.delete(c.id))
+                      }
+                    >
+                      Revoke
+                    </Button>
+                  </div>
+                ))}
+                <h3>Create pairing token</h3>
+                <Input
+                  aria-label="Connector name"
+                  value={connectorName}
+                  onChange={(e) => setConnectorName(e.target.value)}
+                />
+                <Button
+                  disabled={!connectorName.trim()}
+                  onClick={() =>
+                    void runConnectorAction(async () => {
+                      const r = await ernesteApi.connectors.create({
+                        name: connectorName,
+                      });
+                      setPairingToken(r.pairingToken);
+                    })
+                  }
+                >
+                  Create pairing token
+                </Button>
+                {pairingToken && (
+                  <div>
+                    <p>Copy this token now; it will not be shown again.</p>
+                    <pre>{pairingToken}</pre>
+                    <Button onClick={() => copy(pairingToken)}>
+                      Copy token
+                    </Button>
+                    <pre>{command}</pre>
+                    <Button onClick={() => copy(command)}>Copy command</Button>
+                    <Button
+                      variant="secondary"
+                      onClick={() => setPairingToken('')}
+                    >
+                      Dismiss
+                    </Button>
+                  </div>
+                )}
+              </TabsContent>
+              <TabsContent value="More">
                 <h3>Subpolar Plugin Registries (catalog.json)</h3>
                 <Input
                   aria-label="Registry name"
@@ -670,50 +791,6 @@ export function SettingsModal({
                     </Button>
                   </div>
                 ))}
-                <h3>Web Search Providers</h3>
-                {providers.map((p) => (
-                  <div key={p.id}>
-                    <div className="settingrow">
-                      <span>{p.name}</span>
-                      <Button
-                        variant={p.active ? 'default' : 'secondary'}
-                        aria-pressed={!!p.active}
-                        disabled={p.active}
-                        onClick={() =>
-                          void run(() =>
-                            ernesteApi.webSearch.update(p.id, {
-                              active: true,
-                            }),
-                          )
-                        }
-                      >
-                        {p.active ? 'Active' : 'Activate'}
-                      </Button>
-                    </div>
-                    <Input
-                      aria-label={`${p.name} endpoint`}
-                      value={endpoints[p.id] ?? p.endpoint ?? ''}
-                      onChange={(e) =>
-                        setEndpoints((current) => ({
-                          ...current,
-                          [p.id]: e.target.value,
-                        }))
-                      }
-                    />
-                    <Button
-                      variant="secondary"
-                      onClick={() =>
-                        void run(() =>
-                          ernesteApi.webSearch.update(p.id, {
-                            endpoint: endpoints[p.id] ?? p.endpoint,
-                          }),
-                        )
-                      }
-                    >
-                      Save endpoint
-                    </Button>
-                  </div>
-                ))}
                 <h3>Audit Log</h3>
                 <table style={{ width: '100%', textAlign: 'left' }}>
                   <thead>
@@ -738,82 +815,39 @@ export function SettingsModal({
                       ))}
                   </tbody>
                 </table>
-              </TabsContent>
-              <TabsContent value="Connectors" className="space-y-2">
-                <h3>Connectors</h3>
-                {connectors.map((c) => (
-                  <div className="settingrow" key={c.id}>
-                    <span>
-                      <span
-                        style={{
-                          color:
-                            c.status === 'online' ? '#34d399' : 'var(--muted)',
-                        }}
-                      >
-                        ●
-                      </span>{' '}
-                      {c.name} · {c.status}
-                      <br />
-                      {tools(c.exposedToolsJson).map((t) => (
-                        <Badge key={t} style={{ marginRight: 6 }}>
-                          {t}
-                        </Badge>
-                      ))}
-                    </span>
-                    <Button
-                      variant="secondary"
-                      onClick={() =>
-                        void runConnectorAction(() => ernesteApi.connectors.delete(c.id))
-                      }
-                    >
-                      Revoke
-                    </Button>
-                  </div>
-                ))}
-                <h3>Create pairing token</h3>
-                <Input
-                  aria-label="Connector name"
-                  value={connectorName}
-                  onChange={(e) => setConnectorName(e.target.value)}
-                />
-                <Button
-                  disabled={!connectorName.trim()}
-                  onClick={() =>
-                    void runConnectorAction(async () => {
-                      const r = await ernesteApi.connectors.create({
-                        name: connectorName,
-                      });
-                      setPairingToken(r.pairingToken);
-                    })
-                  }
-                >
-                  Create pairing token
-                </Button>
-                {pairingToken && (
-                  <div>
-                    <p>Copy this token now; it will not be shown again.</p>
-                    <pre>{pairingToken}</pre>
-                    <Button onClick={() => copy(pairingToken)}>
-                      Copy token
-                    </Button>
-                    <pre>{command}</pre>
-                    <Button onClick={() => copy(command)}>Copy command</Button>
-                    <Button
-                      variant="secondary"
-                      onClick={() => setPairingToken('')}
-                    >
-                      Dismiss
-                    </Button>
-                  </div>
-                )}
-              </TabsContent>
-              <TabsContent value="More">
-                <h3>More</h3>
-                <p>No additional settings yet.</p>
+
               </TabsContent>
             </div>
           </Tabs>
         </DialogContent>
+        <Dialog open={addingMcp} onOpenChange={setAddingMcp}>
+          <DialogPortal>
+            <DialogOverlay className="overlay nested-overlay" />
+            <DialogContent className="modal nested-dialog" aria-describedby={undefined}>
+              <div className="modalhead"><DialogTitle>Add MCP server</DialogTitle><DialogClose aria-label="Close">×</DialogClose></div>
+              <form className="nested-form" onSubmit={(event) => { event.preventDefault(); void run(async () => { await ernesteApi.remoteMcps.create({ name: serverName.trim(), url: url.trim() }); setServerName(''); setUrl(''); setAddingMcp(false); }); }}>
+                <label>Name<Input value={serverName} onChange={(event) => setServerName(event.target.value)} required /></label>
+                <label>Server URL<Input type="url" value={url} onChange={(event) => setUrl(event.target.value)} required /></label>
+                <Button type="submit">Add server</Button>
+              </form>
+            </DialogContent>
+          </DialogPortal>
+        </Dialog>
+        <Dialog open={addingSearch} onOpenChange={setAddingSearch}>
+          <DialogPortal>
+            <DialogOverlay className="overlay nested-overlay" />
+            <DialogContent className="modal nested-dialog" aria-describedby={undefined}>
+              <div className="modalhead"><DialogTitle>Add web search provider</DialogTitle><DialogClose aria-label="Close">×</DialogClose></div>
+              <form className="nested-form" onSubmit={(event) => { event.preventDefault(); void run(async () => { await ernesteApi.webSearch.create({ name: searchName.trim(), kind: searchKind, endpoint: searchEndpoint.trim(), ...(searchKind !== 'searxng' && searchToken.trim() ? { token: searchToken.trim() } : {}) }); setSearchName(''); setSearchEndpoint(''); setSearchToken(''); setAddingSearch(false); }); }}>
+                <label>Name<Input value={searchName} onChange={(event) => setSearchName(event.target.value)} required /></label>
+                <label>Provider type<select value={searchKind} onChange={(event) => setSearchKind(event.target.value)}><option value="searxng">SearXNG</option><option value="firecrawl">Firecrawl</option><option value="exa">Exa</option></select></label>
+                <label>Endpoint URL<Input type="url" value={searchEndpoint} onChange={(event) => setSearchEndpoint(event.target.value)} required /></label>
+                {searchKind !== 'searxng' && <label>API token (optional)<Input type="password" autoComplete="off" value={searchToken} onChange={(event) => setSearchToken(event.target.value)} /></label>}
+                <Button type="submit">Add provider</Button>
+              </form>
+            </DialogContent>
+          </DialogPortal>
+        </Dialog>
       </DialogPortal>
     </Dialog>
   );

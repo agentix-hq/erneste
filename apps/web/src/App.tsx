@@ -366,8 +366,8 @@ export default function App() {
       <Sidebar
         agents={agents}
         sessions={sessions}
-        agentId={agent?.id ?? agentId}
-        sessionId={sessionId}
+        agentId={showAgents || sessionId ? '' : (agent?.id ?? agentId)}
+        sessionId={showAgents ? '' : sessionId}
         onAgent={(id) => {
           const profile = agents.find((item) => item.id === id);
           setShowAgents(false);
@@ -390,6 +390,7 @@ export default function App() {
         }}
         onNew={() => { setShowAgents(false); createSession(); }}
         onMoreAgents={() => setShowAgents(true)}
+        moreAgentsActive={showAgents}
         onAgentNew={() => setModal('agent')}
         onAgentEdit={(id) => { selectAgent(id); setModal('edit-agent'); }}
         onAgentUnpin={(id) => {
@@ -440,6 +441,26 @@ export default function App() {
         onSend={send}
         onRefresh={() => void loadSession()}
         onError={setNotice}
+        onRenameSession={(id, title) => {
+          void ernesteApi.sessions.update(id, { title }).then(() => {
+            void refresh();
+            if (selectedSession.current === id) void loadSession();
+          }).catch((error) => setNotice(String(error)));
+        }}
+        onForkSession={(id) => {
+          void ernesteApi.sessions.fork(id).then(({ session: forked }) => {
+            selectSession(forked.id);
+            void refresh();
+          }).catch((error) => setNotice(String(error)));
+        }}
+        onDeleteSession={deleteSession}
+        onForkMessage={(messageId) => {
+          if (!sessionId) return;
+          void ernesteApi.sessions.fork(sessionId, messageId).then(({ session: forked }) => {
+            selectSession(forked.id);
+            void refresh();
+          }).catch((error) => setNotice(String(error)));
+        }}
       />}
       {(notice || offline) && (
         <div className="globalnotice" role="status">

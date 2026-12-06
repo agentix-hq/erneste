@@ -145,6 +145,7 @@ export const webSearchProviders = sqliteTable('web_search_providers', {
   kind: text('kind').notNull(),
   name: text('name').notNull(),
   endpoint: text('endpoint').notNull().default(''),
+  tokenEnc: text('token_enc'),
   active: integer('active', { mode: 'boolean' }).notNull().default(false),
   createdAt: text('created_at').notNull(),
 });

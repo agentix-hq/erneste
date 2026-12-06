@@ -1,16 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, ChevronDown, Download, GitFork, Paperclip } from 'lucide-react';
+import { ArrowUp, ChevronDown, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Paperclip } from 'lucide-react';
 import { ernesteApi, type Agent, type Approval, type Message, type Sandbox, type Session } from '../lib/api';
-import {
-  Accordion,
-  AccordionItem,
-  AccordionTrigger,
-  AccordionContent,
-} from './ui/accordion';
 import { ScrollArea } from './ui/scroll-area';
 import { ApprovalCard } from './ApprovalCard';
 import { ComposerPicker } from './ComposerPicker';
 import { HatIcon } from './HatIcon';
+import { SessionActions } from './SessionActions';
 
 function inline(text: string): ReactNode[] {
   return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) =>
@@ -87,46 +82,24 @@ function ToolCalls({ json }: { json: string }) {
   try {
     const parsed: unknown = JSON.parse(json);
     calls = Array.isArray(parsed) ? parsed : [parsed];
-  } catch {
-    calls = [json];
-  }
+  } catch { calls = [json]; }
+  if (!calls.length) return null;
   return (
-    <Accordion type="multiple" className="mb-4 space-y-2">
-      {calls.map((call, i) => {
-        const data =
-          typeof call === 'object' && call !== null
-            ? (call as Record<string, unknown>)
-            : {};
+    <details className="tool-activity" open>
+      <summary className="tool-activity-summary"><span>Tool activity · {calls.length} {calls.length === 1 ? 'call' : 'calls'}</span><ChevronDown size={15} /></summary>
+      {calls.map((call, index) => {
+        const data = typeof call === 'object' && call !== null ? call as Record<string, unknown> : {};
+        const name = String(data.toolName || data.title || data.name || 'tool');
+        const status = String(data.status || '').toLowerCase();
+        const StatusIcon = status === 'completed' || status === 'success' ? CircleCheck : status === 'failed' || status === 'error' ? CircleX : CircleDashed;
         return (
-          <AccordionItem
-            key={i}
-            value={String(i)}
-            className="rounded-xl border border-[var(--border)] bg-[var(--side)] px-3"
-          >
-            <AccordionTrigger className="flex w-full items-center gap-2 py-3 text-left text-sm">
-              <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-400">
-                {String(data.permission || 'allow')}
-              </span>
-              <span className="font-mono text-[var(--text)]">
-                {String(data.toolName || data.title || 'Tool call')}
-              </span>
-              <span className="text-xs text-[#96938a]">
-                {[data.provider, data.summary].filter(Boolean).join(' · ')}
-              </span>
-              <ChevronDown
-                size={16}
-                className="ml-auto shrink-0 text-[#96938a]"
-              />
-            </AccordionTrigger>
-            <AccordionContent>
-              <pre className="mb-3 overflow-x-auto rounded-lg bg-[#141413] p-3 font-mono text-xs text-[#c8c4ba]">
-                {JSON.stringify(call, null, 2)}
-              </pre>
-            </AccordionContent>
-          </AccordionItem>
+          <details className="tool-activity-item" key={String(data.toolCallId || index)}>
+            <summary><StatusIcon size={14} className={`tool-status ${status}`} /><span>{name}</span><ChevronDown size={14} /></summary>
+            <pre>{typeof call === 'string' ? call : JSON.stringify(call, null, 2)}</pre>
+          </details>
         );
       })}
-    </Accordion>
+    </details>
   );
 }
 export function ChatWorkspace({
@@ -140,6 +113,10 @@ export function ChatWorkspace({
   onSend,
   onRefresh,
   onError,
+  onForkMessage,
+  onRenameSession,
+  onForkSession,
+  onDeleteSession,
 }: {
   agent?: Agent;
   session?: Session;
@@ -151,6 +128,10 @@ export function ChatWorkspace({
   onSend: (s: string) => Promise<void>;
   onRefresh: () => void;
   onError: (s: string) => void;
+  onForkMessage: (id: string) => void;
+  onRenameSession: (id: string, title: string) => void;
+  onForkSession: (id: string) => void;
+  onDeleteSession: (id: string) => void;
 }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -181,8 +162,6 @@ export function ChatWorkspace({
       setSending(false);
     }
   }
-  const status =
-    sandboxes.find((s) => s.harness === session?.harness)?.status || 'unknown';
   const isNewChat = Boolean(session && messages.length === 0 && approvals.length === 0);
   const composer = session && (
     <div className="message-composer">
@@ -261,30 +240,7 @@ export function ChatWorkspace({
         <span className="text-[#77746d]">/</span>
         <strong>{session?.title || 'Select a session'}</strong>
         {session && (
-          <div className="ml-auto flex items-center gap-2">
-            <button
-              type="button"
-              className="flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs text-[#c8c4ba] hover:bg-[var(--card)]"
-              onClick={() =>
-                void ernesteApi.sessions
-                  .fork(session.id)
-                  .then(() => onRefresh())
-                  .catch((e) => onError(String(e)))
-              }
-            >
-              <GitFork size={13} /> Fork
-            </button>
-            <a
-              href={ernesteApi.sessions.exportMarkdownUrl(session.id)}
-              download={`${session.title.replace(/[^a-z0-9-_]+/gi, '_')}.md`}
-              className="flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs text-[#c8c4ba] hover:bg-[var(--card)]"
-            >
-              <Download size={13} /> Export .md
-            </a>
-            <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-xs text-emerald-400">
-              ● Sandbox {status} · internal net
-            </span>
-          </div>
+          <SessionActions session={session} header onRename={onRenameSession} onFork={onForkSession} onDelete={onDeleteSession} />
         )}
       </header>}
       {isNewChat ? (
@@ -326,6 +282,11 @@ export function ChatWorkspace({
               <div key={m.id}>
                 {m.toolCallsJson && <ToolCalls json={m.toolCallsJson} />}
                 <Markdown text={m.content} />
+                <div className="message-actions">
+                  <button type="button" aria-label="Copy output" title="Copy output" onClick={() => void navigator.clipboard.writeText(m.content).catch((error) => onError(String(error)))}><Copy size={15} /></button>
+                  <button type="button" aria-label="Fork at this message" title="Fork at this message" disabled={busy} onClick={() => onForkMessage(m.id)}><GitFork size={15} /></button>
+                  <time dateTime={m.createdAt}>{new Date(m.createdAt).toLocaleString()}</time>
+                </div>
               </div>
             ),
           )}

@@ -237,7 +237,8 @@ export const ernesteApi = {
   },
   webSearch: {
     list: () => readSuccess(rpc.api.tools['web-search'].$get()),
-    update: (id: string, json: Partial<Pick<WebSearchProvider, 'active' | 'endpoint'>>) =>
+    create: (json: { name: string; kind: string; endpoint: string; token?: string }) => readSuccess(rpc.api.tools['web-search'].$post({ json })),
+    update: (id: string, json: Partial<Pick<WebSearchProvider, 'active' | 'endpoint'>> & { token?: string | null }) =>
       readSuccess(rpc.api.tools['web-search'][':id'].$patch({ param: idParam(id), json })),
   },
   auditLogs: () => readSuccess(rpc.api['audit-logs'].$get()),

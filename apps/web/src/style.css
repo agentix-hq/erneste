@@ -196,7 +196,7 @@ aside {
 }
 
 .sidecontent {
-  padding: 10px 10px;
+  padding: 0 10px 10px;
   overflow: auto;
   flex: 1;
 }
@@ -524,7 +524,10 @@ header>span:first-child,.slash {
   min-width: 0;
   flex: 0 1 auto;
   border-radius: 9px;
+  border: 0;
+  background: transparent;
 }
+.composer-actions button.composer-picker-trigger:hover { background: transparent; }
 .composer-attachments { display: flex; gap: 6px; margin-bottom: 8px; }
 .composer-attachments span {
   max-width: 220px;
@@ -1057,3 +1060,53 @@ footer span {
 
 .settingscontent .harness-add, .settingscontent .harness-add-options button { display: block; width: 100%; margin: 0; padding: 14px 12px; color: var(--muted); text-align: left; }
 .settingscontent .harness-add:hover, .settingscontent .harness-add-options button:hover { background: var(--card); color: var(--text); }
+
+.message-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--muted); }
+.message-actions button { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 5px; }
+.message-actions button:hover { background: var(--card); color: var(--text); }
+.message-actions button:disabled { opacity: .4; cursor: default; }
+.message-actions time { font-size: 11px; }
+
+.session-header-actions { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin-left: auto; border-radius: 6px; color: var(--muted); }
+.session-header-actions:hover, .session-header-actions[data-state=open] { background: var(--card); color: var(--text); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .settingscontent > [role=tabpanel][data-state=active] { animation: settings-tab-enter 160ms ease-out both; }
+  .settingsnav button.settings-tab { transition: background-color 160ms ease, color 160ms ease; }
+  @keyframes settings-tab-enter {
+    from { opacity: 0; transform: translateY(5px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+
+.theme-paste { display: grid; gap: 8px; margin-top: 16px; }
+.theme-paste label { margin: 0; color: var(--muted); font-size: 12px; }
+.theme-paste textarea { width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font-family: monospace; resize: vertical; }
+.theme-paste-actions { display: flex; gap: 6px; }
+
+.tools-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.settingscontent .tools-section-heading button { font-size: 20px; color: var(--muted); }
+.mcp-add-form { display: grid; gap: 8px; margin-bottom: 12px; }
+.mcp-add-form input { width: 100%; }
+.mcp-add-form button { justify-self: start; }
+
+.settingscontent .tools-section-heading button { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; background: transparent; }
+.nested-overlay { z-index: 1100; }
+.nested-dialog { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 1101; width: min(440px, 90vw); max-height: 85vh; overflow-y: auto; }
+.nested-form { display: grid; gap: 12px; margin-top: 20px; }
+.nested-form label { margin: 0; }
+.nested-form input, .nested-form select { display: block; width: 100%; margin-top: 6px; }
+.nested-form > button { justify-self: start; }
+
+.tool-activity { margin-bottom: 16px; color: var(--muted); font-size: 12px; }
+.tool-activity summary { display: flex; align-items: center; gap: 8px; padding: 5px 0; cursor: pointer; list-style: none; }
+.tool-activity summary::-webkit-details-marker { display: none; }
+.tool-activity summary > svg:last-child { margin-left: auto; transition: transform 120ms ease; }
+.tool-activity details[open] > summary > svg:last-child, .tool-activity[open] > summary > svg:last-child { transform: rotate(180deg); }
+.tool-activity-summary { color: var(--text); font-weight: 500; }
+.tool-activity-item summary:hover { color: var(--text); }
+.tool-status { flex: 0 0 auto; }
+.tool-status.completed, .tool-status.success { color: #10c99b; }
+.tool-status.failed, .tool-status.error { color: #e98c83; }
+.tool-activity-item pre { max-height: 300px; overflow: auto; margin: 4px 0 8px 22px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--side); color: var(--text); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) { .tool-activity summary > svg:last-child { transition: none; } }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Plus, Search, Settings, MoreHorizontal, ArrowRight } from 'lucide-react';
+import { Plus, Search, MoreHorizontal, ChevronRight } from 'lucide-react';
 import { HatIcon } from './HatIcon';
+import { SessionActions } from './SessionActions';
 import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
 import { ernesteApi, type Agent, type Session } from '../lib/api';
 
@@ -19,6 +20,7 @@ export function Sidebar({
   onNew,
   onAgentNew,
   onMoreAgents,
+  moreAgentsActive,
   onAgentEdit,
   onAgentDelete,
   onAgentUnpin,
@@ -37,6 +39,7 @@ export function Sidebar({
   onNew: () => void;
   onAgentNew: () => void;
   onMoreAgents: () => void;
+  moreAgentsActive: boolean;
   onAgentEdit: (id: string) => void;
   onAgentDelete: (id: string) => void;
   onAgentUnpin: (id: string) => void;
@@ -109,11 +112,11 @@ export function Sidebar({
       <div className="brand">
         <HatIcon />
         <span>Erneste</span>
-        <button aria-label="New session" onClick={onNew}>
-          <Plus size={16} />
-        </button>
       </div>
       <div className="sidecontent">
+        <button className="sideitem" aria-label="New session" onClick={onNew}>
+          <Plus size={16} /> New session
+        </button>
         <div className="label" title="Pinned agents">Agents</div>
         {agents
           .filter((a) => a.pinned)
@@ -144,8 +147,8 @@ export function Sidebar({
               </Popover>
             </div>
           ))}
-        <button className="sideitem muted" onClick={onMoreAgents}>
-          <ArrowRight size={15} /> More agents
+        <button className={'sideitem muted' + (moreAgentsActive ? ' selected' : '')} aria-current={moreAgentsActive ? 'page' : undefined} onClick={onMoreAgents}>
+          <ChevronRight size={15} /> More agents
         </button>
         <button className="sideitem muted" onClick={onAgentNew}>
           <Plus size={15} /> New agent
@@ -166,24 +169,7 @@ export function Sidebar({
                     >
                       {s.title}
                     </button>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <button className="session-menu-trigger" aria-label={`Actions for ${s.title}`}>
-                          <MoreHorizontal size={16} />
-                        </button>
-                      </PopoverTrigger>
-                      <PopoverPortal>
-                        <PopoverContent className="session-action-menu" side="right" align="start" sideOffset={4}>
-                          <button type="button" onClick={() => {
-                            const title = window.prompt('Rename session', s.title)?.trim();
-                            if (title && title !== s.title) onRename(s.id, title);
-                          }}>Rename</button>
-                          <button type="button" onClick={() => onFork(s.id)}>Fork session</button>
-                          <a href={ernesteApi.sessions.exportMarkdownUrl(s.id)} download={`${s.title.replace(/[^a-z0-9-_]+/gi, '_')}.md`}>Export Markdown</a>
-                          <button type="button" className="session-action-delete" onClick={() => onDelete(s.id)}>Delete</button>
-                        </PopoverContent>
-                      </PopoverPortal>
-                    </Popover>
+                    <SessionActions session={s} onRename={onRename} onFork={onFork} onDelete={onDelete} />
                   </div>
                 ))}
               </div>
@@ -205,10 +191,7 @@ export function Sidebar({
           onClick={onSettings}
         >
           <span className="avatar">{initials}</span>
-          <span>
-            {userName || 'Operator'}<small>Settings</small>
-          </span>
-          <Settings size={15} />
+          <span>{userName || 'Operator'}</span>
         </button>
       </div>
     </aside>
