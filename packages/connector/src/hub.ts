@@ -153,6 +153,15 @@ export class ConnectorHub {
       },
     };
   }
+  disconnect(connectorId: string): boolean {
+    for (const [socket, info] of this.connections) {
+      if (info.id !== connectorId) continue;
+      this.close(socket);
+      socket.close(1000, "Disconnected");
+      return true;
+    }
+    return false;
+  }
   close(socket: HubSocket) {
     this.connections.delete(socket);
     for (const [id, p] of this.pending)

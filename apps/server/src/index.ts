@@ -6,6 +6,19 @@ const port = Number(process.env.PORT ?? 3001);
 const db = createDb();
 const runtime = createRuntime(db);
 const app = createApp(db, { runtime });
+await runtime.start();
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    void runtime.stop().then(
+      () => process.exit(0),
+      (error) => {
+        console.error(error);
+        process.exit(1);
+      },
+    );
+  });
+}
 
 export default {
   port,

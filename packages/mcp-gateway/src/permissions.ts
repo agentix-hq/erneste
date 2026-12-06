@@ -43,6 +43,9 @@ export interface AuditEntry {
   timestamp: string;
 }
 type RequestDetails = Omit<ApprovalRequest, 'id' | 'createdAt'>;
+export interface AuditLogRecord extends AuditEntry {
+  request: RequestDetails;
+}
 type Listener = (event: string, data: unknown) => void;
 
 /** Coordinates interactive approvals and caches session-scoped grants. */
@@ -56,7 +59,7 @@ export class ApprovalManager {
       timeoutMs?: number;
       emit?: Listener;
       onAudit?: (entry: AuditEntry) => void;
-      audit?: (entry: any) => void;
+      audit?: (entry: AuditLogRecord) => void;
     } = {},
   ) {}
 

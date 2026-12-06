@@ -1,29 +1,188 @@
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { createDefaultRegistry, type HarnessAdapterRegistry } from '@erneste/acp-bridge';
 import { ConnectorHub } from '@erneste/connector';
-import { ApprovalManager, McpGateway, PluginHost, obsidianPlugin, smartHomePlugin, WebSearchRouter, SearxngProvider, FirecrawlMcpProvider, ExaMcpProvider, RemoteMcpClient, type ApprovalRequest } from '@erneste/mcp-gateway';
-import { DockerHarnessManager, HarnessAuth, type CommandRunner } from '@erneste/sandbox';
+import {
+  ApprovalManager,
+  ExaMcpProvider,
+  FirecrawlMcpProvider,
+  McpGateway,
+  obsidianPlugin,
+  PluginHost,
+  RemoteMcpClient,
+  RemoteMcpRegistry,
+  SearxngProvider,
+  smartHomePlugin,
+  WebSearchRouter,
+  type ApprovalRequest,
+  type ConnectorToolTransport,
+  type WebSearchProvider,
+} from '@erneste/mcp-gateway';
+import {
+  AllowlistEgressProxy,
+  DockerHarnessManager,
+  HarnessAuth,
+  type CommandRunner,
+} from '@erneste/sandbox';
 import type { ErnesteDb } from './db';
 import * as schema from './db/schema';
 
-export function createRuntime(db: ErnesteDb, options: { vaultDir?: string; workspace?: string; runner?: CommandRunner; adapters?: HarnessAdapterRegistry } = {}) {
+interface RuntimeOptions {
+  vaultDir?: string;
+  workspace?: string;
+  runner?: CommandRunner;
+  adapters?: HarnessAdapterRegistry;
+}
+
+export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
+  const workspaceRoot = options.workspace ?? process.cwd();
+  const agentWorkspaceRoot = path.join(workspaceRoot, 'agents');
+  const getAgentWorkspaceDir = (agentProfileId: string) => {
+    if (!/^[a-zA-Z0-9_-]+$/.test(agentProfileId)) throw new Error('Invalid agent ID');
+    return path.join(agentWorkspaceRoot, agentProfileId);
+  };
+
   const listeners = new Set<(event: string, data: unknown) => void>();
-  const broadcast = (event: string, data: unknown) => { for (const listener of listeners) listener(event, data); };
+  const broadcast = (event: string, data: unknown) => {
+    for (const listener of listeners) listener(event, data);
+  };
+
   const pluginHost = new PluginHost();
-  pluginHost.register(obsidianPlugin(options.vaultDir ?? options.workspace ?? process.cwd()));
-  pluginHost.register(smartHomePlugin({ async listDevices() { throw new Error('Smart home adapter not configured'); }, async setDeviceState() { throw new Error('Smart home adapter not configured'); } }));
-  const approvalManager = new ApprovalManager({ onAudit: entry => db.insert(schema.auditLogs).values({ id: crypto.randomUUID(), agentProfileId: entry.agentProfileId, sessionId: entry.sessionId, toolName: entry.toolName, decision: entry.decision, latencyMs: entry.latencyMs, createdAt: entry.timestamp }).run() });
+  pluginHost.register(obsidianPlugin(options.vaultDir ?? workspaceRoot));
+  pluginHost.register(smartHomePlugin({
+    async listDevices() {
+      throw new Error('Smart home adapter not configured');
+    },
+    async setDeviceState() {
+      throw new Error('Smart home adapter not configured');
+    },
+  }));
+
+  const approvalTimeoutMs = 300_000;
+  const approvalManager = new ApprovalManager({
+    timeoutMs: approvalTimeoutMs,
+    onAudit: (entry) => {
+      db.insert(schema.auditLogs).values({
+        id: crypto.randomUUID(),
+        agentProfileId: entry.agentProfileId,
+        sessionId: entry.sessionId,
+        toolName: entry.toolName,
+        decision: entry.decision,
+        latencyMs: entry.latencyMs,
+        createdAt: entry.timestamp,
+      }).run();
+    },
+  });
   approvalManager.onEvent((event, data) => {
     const request = data as ApprovalRequest & { choice?: string };
-    if (event === 'approval:created') db.insert(schema.approvalRequests).values({ id: request.id, agentProfileId: request.profileId, sessionId: request.sessionId, toolName: request.tool, argsJson: JSON.stringify(request.metadata ?? {}), status: 'pending', createdAt: new Date(request.createdAt).toISOString(), expiresAt: new Date(request.createdAt + 300000).toISOString() }).run();
-    if (event === 'approval:resolved') db.update(schema.approvalRequests).set({ status: request.choice }).where(eq(schema.approvalRequests.id, request.id)).run();
+    if (event === 'approval:created') {
+      db.insert(schema.approvalRequests).values({
+        id: request.id,
+        agentProfileId: request.profileId,
+        sessionId: request.sessionId,
+        toolName: request.tool,
+        argsJson: JSON.stringify(request.metadata ?? {}),
+        status: 'pending',
+        createdAt: new Date(request.createdAt).toISOString(),
+        expiresAt: new Date(request.createdAt + approvalTimeoutMs).toISOString(),
+      }).run();
+    }
+    if (event === 'approval:resolved') {
+      db.update(schema.approvalRequests).set({ status: request.choice })
+        .where(eq(schema.approvalRequests.id, request.id)).run();
+    }
     broadcast(event, data);
   });
-  const connectorHub = new ConnectorHub(token => db.select().from(schema.connectors).where(eq(schema.connectors.tokenHash, createHash('sha256').update(token).digest('hex'))).get()?.id ?? null);
-  const webSearchRouter = new WebSearchRouter([new SearxngProvider(process.env.SEARXNG_URL ?? 'http://localhost:8080'), new FirecrawlMcpProvider(new RemoteMcpClient(process.env.FIRECRAWL_MCP_URL ?? 'http://localhost:3002/mcp')), new ExaMcpProvider(new RemoteMcpClient(process.env.EXA_MCP_URL ?? 'http://localhost:3003/mcp'))]);
-  const gateway = new McpGateway([pluginHost, connectorHub.asGatewayTransport()], approvalManager, webSearchRouter);
-  const dockerManager = new DockerHarnessManager({ runner: options.runner, proxyUrl: process.env.ERNESTE_PROXY_URL ?? 'http://erneste-proxy:8080', mcpUrl: process.env.ERNESTE_MCP_URL ?? 'http://erneste-server:3001/api/mcp', images: { opencode: 'erneste-opencode', antigravity: 'erneste-antigravity', codex: 'erneste-codex', fx: 'erneste-fx' } });
-  return { pluginHost, approvalManager, connectorHub, webSearchRouter, gateway, adapters: options.adapters ?? createDefaultRegistry(), dockerManager, harnessAuth: new HarnessAuth(options.runner), workspace: options.workspace ?? process.cwd(), harnessSessions: new Map<string, { harness: string; id: string }>(), listeners, broadcast };
+
+  const connectorHub = new ConnectorHub((token) => {
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    return db.select().from(schema.connectors)
+      .where(eq(schema.connectors.tokenHash, tokenHash)).get()?.id ?? null;
+  });
+
+  const remoteMcpRegistry = new RemoteMcpRegistry();
+  const localSources = [pluginHost, connectorHub.asGatewayTransport()];
+  const sources: ConnectorToolTransport[] = [...localSources];
+  const searchProviders: WebSearchProvider[] = [];
+  const webSearchRouter = new WebSearchRouter(searchProviders);
+  const gateway = new McpGateway(sources, approvalManager, webSearchRouter);
+
+  function syncToolsFromDb() {
+    const remotes = db.select().from(schema.remoteMcps)
+      .where(eq(schema.remoteMcps.enabled, true)).all();
+    const providers = db.select().from(schema.webSearchProviders)
+      .where(eq(schema.webSearchProviders.active, true)).all();
+
+    remoteMcpRegistry.servers.clear();
+    for (const remote of remotes) {
+      remoteMcpRegistry.register(remote.id, new RemoteMcpClient(remote.url));
+    }
+    sources.splice(localSources.length, sources.length, ...remoteMcpRegistry.servers.values());
+
+    const activeProviders: WebSearchProvider[] = [];
+    for (const provider of providers) {
+      switch (provider.kind) {
+        case 'searxng':
+          activeProviders.push(new SearxngProvider(provider.endpoint));
+          break;
+        case 'firecrawl':
+          activeProviders.push(new FirecrawlMcpProvider(new RemoteMcpClient(provider.endpoint)));
+          break;
+        case 'exa':
+          activeProviders.push(new ExaMcpProvider(new RemoteMcpClient(provider.endpoint)));
+          break;
+      }
+    }
+    searchProviders.splice(0, searchProviders.length, ...activeProviders);
+  }
+  syncToolsFromDb();
+
+  const proxyUrl = process.env.ERNESTE_PROXY_URL ?? 'http://host.docker.internal:8080';
+  const mcpUrl = process.env.ERNESTE_MCP_URL ?? `http://127.0.0.1:${process.env.PORT ?? 3001}/api/mcp`;
+  const gatewayUrl = new URL(mcpUrl);
+  const egressProxy = new AllowlistEgressProxy({
+    allowedDomains: (process.env.ERNESTE_EGRESS_ALLOWLIST ?? '').split(',').map((domain) => domain.trim()).filter(Boolean),
+    gateway: {
+      host: gatewayUrl.hostname,
+      port: Number(gatewayUrl.port || (gatewayUrl.protocol === 'https:' ? 443 : 80)),
+    },
+    host: process.env.ERNESTE_PROXY_BIND_HOST ?? '0.0.0.0',
+    port: Number(new URL(proxyUrl).port || 80),
+  });
+  const dockerManager = new DockerHarnessManager({
+    runner: options.runner,
+    proxyUrl,
+    mcpUrl,
+    images: {
+      opencode: 'erneste-opencode',
+      antigravity: 'erneste-antigravity',
+      codex: 'erneste-codex',
+      fx: 'erneste-fx',
+    },
+  });
+
+  return {
+    pluginHost,
+    approvalManager,
+    connectorHub,
+    remoteMcpRegistry,
+    webSearchRouter,
+    gateway,
+    syncToolsFromDb,
+    adapters: options.adapters ?? createDefaultRegistry(),
+    dockerManager,
+    harnessAuth: new HarnessAuth(options.runner),
+    egressProxy,
+    start: () => egressProxy.start(),
+    stop: () => egressProxy.stop(),
+    workspace: workspaceRoot,
+    agentWorkspaceRoot,
+    getAgentWorkspaceDir,
+    harnessSessions: new Map<string, { harness: string; id: string }>(),
+    listeners,
+    broadcast,
+  };
 }
+
 export type ErnesteRuntime = ReturnType<typeof createRuntime>;

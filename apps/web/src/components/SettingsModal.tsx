@@ -14,6 +14,7 @@ import { Switch } from './ui/switch';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Badge } from './ui/badge';
+import { accountChangedEvent } from './Sidebar';
 
 type Item = {
   id: string;
@@ -58,6 +59,8 @@ export function SettingsModal({
   onRefresh: () => void;
   onError: (s: string) => void;
 }) {
+  const [activeTab, setActiveTab] = useState('Account');
+  const [connectorRevision, setConnectorRevision] = useState(0);
   const [theme, setTheme] = useState(
     () => localStorage.getItem('theme') || 'Dark',
   );
@@ -87,13 +90,12 @@ export function SettingsModal({
   }, [theme]);
   async function load() {
     try {
-      const [session, t, m, p, w, c, l] = await Promise.all([
+      const [session, t, m, p, w, l] = await Promise.all([
         api<{ user?: { email: string } } | null>('/auth/get-session'),
         api<{ tokens: Item[] }>('/settings/tokens'),
         api<{ remoteMcps: Item[] }>('/tools/remote-mcps'),
         api<{ plugins: Item[] }>('/tools/plugins'),
         api<{ providers: Item[] }>('/tools/web-search'),
-        api<{ connectors: Item[] }>('/connectors'),
         api<{ logs: Item[] }>('/audit-logs'),
       ]);
       setSigned(session?.user?.email || '');
@@ -101,7 +103,6 @@ export function SettingsModal({
       setMcps(m.remoteMcps);
       setPlugins(p.plugins);
       setProviders(w.providers);
-      setConnectors(c.connectors);
       setLogs(l.logs);
     } catch (e) {
       onError(String(e));
@@ -110,6 +111,50 @@ export function SettingsModal({
   useEffect(() => {
     void load();
   }, []);
+  useEffect(() => {
+    if (activeTab !== 'Connectors') return;
+
+    const controller = new AbortController();
+    let pending = false;
+    let refreshRequested = false;
+
+    async function refreshConnectors() {
+      if (pending) {
+        refreshRequested = true;
+        return;
+      }
+
+      pending = true;
+      try {
+        const result = await api<{ connectors: Item[] }>('/connectors', {
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted) setConnectors(result.connectors);
+      } catch (error) {
+        if (!controller.signal.aborted) onError(String(error));
+      } finally {
+        pending = false;
+        if (refreshRequested && !controller.signal.aborted) {
+          refreshRequested = false;
+          void refreshConnectors();
+        }
+      }
+    }
+
+    const source =
+      typeof EventSource === 'undefined' ? undefined : new EventSource('/api/events');
+    source?.addEventListener('connector:updated', refreshConnectors);
+    // Current servers do not emit connector updates.
+    const interval = window.setInterval(refreshConnectors, 5_000);
+    void refreshConnectors();
+
+    return () => {
+      source?.close();
+      window.clearInterval(interval);
+      controller.abort();
+    };
+  }, [activeTab, connectorRevision, onError]);
+
   async function run(fn: () => Promise<unknown>) {
     try {
       await fn();
@@ -119,6 +164,20 @@ export function SettingsModal({
       onError(String(e));
     }
   }
+  function runAccountAction(fn: () => Promise<unknown>) {
+    return run(async () => {
+      await fn();
+      window.dispatchEvent(new Event(accountChangedEvent));
+    });
+  }
+
+  function runConnectorAction(fn: () => Promise<unknown>) {
+    return run(async () => {
+      await fn();
+      setConnectorRevision((revision) => revision + 1);
+    });
+  }
+
   const copy = (value: string) => {
     void navigator.clipboard.writeText(value).catch((e) => onError(String(e)));
   };
@@ -172,7 +231,8 @@ export function SettingsModal({
         >
           <style>{`.settingsmodal [role=switch] > span { display:block; width:18px; height:18px; border-radius:50%; background:white; transition:transform .15s; } .settingsmodal [role=switch][data-state=checked] > span { transform:translateX(18px); } .settingsnav [role=tab][data-state=active] { background:var(--card); }`}</style>
           <Tabs
-            defaultValue="Account"
+            value={activeTab}
+            onValueChange={setActiveTab}
             style={{ display: 'flex', width: '100%', minWidth: 0 }}
           >
             <div className="settingsnav">
@@ -204,7 +264,7 @@ export function SettingsModal({
                 </p>
                 {signed ? (
                   <Button
-                    onClick={() => void run(() => post('/auth/sign-out'))}
+                    onClick={() => void runAccountAction(() => post('/auth/sign-out'))}
                   >
                     Sign out
                   </Button>
@@ -232,7 +292,7 @@ export function SettingsModal({
                     />
                     <Button
                       onClick={() =>
-                        void run(() =>
+                        void runAccountAction(() =>
                           post('/auth/sign-in/email', { email, password }),
                         )
                       }
@@ -242,7 +302,7 @@ export function SettingsModal({
                     <Button
                       variant="secondary"
                       onClick={() =>
-                        void run(() =>
+                        void runAccountAction(() =>
                           post('/auth/sign-up/email', {
                             email,
                             password,
@@ -582,7 +642,7 @@ export function SettingsModal({
                     <Button
                       variant="secondary"
                       onClick={() =>
-                        void run(() => remove(`/connectors/${c.id}`))
+                        void runConnectorAction(() => remove(`/connectors/${c.id}`))
                       }
                     >
                       Revoke
@@ -598,7 +658,7 @@ export function SettingsModal({
                 <Button
                   disabled={!connectorName.trim()}
                   onClick={() =>
-                    void run(async () => {
+                    void runConnectorAction(async () => {
                       const r = await post<{ pairingToken: string }>(
                         '/connectors',
                         { name: connectorName },

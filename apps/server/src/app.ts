@@ -1,19 +1,24 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { compactSessionForHandoff, MODEL_CATALOGS } from '@erneste/acp-bridge';
 import { handleMcpHttpRequest, type ApprovalChoice } from '@erneste/mcp-gateway';
-import { buildTurnOnePreamble, type Harness } from '@erneste/sandbox';
+import { buildTurnOnePreamble, generateIdentityLayer, type ContextTier, type Harness } from '@erneste/sandbox';
 import { createRuntime, type ErnesteRuntime } from './runtime';
-import { createAuth } from './auth';
+import { createAuth, createAuthHandler } from './auth';
 import { createDb, type ErnesteDb } from './db';
 import * as schema from './db/schema';
 
 function hashToken(raw: string): string {
   return createHash('sha256').update(raw).digest('hex');
 }
+
+const validHarness = (value: unknown): value is Harness =>
+  value === 'opencode' || value === 'antigravity' || value === 'codex' || value === 'fx';
+const validTier = (value: unknown): value is ContextTier =>
+  value === 'compact' || value === 'standard' || value === 'full';
 
 export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime } = {}) {
   const app = new Hono();
@@ -28,7 +33,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   app.get('/api/health', (c) => c.json({ status: 'ok', service: 'erneste-server' }));
 
   // Better Auth
-  app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
+  const handleAuth = createAuthHandler(db, auth);
+  app.on(['GET', 'POST'], '/api/auth/*', (c) => handleAuth(c.req.raw));
 
   // External MCP Gateway (Streamable HTTP authenticated by per-profile Bearer token)
   app.on(['POST', 'DELETE'], '/api/mcp', async (c) => {
@@ -89,6 +95,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
 
   app.post('/api/agents', async (c) => {
     const body = await c.req.json();
+    if (body.defaultHarness !== undefined && !validHarness(body.defaultHarness)) {
+      return c.json({ error: 'Invalid defaultHarness' }, 400);
+    }
+    if (body.contextTier !== undefined && !validTier(body.contextTier)) {
+      return c.json({ error: 'Invalid contextTier' }, 400);
+    }
     const now = new Date().toISOString();
     const id = `agent-${crypto.randomUUID().slice(0, 8)}`;
     const record = {
@@ -111,6 +123,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   app.patch('/api/agents/:id', async (c) => {
     const id = c.req.param('id');
     const body = await c.req.json();
+    if (body.defaultHarness !== undefined && !validHarness(body.defaultHarness)) {
+      return c.json({ error: 'Invalid defaultHarness' }, 400);
+    }
+    if (body.contextTier !== undefined && !validTier(body.contextTier)) {
+      return c.json({ error: 'Invalid contextTier' }, 400);
+    }
     const existing = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, id)).get();
     if (!existing) return c.json({ error: 'Agent profile not found' }, 404);
     const updated = {
@@ -144,6 +162,9 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   app.post('/api/agents/:id/permissions', async (c) => {
     const id = c.req.param('id');
     const body = await c.req.json();
+    if (body.action !== undefined && !['allow', 'ask', 'deny'].includes(body.action)) {
+      return c.json({ error: 'Invalid action' }, 400);
+    }
     const rule = {
       id: `rule-${crypto.randomUUID().slice(0, 8)}`,
       agentProfileId: id,
@@ -156,27 +177,40 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   });
 
   app.delete('/api/agents/:id/permissions/:ruleId', (c) => {
-    db.delete(schema.permissionRules).where(eq(schema.permissionRules.id, c.req.param('ruleId'))).run();
+    const result = db.delete(schema.permissionRules).where(and(
+      eq(schema.permissionRules.agentProfileId, c.req.param('id')),
+      eq(schema.permissionRules.id, c.req.param('ruleId')),
+    )).returning({ id: schema.permissionRules.id }).get();
+    if (!result) return c.json({ error: 'Permission rule not found' }, 404);
     return c.json({ deleted: true });
   });
 
   // Sessions & Handoff
   app.get('/api/sessions', (c) => {
-    const sessions = db.select().from(schema.chatSessions).all();
+    const sessions = db.select().from(schema.chatSessions).orderBy(desc(schema.chatSessions.updatedAt)).all();
     return c.json({ sessions });
   });
 
   app.post('/api/sessions', async (c) => {
     const body = await c.req.json();
+    if (body.harness !== undefined && !validHarness(body.harness)) {
+      return c.json({ error: 'Invalid harness' }, 400);
+    }
+    if (body.contextTier !== undefined && !validTier(body.contextTier)) {
+      return c.json({ error: 'Invalid contextTier' }, 400);
+    }
+    const agentProfileId = String(body.agentProfileId ?? 'agent-research');
+    const profile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, agentProfileId)).get();
+    if (!profile) return c.json({ error: 'Agent profile not found' }, 404);
     const now = new Date().toISOString();
     const session = {
       id: `session-${crypto.randomUUID().slice(0, 8)}`,
-      agentProfileId: String(body.agentProfileId ?? 'agent-research'),
+      agentProfileId,
       title: String(body.title ?? 'New Session'),
-      harness: String(body.harness ?? 'antigravity'),
-      model: String(body.model ?? 'gemini-4-neon'),
+      harness: body.harness ?? profile.defaultHarness,
+      model: String(body.model ?? profile.defaultModel),
       thinkingLevel: String(body.thinkingLevel ?? 'Low'),
-      contextTier: String(body.contextTier ?? 'full'),
+      contextTier: body.contextTier ?? profile.contextTier,
       createdAt: now,
       updatedAt: now,
     };
@@ -196,6 +230,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   app.patch('/api/sessions/:id', async (c) => {
     const id = c.req.param('id');
     const body = await c.req.json();
+    if (body.harness !== undefined && !validHarness(body.harness)) {
+      return c.json({ error: 'Invalid harness' }, 400);
+    }
+    if (body.contextTier !== undefined && !validTier(body.contextTier)) {
+      return c.json({ error: 'Invalid contextTier' }, 400);
+    }
     const existing = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
     if (!existing) return c.json({ error: 'Session not found' }, 404);
 
@@ -259,22 +299,36 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       content,
       createdAt: now,
     };
-    db.insert(schema.messages).values(userMsg).run();
+    db.transaction((tx) => {
+      tx.insert(schema.messages).values(userMsg).run();
+      tx.update(schema.chatSessions).set({ updatedAt: now }).where(eq(schema.chatSessions.id, id)).run();
+    });
 
     const profile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, session.agentProfileId)).get();
     const history = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
     const lastAssistant = history.findLastIndex(m => m.role === 'assistant');
     const handoff = history.slice(lastAssistant + 1).find(m => m.role === 'system' && m.content.startsWith('Handoff from '));
-    const firstTurn = history.filter(m => m.role === 'user').length === 1;
-    const preamble = firstTurn || handoff ? buildTurnOnePreamble({ agentId: session.agentProfileId, root: runtime.workspace, tier: session.contextTier as 'compact' | 'standard' | 'full', instructions: profile?.instructions ?? '' }) : '';
-    const prompt = [preamble, handoff?.content, content].filter(Boolean).join('\n\n');
+    const identity = {
+      agentId: session.agentProfileId,
+      root: runtime.agentWorkspaceRoot,
+      tier: session.contextTier as ContextTier,
+      instructions: profile?.instructions ?? '',
+    };
     return streamSSE(c, async (stream) => {
       let replyText = '';
       try {
         const adapter = runtime.adapters.get(session.harness as Harness);
         if (!adapter) throw new Error('Unknown harness');
         let active = runtime.harnessSessions.get(id);
-        if (!active || active.harness !== session.harness) { active = { harness: session.harness, id: await adapter.startSession(runtime.workspace) }; runtime.harnessSessions.set(id, active); }
+        await generateIdentityLayer(identity);
+        const starting = !active || active.harness !== session.harness;
+        if (!active || starting) {
+          const workspace = runtime.getAgentWorkspaceDir(session.agentProfileId);
+          active = { harness: session.harness, id: await adapter.startSession(workspace) };
+          runtime.harnessSessions.set(id, active);
+        }
+        const preamble = starting || handoff ? buildTurnOnePreamble(identity) : '';
+        const prompt = [preamble, handoff?.content, content].filter(Boolean).join('\n\n');
         const harnessSession = active.id;
         for await (const event of adapter.sendPrompt(harnessSession, prompt)) {
           if (event.type === 'error') throw new Error(event.message);
@@ -306,21 +360,27 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     const existing = db.select().from(schema.approvalRequests).where(eq(schema.approvalRequests.id, id)).get();
     if (!existing) return c.json({ error: 'Approval request not found' }, 404);
 
-    const resolved = runtime.approvalManager.decide(id, decision as ApprovalChoice);
-    db.update(schema.approvalRequests).set({ status: decision }).where(eq(schema.approvalRequests.id, id)).run();
-    db.insert(schema.auditLogs)
-      .values({
-        id: `audit-${crypto.randomUUID().slice(0, 8)}`,
-        agentProfileId: existing.agentProfileId,
-        sessionId: existing.sessionId,
-        toolName: existing.toolName,
-        decision: `ask->${decision}`,
-        latencyMs: 0,
-        createdAt: new Date().toISOString(),
-      })
-      .run();
+    if (existing.status !== 'pending' || Date.parse(existing.expiresAt) <= Date.now()) {
+      return c.json({ error: 'Approval request is settled or expired' }, 409);
+    }
 
-    if (!resolved) broadcast('approval:resolved', { id, status: decision });
+    const resolved = runtime.approvalManager.decide(id, decision as ApprovalChoice);
+    if (resolved) return c.json({ approval: { ...existing, status: decision } });
+    db.transaction((tx) => {
+      tx.update(schema.approvalRequests).set({ status: decision }).where(eq(schema.approvalRequests.id, id)).run();
+      tx.insert(schema.auditLogs)
+        .values({
+          id: `audit-${crypto.randomUUID().slice(0, 8)}`,
+          agentProfileId: existing.agentProfileId,
+          sessionId: existing.sessionId,
+          toolName: existing.toolName,
+          decision: `ask->${decision}`,
+          latencyMs: 0,
+          createdAt: new Date().toISOString(),
+        })
+        .run();
+    });
+    broadcast('approval:resolved', { id, status: decision });
     return c.json({ approval: { ...existing, status: decision } });
   });
 
@@ -336,6 +396,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       createdAt: new Date().toISOString(),
     };
     db.insert(schema.remoteMcps).values(record).run();
+    runtime.syncToolsFromDb();
     return c.json({ remoteMcp: record }, 201);
   });
   app.patch('/api/tools/remote-mcps/:id', async (c) => {
@@ -350,10 +411,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
     };
     db.update(schema.remoteMcps).set(updated).where(eq(schema.remoteMcps.id, id)).run();
+    runtime.syncToolsFromDb();
     return c.json({ remoteMcp: updated });
   });
   app.delete('/api/tools/remote-mcps/:id', (c) => {
     db.delete(schema.remoteMcps).where(eq(schema.remoteMcps.id, c.req.param('id'))).run();
+    runtime.syncToolsFromDb();
     return c.json({ deleted: true });
   });
 
@@ -378,16 +441,19 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   app.patch('/api/tools/web-search/:id', async (c) => {
     const id = c.req.param('id');
     const body = await c.req.json();
-    if (body.active) {
-      db.update(schema.webSearchProviders).set({ active: false }).run();
-    }
-    db.update(schema.webSearchProviders)
-      .set({
-        ...(body.active !== undefined ? { active: Boolean(body.active) } : {}),
-        ...(body.endpoint !== undefined ? { endpoint: String(body.endpoint) } : {}),
-      })
-      .where(eq(schema.webSearchProviders.id, id))
-      .run();
+    const existing = db.select().from(schema.webSearchProviders).where(eq(schema.webSearchProviders.id, id)).get();
+    if (!existing) return c.json({ error: 'Web search provider not found' }, 404);
+    db.transaction((tx) => {
+      if (body.active) tx.update(schema.webSearchProviders).set({ active: false }).run();
+      tx.update(schema.webSearchProviders)
+        .set({
+          ...(body.active !== undefined ? { active: Boolean(body.active) } : {}),
+          ...(body.endpoint !== undefined ? { endpoint: String(body.endpoint) } : {}),
+        })
+        .where(eq(schema.webSearchProviders.id, id))
+        .run();
+    });
+    runtime.syncToolsFromDb();
     return c.json({ providers: db.select().from(schema.webSearchProviders).all() });
   });
 
@@ -417,28 +483,30 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   });
 
   app.delete('/api/connectors/:id', (c) => {
-    db.delete(schema.connectors).where(eq(schema.connectors.id, c.req.param('id'))).run();
+    const id = c.req.param('id');
+    db.delete(schema.connectors).where(eq(schema.connectors.id, id)).run();
+    (runtime.connectorHub as { disconnect?: (id: string) => void }).disconnect?.(id);
+    broadcast('connector:updated', { id, deleted: true });
     return c.json({ deleted: true });
   });
 
   // Sandboxes & Harness Login
-  const validHarness = (value: string): value is Harness => ['opencode', 'antigravity', 'codex', 'fx'].includes(value);
   app.get('/api/sandboxes', async (c) => {
     const statuses = await runtime.dockerManager.listStatuses();
     return c.json({ sandboxes: Object.entries(statuses).map(([harness, status]) => ({ harness, status, models: MODEL_CATALOGS[harness as Harness] })) });
   });
   app.post('/api/sandboxes/:harness/start', async (c) => {
-    const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 404);
+    const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
     const body = await c.req.json().catch(() => ({}));
     const name = await runtime.dockerManager.startInstance(harness, String(body.agentId ?? 'default'), runtime.workspace);
     broadcast('sandbox:status', { harness, status: 'running' }); return c.json({ sandbox: { harness, status: 'running', name } });
   });
   app.post('/api/sandboxes/:harness/stop', async (c) => {
-    const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 404);
+    const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
     await runtime.dockerManager.stopInstance(harness); broadcast('sandbox:status', { harness, status: 'stopped' }); return c.json({ sandbox: { harness, status: 'stopped' } });
   });
   app.post('/api/sandboxes/:harness/login', async (c) => {
-    const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 404);
+    const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
     const body = await c.req.json().catch(() => ({})); const result = await runtime.harnessAuth.login(harness, body.apiKey); return c.json({ harness, ...result });
   });
 
@@ -487,7 +555,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       .from(schema.plugins)
       .all()
       .filter((p) => !q || p.name.toLowerCase().includes(q));
-    return c.json({ agents, sessions, tools: pluginsList });
+    const remoteMcps = db.select().from(schema.remoteMcps).all()
+      .filter((remote) => remote.name.toLowerCase().includes(q));
+    const connectors = db.select({ id: schema.connectors.id, name: schema.connectors.name })
+      .from(schema.connectors).all()
+      .filter((connector) => connector.name.toLowerCase().includes(q));
+    return c.json({ agents, sessions, tools: [...pluginsList, ...remoteMcps, ...connectors], remoteMcps, connectors });
   });
 
   return app;

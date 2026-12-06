@@ -132,6 +132,42 @@ test("gateway exposes the live catalog and routes calls without name collisions"
   );
 });
 
+test("disconnect closes the socket and immediately withdraws its tools", async () => {
+  const hub = new ConnectorHub(() => "id");
+  let closeCount = 0;
+  const socket = {
+    send: () => {},
+    close: () => {
+      closeCount++;
+    },
+  };
+  await hub.message(
+    socket,
+    JSON.stringify({
+      type: "auth",
+      token: "ok",
+      machineName: "m",
+      version: "1",
+    }),
+  );
+  await hub.message(
+    socket,
+    JSON.stringify({
+      type: "catalog_sync",
+      servers: [{ name: "s", tools: [{ name: "t" }] }],
+    }),
+  );
+  const transport = hub.asGatewayTransport();
+  expect(transport.tools()).toHaveLength(1);
+  const invocation = transport.execute("id.s.t", {});
+
+  expect(hub.disconnect("id")).toBe(true);
+  expect(closeCount).toBe(1);
+  expect(transport.tools()).toEqual([]);
+  expect(hub.disconnect("id")).toBe(false);
+  await expect(invocation).rejects.toThrow("Connector disconnected");
+});
+
 test("invocation errors, timeout and disconnect reject pending calls", async () => {
   const hub = new ConnectorHub(() => "id", 20);
   const sent: any[] = [];

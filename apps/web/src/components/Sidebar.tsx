@@ -1,6 +1,10 @@
+import { useEffect, useState } from 'react';
 import { Pencil, Plus, Search, Settings, Trash2 } from 'lucide-react';
 import { HatIcon } from './HatIcon';
-import type { Agent, Session } from '../lib/api';
+import { api, type Agent, type Session } from '../lib/api';
+
+export const accountChangedEvent = 'erneste:account-changed';
+
 export function Sidebar({
   agents,
   sessions,
@@ -28,6 +32,44 @@ export function Sidebar({
   onSettings: () => void;
   onSearch: () => void;
 }) {
+  const [userName, setUserName] = useState('');
+
+  useEffect(() => {
+    let request: AbortController | undefined;
+
+    function loadAccount() {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      void api<{ user?: { name: string } } | null>('/auth/get-session', {
+        signal: controller.signal,
+      })
+        .then((session) => {
+          if (!controller.signal.aborted) {
+            setUserName(session?.user?.name.trim() || '');
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setUserName('');
+        });
+    }
+
+    loadAccount();
+    window.addEventListener(accountChangedEvent, loadAccount);
+    return () => {
+      request?.abort();
+      window.removeEventListener(accountChangedEvent, loadAccount);
+    };
+  }, []);
+
+  const initials = userName
+    ? userName
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((word) => Array.from(word)[0])
+        .join('')
+        .toUpperCase()
+    : 'OP';
   const today = new Date();
   const yesterday = new Date(today);
   yesterday.setDate(yesterday.getDate() - 1);
@@ -135,9 +177,9 @@ export function Sidebar({
           aria-label="Open settings"
           onClick={onSettings}
         >
-          <span className="avatar">A</span>
+          <span className="avatar">{initials}</span>
           <span>
-            Andrew<small>Settings</small>
+            {userName || 'Operator'}<small>Settings</small>
           </span>
           <Settings size={15} />
         </button>

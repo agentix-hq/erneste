@@ -1,7 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { eq } from 'drizzle-orm';
 import { describe, expect, test } from 'bun:test';
 import { createApp } from '../src/app';
 import { createDb } from '../src/db';
 import { createRuntime } from '../src/runtime';
+import * as schema from '../src/db/schema';
 
 describe('apps/server integration', () => {
   test('rejects unauthenticated requests when requireAuth is enabled', async () => {
@@ -13,6 +17,32 @@ describe('apps/server integration', () => {
     expect(healthRes.status).toBe(200);
   });
 
+  test('creates only one operator when signup requests overlap', async () => {
+    const previous = process.env.ERNESTE_ALLOW_MULTI_USER;
+    delete process.env.ERNESTE_ALLOW_MULTI_USER;
+    try {
+      const db = createDb(':memory:');
+      const app = createApp(db);
+      const signUp = (email: string) => app.request('/api/auth/sign-up/email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, name: 'Operator', password: 'test-password-123' }),
+      });
+      const responses = await Promise.all([
+        signUp('first@example.com'),
+        signUp('second@example.com'),
+      ]);
+      expect(responses.map((response) => response.status)).toEqual([200, 403]);
+      expect(await responses[1]!.json()).toEqual({
+        error: 'Single-operator deployment: sign-up is closed once an operator account exists',
+      });
+      expect(db.select().from(schema.user).all()).toHaveLength(1);
+    } finally {
+      if (previous === undefined) delete process.env.ERNESTE_ALLOW_MULTI_USER;
+      else process.env.ERNESTE_ALLOW_MULTI_USER = previous;
+    }
+  });
+
   test('deletes a saved permission rule', async () => {
     const app = createApp(createDb(':memory:'), { requireAuth: false });
     const created = await app.request('/api/agents/agent-research/permissions', {
@@ -21,6 +51,8 @@ describe('apps/server integration', () => {
     });
     expect(created.status).toBe(201);
     const { rule } = await created.json() as { rule: { id: string } };
+    const wrongProfile = await app.request(`/api/agents/agent-smart-home/permissions/${rule.id}`, { method: 'DELETE' });
+    expect(wrongProfile.status).toBe(404);
     const removed = await app.request(`/api/agents/agent-research/permissions/${rule.id}`, { method: 'DELETE' });
     expect(removed.status).toBe(200);
     expect(await removed.json()).toEqual({ deleted: true });
@@ -29,19 +61,23 @@ describe('apps/server integration', () => {
     expect(rules.some(r => r.id === rule.id)).toBe(false);
   });
 
-  test('toggles a Remote MCP server and persists its state', async () => {
-    const app = createApp(createDb(':memory:'), { requireAuth: false });
+  test('toggles a Remote MCP server in SQLite and the live registry', async () => {
+    const db = createDb(':memory:');
+    const runtime = createRuntime(db);
+    const app = createApp(db, { requireAuth: false, runtime });
     const created = await app.request('/api/tools/remote-mcps', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: 'Test', url: 'https://example.com/mcp', enabled: true }),
     });
     expect(created.status).toBe(201);
     const { remoteMcp } = await created.json() as { remoteMcp: { id: string } };
+    expect(runtime.remoteMcpRegistry.servers.has(remoteMcp.id)).toBe(true);
     for (const enabled of [false, true]) {
       const response = await app.request(`/api/tools/remote-mcps/${remoteMcp.id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
       });
       expect(response.status).toBe(200);
+      expect(runtime.remoteMcpRegistry.servers.has(remoteMcp.id)).toBe(enabled);
       expect((await response.json() as { remoteMcp: { enabled: boolean } }).remoteMcp.enabled).toBe(enabled);
       const list = await app.request('/api/tools/remote-mcps');
       expect((await list.json() as { remoteMcps: Array<{ id: string; enabled: boolean }> }).remoteMcps.find(m => m.id === remoteMcp.id)?.enabled).toBe(enabled);
@@ -74,26 +110,99 @@ describe('apps/server integration', () => {
 
   test('streams message responses as SSE', async () => {
     const db = createDb(':memory:');
-    const runtime = createRuntime(db);
-    runtime.adapters.register({
-      id: 'test', harness: 'antigravity', async startSession() { return 'harness-session'; },
-      async *sendPrompt() { yield { type: 'text_delta', text: 'Hello' }; yield { type: 'done' }; },
-      async cancel() {}, async healthCheck() { return true; }, async listModels() { return []; },
+    const workspace = await mkdtemp(join(import.meta.dir, '.workspace-test-'));
+    try {
+      const runtime = createRuntime(db, { workspace });
+      runtime.adapters.register({
+        id: 'test', harness: 'antigravity', async startSession(directory) {
+          expect(directory).toBe(join(workspace, 'agents', 'agent-research'));
+          expect(await Bun.file(join(directory, 'AGENTS.md')).exists()).toBe(true);
+          return 'harness-session';
+        },
+        async *sendPrompt() { yield { type: 'text_delta', text: 'Hello' }; yield { type: 'done' }; },
+        async cancel() {}, async healthCheck() { return true; }, async listModels() { return []; },
+      });
+      const app = createApp(db, { requireAuth: false, runtime });
+      const created = await app.request('/api/sessions', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agentProfileId: 'agent-research' }),
+      });
+      const { session } = await created.json() as { session: { id: string } };
+      const response = await app.request(`/api/sessions/${session.id}/messages`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: 'Hi' }),
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toContain('text/event-stream');
+      const stream = await response.text();
+      expect(stream).toContain('event: text_delta');
+      expect(stream).toContain('"delta":"Hello"');
+      expect(stream).toContain('event: done');
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    ['denied', '2999-01-01T00:00:00.000Z'],
+    ['pending', '2000-01-01T00:00:00.000Z'],
+  ])('rejects a stale approval with status %s and expiry %s', async (status, expiresAt) => {
+    const db = createDb(':memory:');
+    const approval = eq(schema.approvalRequests.id, 'appr-1');
+    db.update(schema.approvalRequests).set({ status, expiresAt }).where(approval).run();
+    const app = createApp(db, { requireAuth: false });
+    const response = await app.request('/api/approvals/appr-1/decide', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approved_once' }),
     });
-    const app = createApp(db, { requireAuth: false, runtime });
-    const created = await app.request('/api/sessions', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agentProfileId: 'agent-research' }),
+    expect(response.status).toBe(409);
+    expect(db.select().from(schema.approvalRequests).where(approval).get()?.status).toBe(status);
+    expect(db.select().from(schema.auditLogs).all()).toHaveLength(0);
+  });
+
+  test('rejects invalid harnesses, context tiers, and permission actions', async () => {
+    const app = createApp(createDb(':memory:'), { requireAuth: false });
+    for (const { path, method, field } of [
+      { path: '/api/agents', method: 'POST', field: 'defaultHarness' },
+      { path: '/api/agents/agent-research', method: 'PATCH', field: 'contextTier' },
+      { path: '/api/sessions', method: 'POST', field: 'contextTier' },
+      { path: '/api/sessions/session-firecrawl-exa', method: 'PATCH', field: 'harness' },
+      { path: '/api/agents/agent-research/permissions', method: 'POST', field: 'action' },
+    ]) {
+      const response = await app.request(path, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [field]: 'invalid' }),
+      });
+      expect(response.status).toBe(400);
+    }
+  });
+
+  test('inherits profile defaults and sorts sessions by updated time', async () => {
+    const db = createDb(':memory:');
+    const app = createApp(db, { requireAuth: false });
+    const createSession = (agentProfileId: string) => app.request('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentProfileId }),
     });
-    const { session } = await created.json() as { session: { id: string } };
-    const response = await app.request(`/api/sessions/${session.id}/messages`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: 'Hi' }),
+    expect((await createSession('missing')).status).toBe(404);
+    const created = await createSession('agent-research');
+    expect(created.status).toBe(201);
+    const { session } = await created.json();
+    const profile = db.select().from(schema.agentProfiles)
+      .where(eq(schema.agentProfiles.id, 'agent-research')).get()!;
+    expect(session).toMatchObject({
+      harness: profile.defaultHarness,
+      model: profile.defaultModel,
+      contextTier: profile.contextTier,
     });
+
+    db.update(schema.chatSessions).set({ updatedAt: '2000-01-01T00:00:00.000Z' })
+      .where(eq(schema.chatSessions.id, 'session-firecrawl-exa')).run();
+    const response = await app.request('/api/sessions');
     expect(response.status).toBe(200);
-    expect(response.headers.get('content-type')).toContain('text/event-stream');
-    const stream = await response.text();
-    expect(stream).toContain('event: text_delta');
-    expect(stream).toContain('"delta":"Hello"');
-    expect(stream).toContain('event: done');
+    const { sessions } = await response.json() as { sessions: { id: string }[] };
+    expect(sessions.map(({ id }) => id)).toEqual([session.id, 'session-firecrawl-exa']);
   });
 
   test('seeds default Agent Profiles, serves health, CRUD, Handoff, approvals, tokens, connectors, and search', async () => {
