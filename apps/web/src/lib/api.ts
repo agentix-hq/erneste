@@ -143,6 +143,8 @@ export const ernesteApi = {
       readSuccess(rpc.api.agents[':id'].$patch({ param: idParam(id), json })),
     delete: (id: string) =>
       readSuccess(rpc.api.agents[':id'].$delete({ param: idParam(id) })),
+    importOpenWebUI: (models: unknown[]) =>
+      readSuccess(rpc.api.agents.import.openwebui.$post({ json: { models } })),
   },
   permissions: {
     list: (id: string, signal?: AbortSignal) =>
@@ -164,6 +166,23 @@ export const ernesteApi = {
       readSuccess(rpc.api.sessions[':id'].$patch({ param: idParam(id), json })),
     delete: (id: string) =>
       readSuccess(rpc.api.sessions[':id'].$delete({ param: idParam(id) })),
+    fork: (id: string, upToMessageId?: string) =>
+      readSuccess(rpc.api.sessions[':id'].fork.$post({ param: idParam(id), json: { upToMessageId } })),
+    exportMarkdownUrl: (id: string) =>
+      `/api/sessions/${encodeURIComponent(id)}/export.md`,
+    uploadAttachment: async (id: string, file: File) => {
+      const form = new FormData();
+      form.append('file', file);
+      const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/attachments`, {
+        method: 'POST',
+        credentials: 'include',
+        body: form,
+      });
+      if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
+      return (await res.json()) as {
+        attachment: { id: string; name: string; mimeType: string; size: number; path: string };
+      };
+    },
     sendMessage: streamMessage,
   },
   approvals: {
@@ -189,6 +208,15 @@ export const ernesteApi = {
     list: () => readSuccess(rpc.api.tools.plugins.$get()),
     update: (id: string, json: Partial<Pick<Plugin, 'enabled' | 'configJson'>>) =>
       readSuccess(rpc.api.tools.plugins[':id'].$patch({ param: idParam(id), json })),
+  },
+  registries: {
+    list: () => readSuccess(rpc.api.tools.registries.$get()),
+    create: (json: { name: string; source: string }) =>
+      readSuccess(rpc.api.tools.registries.$post({ json })),
+    sync: (id: string) =>
+      readSuccess(rpc.api.tools.registries[':id'].sync.$post({ param: idParam(id) })),
+    delete: (id: string) =>
+      readSuccess(rpc.api.tools.registries[':id'].$delete({ param: idParam(id) })),
   },
   webSearch: {
     list: () => readSuccess(rpc.api.tools['web-search'].$get()),

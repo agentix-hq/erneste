@@ -85,19 +85,27 @@ export function SettingsModal({
   const [configs, setConfigs] = useState<Record<string, string>>({}),
     [endpoints, setEndpoints] = useState<Record<string, string>>({}),
     [loginOutput, setLoginOutput] = useState<Record<string, string>>({});
+  const [registries, setRegistries] = useState<
+    Array<{ id: string; name: string; source: string; pluginCount: number }>
+  >([]);
+  const [regName, setRegName] = useState('');
+  const [regSource, setRegSource] = useState('');
+  const [openWebUiJson, setOpenWebUiJson] = useState('');
+  const [importSummary, setImportSummary] = useState('');
   useEffect(() => {
     document.documentElement.dataset.theme = theme.toLowerCase();
     localStorage.setItem('theme', theme);
   }, [theme]);
   async function load() {
     try {
-      const [session, t, m, p, w, l] = await Promise.all([
+      const [session, t, m, p, w, l, r] = await Promise.all([
         ernesteApi.auth.session(),
         ernesteApi.bearerTokens.list(),
         ernesteApi.remoteMcps.list(),
         ernesteApi.plugins.list(),
         ernesteApi.webSearch.list(),
         ernesteApi.auditLogs(),
+        ernesteApi.registries.list(),
       ]);
       setSigned(session?.user?.email || '');
       setTokens(t.tokens);
@@ -105,6 +113,7 @@ export function SettingsModal({
       setPlugins(p.plugins);
       setProviders(w.providers);
       setLogs(l.logs);
+      setRegistries(r.registries);
     } catch (e) {
       onError(String(e));
     }
@@ -540,6 +549,87 @@ export function SettingsModal({
                     </span>
                   </div>
                 ))}
+                <h3>Subpolar Plugin Registries (catalog.json)</h3>
+                <Input
+                  aria-label="Registry name"
+                  placeholder="Registry name (e.g. Homelab)"
+                  value={regName}
+                  onChange={(e) => setRegName(e.target.value)}
+                />
+                <Input
+                  aria-label="Registry source"
+                  placeholder="Local path or https://.../catalog.json"
+                  value={regSource}
+                  onChange={(e) => setRegSource(e.target.value)}
+                />
+                <Button
+                  disabled={!regSource.trim()}
+                  onClick={() =>
+                    void run(async () => {
+                      await ernesteApi.registries.create({
+                        name: regName.trim() || 'Subpolar Registry',
+                        source: regSource.trim(),
+                      });
+                      setRegName('');
+                      setRegSource('');
+                    })
+                  }
+                >
+                  Add registry
+                </Button>
+                {registries.map((reg) => (
+                  <div className="settingrow" key={reg.id}>
+                    <span>
+                      {reg.name} <small>({reg.pluginCount} plugins)</small>
+                      <br />
+                      <small>{reg.source}</small>
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <Button
+                        variant="secondary"
+                        onClick={() =>
+                          void run(() => ernesteApi.registries.sync(reg.id))
+                        }
+                      >
+                        Sync
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        onClick={() =>
+                          void run(() => ernesteApi.registries.delete(reg.id))
+                        }
+                      >
+                        Delete
+                      </Button>
+                    </span>
+                  </div>
+                ))}
+                <h3>Import Open WebUI Agents</h3>
+                <Input
+                  aria-label="Open WebUI models JSON"
+                  placeholder="Paste Open WebUI models export JSON..."
+                  value={openWebUiJson}
+                  onChange={(e) => setOpenWebUiJson(e.target.value)}
+                />
+                <Button
+                  disabled={!openWebUiJson.trim()}
+                  onClick={() =>
+                    void run(async () => {
+                      const parsed = JSON.parse(openWebUiJson);
+                      const models = Array.isArray(parsed)
+                        ? parsed
+                        : parsed.models ?? [];
+                      const res = await ernesteApi.agents.importOpenWebUI(models);
+                      setImportSummary(
+                        `Imported ${res.imported.length}, skipped ${res.skipped.length}`,
+                      );
+                      setOpenWebUiJson('');
+                    })
+                  }
+                >
+                  Import agents
+                </Button>
+                {importSummary && <small>{importSummary}</small>}
                 <h3>Host-Process Plugins</h3>
                 {plugins.map((p) => (
                   <div key={p.id}>
