@@ -57,6 +57,7 @@ export const agentProfiles = sqliteTable('agent_profiles', {
   defaultModel: text('default_model').notNull().default('gemini-4-neon'),
   contextTier: text('context_tier').notNull().default('full'),
   instructions: text('instructions').notNull().default(''),
+  metaCapabilitiesJson: text('meta_capabilities_json').notNull().default('[]'),
   pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
