@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, ChevronDown } from 'lucide-react';
+import { ArrowUp, ChevronDown, Download, GitFork, Paperclip } from 'lucide-react';
+import { ernesteApi, type Agent, type Approval, type Message, type Sandbox, type Session } from '../lib/api';
 import {
   Accordion,
   AccordionItem,
@@ -9,7 +10,6 @@ import {
 import { ScrollArea } from './ui/scroll-area';
 import { ApprovalCard } from './ApprovalCard';
 import { ComposerPicker } from './ComposerPicker';
-import type { Agent, Approval, Message, Sandbox, Session } from '../lib/api';
 
 function inline(text: string): ReactNode[] {
   return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) =>
@@ -153,6 +153,8 @@ export function ChatWorkspace({
 }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [attachments, setAttachments] = useState<Array<{ id: string; name: string }>>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -187,9 +189,30 @@ export function ChatWorkspace({
         <span className="text-[#77746d]">/</span>
         <strong>{session?.title || 'Select a session'}</strong>
         {session && (
-          <span className="ml-auto rounded-full bg-emerald-500/10 px-3 py-1 text-xs text-emerald-400">
-            ● Sandbox {status} · internal net
-          </span>
+          <div className="ml-auto flex items-center gap-2">
+            <button
+              type="button"
+              className="flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs text-[#c8c4ba] hover:bg-[var(--card)]"
+              onClick={() =>
+                void ernesteApi.sessions
+                  .fork(session.id)
+                  .then(() => onRefresh())
+                  .catch((e) => onError(String(e)))
+              }
+            >
+              <GitFork size={13} /> Fork
+            </button>
+            <a
+              href={ernesteApi.sessions.exportMarkdownUrl(session.id)}
+              download={`${session.title.replace(/[^a-z0-9-_]+/gi, '_')}.md`}
+              className="flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs text-[#c8c4ba] hover:bg-[var(--card)]"
+            >
+              <Download size={13} /> Export .md
+            </a>
+            <span className="rounded-full bg-emerald-500/10 px-3 py-1 text-xs text-emerald-400">
+              ● Sandbox {status} · internal net
+            </span>
+          </div>
         )}
       </header>
       <ScrollArea className="min-h-0 flex-1 overflow-hidden">
@@ -253,20 +276,63 @@ export function ChatWorkspace({
               }}
               placeholder={`Message ${agent?.name || 'agent'} agent...`}
             />
-            <div className="flex items-center justify-end gap-2">
-              <ComposerPicker
-                session={session}
-                sandboxes={sandboxes}
-                onChange={onChange}
-              />
-              <button
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#d9622b] text-white disabled:opacity-50"
-                aria-label="Send message"
-                disabled={busy || sending || !text.trim()}
-                onClick={() => void send()}
-              >
-                <ArrowUp size={17} />
-              </button>
+            {attachments.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-1.5">
+                {attachments.map((att) => (
+                  <span
+                    key={att.id}
+                    className="rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5 text-xs text-[#c8c4ba]"
+                  >
+                    {att.name}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                <input
+                  ref={fileInput}
+                  type="file"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file || !session) return;
+                    void ernesteApi.sessions
+                      .uploadAttachment(session.id, file)
+                      .then(({ attachment }) =>
+                        setAttachments((prev) => [
+                          ...prev,
+                          { id: attachment.id, name: attachment.name },
+                        ]),
+                      )
+                      .catch((err) => onError(String(err)));
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  aria-label="Attach file"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[#96938a] hover:bg-[var(--card)] hover:text-white"
+                  onClick={() => fileInput.current?.click()}
+                >
+                  <Paperclip size={16} />
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <ComposerPicker
+                  session={session}
+                  sandboxes={sandboxes}
+                  onChange={onChange}
+                />
+                <button
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#d9622b] text-white disabled:opacity-50"
+                  aria-label="Send message"
+                  disabled={busy || sending || !text.trim()}
+                  onClick={() => void send()}
+                >
+                  <ArrowUp size={17} />
+                </button>
+              </div>
             </div>
           </div>
         </div>

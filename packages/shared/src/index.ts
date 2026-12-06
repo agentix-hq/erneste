@@ -4,9 +4,19 @@ export const ContextTierSchema = z.enum(['compact', 'standard', 'full']);
 export type ContextTier = z.infer<typeof ContextTierSchema>;
 export const HarnessTypeSchema = z.enum(['opencode', 'antigravity', 'codex', 'fx']);
 export type HarnessType = z.infer<typeof HarnessTypeSchema>;
+export const MetaCapabilitySchema = z.enum([
+  'profiles.read',
+  'profiles.write',
+  'tools.read',
+  'tools.write',
+  'connectors.read',
+  'permissions.read',
+  'permissions.write',
+]);
+export type MetaCapability = z.infer<typeof MetaCapabilitySchema>;
 const id = z.string().min(1);
 const timestamp = z.string();
-export const AgentProfileSchema = z.object({ id, name: z.string().min(1), hatColor: z.string(), hatGlyph: z.string(), defaultHarness: HarnessTypeSchema, defaultModel: z.string(), contextTier: ContextTierSchema, instructions: z.string(), pinned: z.boolean(), createdAt: timestamp, updatedAt: timestamp });
+export const AgentProfileSchema = z.object({ id, name: z.string().min(1), hatColor: z.string(), hatGlyph: z.string(), defaultHarness: HarnessTypeSchema, defaultModel: z.string(), contextTier: ContextTierSchema, instructions: z.string(), metaCapabilities: z.array(MetaCapabilitySchema).default([]), pinned: z.boolean(), createdAt: timestamp, updatedAt: timestamp });
 export type AgentProfile = z.infer<typeof AgentProfileSchema>;
 export const SessionSchema = z.object({ id, agentProfileId: id, title: z.string(), harness: HarnessTypeSchema, model: z.string(), thinkingLevel: z.string(), contextTier: ContextTierSchema, createdAt: timestamp, updatedAt: timestamp });
 export type Session = z.infer<typeof SessionSchema>;

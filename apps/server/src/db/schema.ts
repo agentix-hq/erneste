@@ -57,6 +57,7 @@ export const agentProfiles = sqliteTable('agent_profiles', {
   defaultModel: text('default_model').notNull().default('gemini-4-neon'),
   contextTier: text('context_tier').notNull().default('full'),
   instructions: text('instructions').notNull().default(''),
+  metaCapabilitiesJson: text('meta_capabilities_json').notNull().default('[]'),
   pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
@@ -117,6 +118,7 @@ export const remoteMcps = sqliteTable('remote_mcps', {
   name: text('name').notNull(),
   url: text('url').notNull(),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  oauthJson: text('oauth_json').notNull().default('{}'),
   createdAt: text('created_at').notNull(),
 });
 
@@ -125,6 +127,15 @@ export const plugins = sqliteTable('plugins', {
   name: text('name').notNull(),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
   configJson: text('config_json').notNull().default('{}'),
+  createdAt: text('created_at').notNull(),
+});
+
+export const pluginRegistries = sqliteTable('plugin_registries', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  source: text('source').notNull(),
+  lastSyncedAt: text('last_synced_at'),
+  pluginCount: integer('plugin_count').notNull().default(0),
   createdAt: text('created_at').notNull(),
 });
 

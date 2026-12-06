@@ -13,7 +13,23 @@ import { Input } from './ui/input';
 import { Badge } from './ui/badge';
 import { HatIcon } from './HatIcon';
 import { Textarea } from './ui/textarea';
+import type { MetaCapability } from '../../../../packages/shared/src/index';
 const permissionActions = ['allow', 'ask', 'deny'] as const;
+const allMetaCapabilities: readonly MetaCapability[] = [
+  'profiles.read',
+  'profiles.write',
+  'tools.read',
+  'tools.write',
+  'connectors.read',
+  'permissions.read',
+  'permissions.write',
+];
+const readOnlyMetaCapabilities: readonly MetaCapability[] = [
+  'profiles.read',
+  'tools.read',
+  'connectors.read',
+  'permissions.read',
+];
 type PermissionAction = (typeof permissionActions)[number];
 type Rule = { key: string; id?: string; toolPattern: string; action: string };
 
@@ -39,6 +55,9 @@ export function AgentProfileModal({
   );
   const [contextTier, setTier] = useState(agent?.contextTier ?? 'standard');
   const [instructions, setInstructions] = useState(agent?.instructions ?? '');
+  const [metaCapabilities, setMetaCapabilities] = useState<MetaCapability[]>(
+    agent?.metaCapabilities ?? [],
+  );
   const [rules, setRules] = useState<Rule[]>([]);
   const [savedAgentId, setSavedAgentId] = useState(agent?.id);
   const [busy, setBusy] = useState(false);
@@ -99,6 +118,7 @@ export function AgentProfileModal({
         defaultModel,
         contextTier,
         instructions,
+        metaCapabilities,
         pinned: agent?.pinned ?? true,
       };
       const result = savedAgentId
@@ -250,6 +270,72 @@ export function AgentProfileModal({
                   onChange={(e) => setInstructions(e.target.value)}
                 />
               </label>
+              <div className="mt-4">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h3>Erneste-Meta capabilities</h3>
+                  <div className="flex gap-1.5">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setMetaCapabilities([])}
+                    >
+                      None
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setMetaCapabilities([...readOnlyMetaCapabilities])
+                      }
+                    >
+                      Read-only
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setMetaCapabilities([...allMetaCapabilities])
+                      }
+                    >
+                      All (Omni)
+                    </Button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {allMetaCapabilities.map((cap) => {
+                    const active = metaCapabilities.includes(cap);
+                    return (
+                      <button
+                        key={cap}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          setMetaCapabilities((current) =>
+                            active
+                              ? current.filter((c) => c !== cap)
+                              : [...current, cap],
+                          )
+                        }
+                        className="rounded-full border px-2.5 py-1 text-xs transition-colors"
+                        style={{
+                          borderColor: active
+                            ? 'var(--accent)'
+                            : 'var(--border)',
+                          background: active
+                            ? 'var(--accent)'
+                            : 'transparent',
+                          color: active ? '#fff' : 'var(--muted)',
+                        }}
+                      >
+                        {cap}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
               <h3>Permission rules</h3>
               {loadingRules && <p role="status">Loading permission rules…</p>}
               {rules.map((rule) => (

@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS agent_profiles (
   default_model TEXT NOT NULL DEFAULT 'gemini-4-neon',
   context_tier TEXT NOT NULL DEFAULT 'full',
   instructions TEXT NOT NULL DEFAULT '',
+  meta_capabilities_json TEXT NOT NULL DEFAULT '[]',
   pinned INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -108,6 +109,7 @@ CREATE TABLE IF NOT EXISTS remote_mcps (
   name TEXT NOT NULL,
   url TEXT NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 1,
+  oauth_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS plugins (
@@ -115,6 +117,14 @@ CREATE TABLE IF NOT EXISTS plugins (
   name TEXT NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 1,
   config_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plugin_registries (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  source TEXT NOT NULL,
+  last_synced_at TEXT,
+  plugin_count INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS web_search_providers (
@@ -147,6 +157,14 @@ CREATE TABLE IF NOT EXISTS bearer_tokens (
 export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite') {
   const sqlite = new Database(dbPath, { create: true });
   sqlite.exec(BOOTSTRAP_SQL);
+  const cols = sqlite.query('PRAGMA table_info(agent_profiles)').all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'meta_capabilities_json')) {
+    sqlite.exec("ALTER TABLE agent_profiles ADD COLUMN meta_capabilities_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  const mcpCols = sqlite.query('PRAGMA table_info(remote_mcps)').all() as Array<{ name: string }>;
+  if (!mcpCols.some((c) => c.name === 'oauth_json')) {
+    sqlite.exec("ALTER TABLE remote_mcps ADD COLUMN oauth_json TEXT NOT NULL DEFAULT '{}'");
+  }
   const db = drizzle(sqlite, { schema });
   seedDefaults(db);
   return db;

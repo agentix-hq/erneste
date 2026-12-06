@@ -3,6 +3,9 @@ export interface ConnectorToolTransport {
   tools(): ToolDefinition[] | Promise<ToolDefinition[]>;
   execute(name: string, args: Record<string, unknown>): Promise<unknown>;
 }
+export interface RemoteMcpTokenProvider {
+  getAccessToken(forceRefresh?: boolean): Promise<string | undefined>;
+}
 export class RemoteMcpClient implements ConnectorToolTransport {
   private id = 0;
   private sessionId?: string;
@@ -10,19 +13,24 @@ export class RemoteMcpClient implements ConnectorToolTransport {
   constructor(
     public url: string,
     private headers: Record<string, string> = {},
+    private tokenProvider?: RemoteMcpTokenProvider,
+    private fetcher: typeof fetch = fetch,
   ) {}
   private async send(
     method: string,
     params: unknown,
     notification = false,
+    retriedAuth = false,
   ): Promise<any> {
     const id = notification ? undefined : ++this.id;
-    const response = await fetch(this.url, {
+    const accessToken = await this.tokenProvider?.getAccessToken(retriedAuth);
+    const response = await this.fetcher(this.url, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
         ...this.headers,
+        ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
         ...(this.sessionId ? { 'Mcp-Session-Id': this.sessionId } : {}),
       },
       body: JSON.stringify({
@@ -32,6 +40,9 @@ export class RemoteMcpClient implements ConnectorToolTransport {
         params,
       }),
     });
+    if (response.status === 401 && this.tokenProvider && !retriedAuth) {
+      return this.send(method, params, notification, true);
+    }
     if (!response.ok) throw new Error(`MCP HTTP ${response.status}`);
     this.sessionId = response.headers.get('mcp-session-id') ?? this.sessionId;
     if (notification) return;
