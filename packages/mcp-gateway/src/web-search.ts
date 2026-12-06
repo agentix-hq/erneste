@@ -1,4 +1,4 @@
-import { RemoteMcpClient } from './remote-mcp';
+ import { RemoteMcpClient } from './remote-mcp';
 export interface WebSearchProvider {
   search(query: string): Promise<unknown>;
 }

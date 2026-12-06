@@ -12,6 +12,10 @@ export interface HandoffMessage {
 }
 
 export type HarnessType = "opencode" | "antigravity" | "codex" | "fx";
+export interface HarnessModel {
+  id: string;
+  name: string;
+}
 export type StreamEvent =
   | { type: "text_delta" | "thinking_delta"; text: string }
   | { type: "tool_call_start" | "tool_call_result"; id: string; data: unknown }
@@ -30,5 +34,5 @@ export interface HarnessAdapter {
   sendPrompt(sessionId: string, prompt: string): AsyncIterable<StreamEvent>;
   cancel(sessionId: string): Promise<void>;
   healthCheck(): Promise<boolean>;
-  listModels(): Promise<string[]>;
+  listModels(): Promise<HarnessModel[]>;
 }

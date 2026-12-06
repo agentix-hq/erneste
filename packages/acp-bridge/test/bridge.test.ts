@@ -14,7 +14,7 @@ const mock = () =>
     if (m.method === "initialize")
       send({ jsonrpc: "2.0", id: m.id, result: {} });
     if (m.method === "session/new")
-      send({ jsonrpc: "2.0", id: m.id, result: { sessionId: "s" } });
+      send({ jsonrpc: "2.0", id: m.id, result: { sessionId: "s", configOptions: [{ category: "model", options: [{ value: "model-id", name: "Model name" }] }] } });
     if (m.method === "session/prompt") {
       send({
         jsonrpc: "2.0",
@@ -41,18 +41,16 @@ test("ACP streams notifications and completion", async () => {
     { type: "done", reason: "end_turn" },
   ]);
 });
-test("catalogs and registry", async () => {
+test("ACP models are discovered from session options", async () => {
   const registry = new HarnessAdapterRegistry();
   for (const Adapter of [OpenCodeAdapter, AntigravityAdapter, CodexAdapter]) {
     const adapter = new Adapter(mock());
     registry.register(adapter);
     expect(await adapter.startSession("/work")).toBe("s");
+    expect(await adapter.listModels()).toEqual([{ id: "model-id", name: "Model name" }]);
   }
   registry.register(new FxAdapter());
-  for (const harness of ["opencode", "antigravity", "codex", "fx"] as const)
-    expect(
-      (await registry.get(harness)!.listModels()).length,
-    ).toBeGreaterThanOrEqual(3);
+  expect(registry.get("fx")).toBeDefined();
 });
 test("fx streams direct stdout", async () => {
   const adapter = new FxAdapter(["cat"]);

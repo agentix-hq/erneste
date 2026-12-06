@@ -1,3 +1,4 @@
+import { applyTheme, selectedTheme } from '../lib/themes';
 import { useEffect, useState } from 'react';
 import {
   Bot,
@@ -53,8 +54,8 @@ const quickActions = [
     run: () => {
       const root = document.documentElement;
       const theme = root.dataset.theme === 'light' ? 'Dark' : 'Light';
-      root.dataset.theme = theme.toLowerCase();
       localStorage.setItem('theme', theme);
+      applyTheme(theme, selectedTheme());
     },
   },
 ];

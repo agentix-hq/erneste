@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
-import { createRemoteMcpTokenProvider } from './oauth-store';
+import { createRemoteMcpTokenProvider, getOAuthSecretKey } from './oauth-store';
+import { decryptSecret } from '@erneste/mcp-gateway';
 import { createDefaultRegistry, type HarnessAdapterRegistry } from '@erneste/acp-bridge';
 import { ConnectorHub } from '@erneste/connector';
 import {
@@ -206,15 +207,16 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
 
     const activeProviders: WebSearchProvider[] = [];
     for (const provider of providers) {
+      const headers: Record<string, string> = provider.tokenEnc ? { authorization: `Bearer ${decryptSecret(provider.tokenEnc, getOAuthSecretKey())}` } : {};
       switch (provider.kind) {
         case 'searxng':
           activeProviders.push(new SearxngProvider(provider.endpoint));
           break;
         case 'firecrawl':
-          activeProviders.push(new FirecrawlMcpProvider(new RemoteMcpClient(provider.endpoint)));
+          activeProviders.push(new FirecrawlMcpProvider(new RemoteMcpClient(provider.endpoint, headers)));
           break;
         case 'exa':
-          activeProviders.push(new ExaMcpProvider(new RemoteMcpClient(provider.endpoint)));
+          activeProviders.push(new ExaMcpProvider(new RemoteMcpClient(provider.endpoint, headers)));
           break;
       }
     }

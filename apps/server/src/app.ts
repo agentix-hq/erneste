@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
-import { compactSessionForHandoff, MODEL_CATALOGS } from '@erneste/acp-bridge';
+import { compactSessionForHandoff } from '@erneste/acp-bridge';
 import { handleMcpHttpRequest, type ApprovalChoice } from '@erneste/mcp-gateway';
 import { buildTurnOnePreamble, generateIdentityLayer, type ContextTier, type Harness } from '@erneste/sandbox';
 import { createRuntime, type ErnesteRuntime } from './runtime';
@@ -45,7 +45,7 @@ import {
   type StoredRemoteMcpOAuth,
 } from './oauth-store';
 type AgentInput = Partial<Pick<typeof schema.agentProfiles.$inferSelect,
-  'name' | 'hatColor' | 'hatGlyph' | 'defaultHarness' | 'defaultModel' | 'contextTier' | 'instructions' | 'pinned'>> & {
+  'name' | 'description' | 'hatColor' | 'hatGlyph' | 'defaultHarness' | 'defaultModel' | 'contextTier' | 'instructions' | 'pinned'>> & {
   metaCapabilities?: MetaCapability[];
 };
 
@@ -70,13 +70,24 @@ type Credentials = { email: string; password: string };
 export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime } = {}) {
   const app = new Hono();
   const auth = createAuth(db);
-  const requireAuth = options.requireAuth ?? process.env.ERNESTE_ALLOW_UNAUTH_DEV !== '1';
+  const requireAuth = options.requireAuth ?? true;
   const runtime = options.runtime ?? createRuntime(db);
   const { broadcast } = runtime;
   const inboundOAuth = new InboundOAuthServer(db);
   const sseListeners = runtime.listeners;
 
   const handleAuth = createAuthHandler(db, auth);
+  const serializeSearchProvider = ({ tokenEnc, ...provider }: typeof schema.webSearchProviders.$inferSelect) => ({ ...provider, hasToken: Boolean(tokenEnc) });
+  function addedHarnesses(): Harness[] {
+    const row = db.select().from(schema.appSettings).where(eq(schema.appSettings.key, 'added_harnesses')).get();
+    try { const value = JSON.parse(row?.value ?? '[]'); return Array.isArray(value) ? value.filter(validHarness) : []; } catch { return []; }
+  }
+  function addHarness(harness: Harness) {
+    const value = JSON.stringify([...new Set([...addedHarnesses(), harness])]);
+    const updatedAt = new Date().toISOString();
+    db.insert(schema.appSettings).values({ key: 'added_harnesses', value, updatedAt })
+      .onConflictDoUpdate({ target: schema.appSettings.key, set: { value, updatedAt } }).run();
+  }
   const routes = app
     .use('*', cors())
     .get('/api/health', (c) => c.json({ status: 'ok' as const, service: 'erneste-server' as const }))
@@ -95,6 +106,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     .post('/api/auth/sign-in/email', rpcInput<{ json: Credentials & { rememberMe?: boolean } }>(), (c) => handleAuth(c.req.raw))
     .post('/api/auth/sign-up/email', rpcInput<{ json: Credentials & { name: string } }>(), (c) => handleAuth(c.req.raw))
     .post('/api/auth/sign-out', rpcInput<{ json: Record<string, never> }>(), (c) => handleAuth(c.req.raw))
+    .post('/api/auth/update-user', rpcInput<{ json: { name: string } }>(), (c) => handleAuth(c.req.raw))
+    .post('/api/auth/delete-user', rpcInput<{ json: Record<string, never> }>(), (c) => handleAuth(c.req.raw))
     .on(['GET', 'POST'], '/api/auth/*', (c) => handleAuth(c.req.raw))
 
     // External MCP Gateway (Streamable HTTP authenticated by per-profile Bearer token)
@@ -178,6 +191,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         defaultHarness: String(body.defaultHarness ?? 'antigravity'),
         defaultModel: String(body.defaultModel ?? 'gemini-4-neon'),
         contextTier: String(body.contextTier ?? 'standard'),
+        description: String(body.description ?? ''),
         instructions: String(body.instructions ?? ''),
         metaCapabilitiesJson: JSON.stringify(metaCapabilities),
         pinned: Boolean(body.pinned ?? false),
@@ -213,6 +227,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         ...(body.defaultHarness !== undefined ? { defaultHarness: String(body.defaultHarness) } : {}),
         ...(body.defaultModel !== undefined ? { defaultModel: String(body.defaultModel) } : {}),
         ...(body.contextTier !== undefined ? { contextTier: String(body.contextTier) } : {}),
+        ...(body.description !== undefined ? { description: String(body.description) } : {}),
         ...(body.instructions !== undefined ? { instructions: String(body.instructions) } : {}),
         ...(metaCapabilitiesJson !== undefined ? { metaCapabilitiesJson } : {}),
         ...(body.pinned !== undefined ? { pinned: Boolean(body.pinned) } : {}),
@@ -269,7 +284,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         const metaCapabilities: MetaCapability[] = isOmni
           ? ['profiles.read', 'profiles.write', 'tools.read', 'tools.write', 'connectors.read', 'permissions.read', 'permissions.write']
           : [];
-        const instructions = String(m?.params?.system || m?.meta?.description || '');
+        const instructions = String(m?.params?.system ?? '');
         const record = {
           id,
           name,
@@ -278,6 +293,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           defaultHarness: 'antigravity',
           defaultModel: String(m?.base_model_id || 'gemini-4-neon'),
           contextTier: 'standard',
+          description: String(m?.meta?.description ?? ''),
           instructions,
           metaCapabilitiesJson: JSON.stringify(metaCapabilities),
           pinned: false,
@@ -842,9 +858,20 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     })
 
     .get('/api/tools/web-search', (c) =>
-      c.json({ providers: db.select().from(schema.webSearchProviders).all() }),
+      c.json({ providers: db.select().from(schema.webSearchProviders).all().filter((provider) => !({ 'ws-searxng': 'http://searxng.home.lab', 'ws-firecrawl': 'https://mcp.firecrawl.dev', 'ws-exa': 'https://mcp.exa.ai' } as Record<string, string>)[provider.id] || ({ 'ws-searxng': 'http://searxng.home.lab', 'ws-firecrawl': 'https://mcp.firecrawl.dev', 'ws-exa': 'https://mcp.exa.ai' } as Record<string, string>)[provider.id] !== provider.endpoint).map(serializeSearchProvider) }),
     )
-    .patch('/api/tools/web-search/:id', rpcInput<{ json: Partial<Pick<typeof schema.webSearchProviders.$inferSelect, 'active' | 'endpoint'>> }>(), async (c) => {
+    .post('/api/tools/web-search', rpcInput<{ json: { name: string; kind: string; endpoint: string; token?: string } }>(), async (c) => {
+      const body = await c.req.json();
+      const name = String(body.name ?? '').trim();
+      const endpoint = String(body.endpoint ?? '').trim();
+      if (!name || !endpoint || !['searxng', 'firecrawl', 'exa'].includes(body.kind)) return c.json({ error: 'Name, provider type, and endpoint are required' }, 400);
+      try { const url = new URL(endpoint); if (!['http:', 'https:'].includes(url.protocol)) throw new Error(); } catch { return c.json({ error: 'Enter a valid HTTP or HTTPS URL' }, 400); }
+      const provider = { id: `search-${crypto.randomUUID()}`, name, kind: body.kind, endpoint, active: false, tokenEnc: body.token?.trim() && body.kind !== 'searxng' ? encryptSecret(body.token.trim(), getOAuthSecretKey()) : null, createdAt: new Date().toISOString() };
+      db.insert(schema.webSearchProviders).values(provider).run();
+      runtime.syncToolsFromDb();
+      return c.json({ provider: serializeSearchProvider(provider) }, 201);
+    })
+    .patch('/api/tools/web-search/:id', rpcInput<{ json: Partial<Pick<typeof schema.webSearchProviders.$inferSelect, 'active' | 'endpoint'>> & { token?: string | null } }>(), async (c) => {
       const id = c.req.param('id');
       const body = await c.req.json();
       const existing = db.select().from(schema.webSearchProviders).where(eq(schema.webSearchProviders.id, id)).get();
@@ -853,6 +880,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         if (body.active) tx.update(schema.webSearchProviders).set({ active: false }).run();
         tx.update(schema.webSearchProviders)
           .set({
+            ...(body.token !== undefined ? { tokenEnc: body.token && existing.kind !== 'searxng' ? encryptSecret(body.token, getOAuthSecretKey()) : null } : {}),
             ...(body.active !== undefined ? { active: Boolean(body.active) } : {}),
             ...(body.endpoint !== undefined ? { endpoint: String(body.endpoint) } : {}),
           })
@@ -860,7 +888,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           .run();
       });
       runtime.syncToolsFromDb();
-      return c.json({ providers: db.select().from(schema.webSearchProviders).all() });
+      return c.json({ providers: db.select().from(schema.webSearchProviders).all().map(serializeSearchProvider) });
     })
 
     .get('/api/audit-logs', (c) => c.json({ logs: db.select().from(schema.auditLogs).all() }))
@@ -899,12 +927,29 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     // Sandboxes & Harness Login
     .get('/api/sandboxes', async (c) => {
       const statuses = await runtime.dockerManager.listStatuses();
-      return c.json({ sandboxes: Object.entries(statuses).map(([harness, status]) => ({ harness, status, models: MODEL_CATALOGS[harness as Harness] })) });
+      const added = addedHarnesses();
+      const sandboxes = await Promise.all(
+        Object.entries(statuses).map(async ([harness, status]) => {
+          const adapter = runtime.adapters.get(harness as Harness);
+          const models = status === 'running' && adapter
+            ? await adapter.listModels().catch(() => [])
+            : [];
+          return { harness, status, models, added: added.includes(harness as Harness) };
+        }),
+      );
+      return c.json({ sandboxes });
+    })
+    .post('/api/sandboxes/:harness/add', async (c) => {
+      const harness = c.req.param('harness');
+      if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
+      addHarness(harness);
+      return c.json({ added: true });
     })
     .post('/api/sandboxes/:harness/start', rpcInput<{ json: { agentId?: string } }>(), async (c) => {
       const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
       const body = await c.req.json().catch(() => ({}));
       const name = await runtime.dockerManager.startInstance(harness, String(body.agentId ?? 'default'), runtime.workspace);
+      addHarness(harness);
       broadcast('sandbox:status', { harness, status: 'running' }); return c.json({ sandbox: { harness, status: 'running' as const, name } });
     })
     .post('/api/sandboxes/:harness/stop', async (c) => {
@@ -913,7 +958,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     })
     .post('/api/sandboxes/:harness/login', rpcInput<{ json: { apiKey?: string } }>(), async (c) => {
       const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
-      const body = await c.req.json().catch(() => ({})); const result = await runtime.harnessAuth.login(harness, body.apiKey); return c.json({ harness, ...result });
+      const body = await c.req.json().catch(() => ({})); const result = await runtime.harnessAuth.login(harness, body.apiKey); addHarness(harness); return c.json({ harness, ...result });
     })
 
     // External MCP Gateway Bearer Tokens

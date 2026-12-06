@@ -8,6 +8,8 @@ import type { MetaCapability } from '../../../../packages/shared/src/index';
 export interface Agent {
   id: string;
   name: string;
+  description: string;
+  updatedAt?: string;
   hatColor: string;
   hatGlyph: string;
   defaultHarness: string;
@@ -47,17 +49,24 @@ export interface Sandbox {
   harness: string;
   status: string;
   authStatus?: string;
+  added: boolean;
   models: Array<string | { id: string; name?: string }>;
 }
 
 export const rpc = hc<AppType>('', { init: { credentials: 'include' } });
 
-type JsonResponse = Pick<Response, 'ok' | 'status' | 'text' | 'json'>;
+type JsonResponse = Pick<Response, 'ok' | 'status' | 'text' | 'json' | 'headers' | 'url'>;
 
 async function readJson<T>(pending: Promise<JsonResponse>): Promise<T> {
   const response = await pending;
   if (!response.ok)
     throw new Error(`${response.status}: ${await response.text()}`);
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      `Expected JSON from ${response.url || 'the API'}, received ${contentType || 'an unknown content type'}. Check that the Erneste API server is running.`,
+    );
+  }
   return response.json();
 }
 
@@ -139,6 +148,10 @@ export const ernesteApi = {
       ),
     signOut: () =>
       readJson<{ success: boolean }>(rpc.api.auth['sign-out'].$post({ json: {} })),
+    updateUser: (name: string) =>
+      readJson<{ status: boolean }>(rpc.api.auth['update-user'].$post({ json: { name } })),
+    deleteUser: () =>
+      readJson<{ success: boolean }>(rpc.api.auth['delete-user'].$post({ json: {} })),
   },
   agents: {
     list: () => readSuccess(rpc.api.agents.$get()),
@@ -224,7 +237,8 @@ export const ernesteApi = {
   },
   webSearch: {
     list: () => readSuccess(rpc.api.tools['web-search'].$get()),
-    update: (id: string, json: Partial<Pick<WebSearchProvider, 'active' | 'endpoint'>>) =>
+    create: (json: { name: string; kind: string; endpoint: string; token?: string }) => readSuccess(rpc.api.tools['web-search'].$post({ json })),
+    update: (id: string, json: Partial<Pick<WebSearchProvider, 'active' | 'endpoint'>> & { token?: string | null }) =>
       readSuccess(rpc.api.tools['web-search'][':id'].$patch({ param: idParam(id), json })),
   },
   auditLogs: () => readSuccess(rpc.api['audit-logs'].$get()),
@@ -237,6 +251,7 @@ export const ernesteApi = {
   },
   sandboxes: {
     list: () => readSuccess(rpc.api.sandboxes.$get()),
+    add: (harness: HarnessType) => readSuccess(rpc.api.sandboxes[':harness'].add.$post({ param: { harness } })),
     start: (harness: HarnessType, agentId?: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].start.$post({ param: { harness }, json: { agentId } })),
     stop: (harness: HarnessType) =>

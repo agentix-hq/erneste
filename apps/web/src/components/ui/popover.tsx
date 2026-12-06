@@ -23,9 +23,10 @@ PopoverTrigger.displayName = 'PopoverTrigger';
 export const PopoverContent = React.forwardRef<
   React.ComponentRef<typeof Primitive.Content>,
   React.ComponentPropsWithoutRef<typeof Primitive.Content>
->(({ className, ...props }, ref) => (
+>(({ className, style, ...props }, ref) => (
   <Primitive.Content
     ref={ref}
+    style={{ ...style, zIndex: 1000 }}
     className={cn(
       'z-20 rounded-lg border border-[var(--border)] bg-[var(--side)] text-[var(--text)] shadow-lg',
       className,

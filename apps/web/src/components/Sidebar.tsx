@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Pencil, Plus, Search, Settings, Trash2 } from 'lucide-react';
+import { Plus, Search, MoreHorizontal, ChevronRight } from 'lucide-react';
 import { HatIcon } from './HatIcon';
+import { SessionActions } from './SessionActions';
+import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
 import { ernesteApi, type Agent, type Session } from '../lib/api';
 
 export const accountChangedEvent = 'erneste:account-changed';
@@ -13,9 +15,15 @@ export function Sidebar({
   onAgent,
   onSession,
   onDelete,
+  onRename,
+  onFork,
   onNew,
   onAgentNew,
+  onMoreAgents,
+  moreAgentsActive,
   onAgentEdit,
+  onAgentDelete,
+  onAgentUnpin,
   onSettings,
   onSearch,
 }: {
@@ -26,9 +34,15 @@ export function Sidebar({
   onAgent: (id: string) => void;
   onSession: (id: string) => void;
   onDelete: (id: string) => void;
+  onRename: (id: string, title: string) => void;
+  onFork: (id: string) => void;
   onNew: () => void;
   onAgentNew: () => void;
-  onAgentEdit: () => void;
+  onMoreAgents: () => void;
+  moreAgentsActive: boolean;
+  onAgentEdit: (id: string) => void;
+  onAgentDelete: (id: string) => void;
+  onAgentUnpin: (id: string) => void;
   onSettings: () => void;
   onSearch: () => void;
 }) {
@@ -97,17 +111,17 @@ export function Sidebar({
     >
       <div className="brand">
         <HatIcon />
-        <span className="max-[650px]:sr-only">Erneste</span>
-        <button aria-label="New session" onClick={onNew}>
-          <Plus size={16} />
-        </button>
+        <span>Erneste</span>
       </div>
       <div className="sidecontent">
-        <div className="label">Pinned agents</div>
+        <button className="sideitem" aria-label="New session" onClick={onNew}>
+          <Plus size={16} /> New session
+        </button>
+        <div className="label" title="Pinned agents">Agents</div>
         {agents
           .filter((a) => a.pinned)
           .map((a) => (
-            <div className="sessionrow group" key={a.id}>
+            <div className={'sessionrow group' + (agentId === a.id ? ' sessionrow-selected' : '')} key={a.id}>
               <button
                 className={'sideitem ' + (agentId === a.id ? 'active' : '')}
                 aria-current={agentId === a.id || undefined}
@@ -117,20 +131,27 @@ export function Sidebar({
                 <HatIcon color={a.hatColor} glyph={a.hatGlyph} size={23} />
                 {a.name}
               </button>
-              <button
-                className="p-1 opacity-100 [@media(hover:hover)]:opacity-0 group-hover:opacity-100! group-focus-within:opacity-100!"
-                aria-label={`Edit ${a.name}`}
-                onClick={() => {
-                  onAgent(a.id);
-                  onAgentEdit();
-                }}
-              >
-                <Pencil size={14} />
-              </button>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button type="button" className="session-menu-trigger" aria-label={`Actions for ${a.name}`}>
+                    <MoreHorizontal size={16} />
+                  </button>
+                </PopoverTrigger>
+                <PopoverPortal>
+                  <PopoverContent className="session-action-menu" side="right" align="start" sideOffset={4}>
+                    <button type="button" onClick={() => onAgentEdit(a.id)}>Edit</button>
+                    <button type="button" onClick={() => onAgentUnpin(a.id)}>Unpin</button>
+                    <button type="button" className="session-action-delete" onClick={() => onAgentDelete(a.id)}>Delete</button>
+                  </PopoverContent>
+                </PopoverPortal>
+              </Popover>
             </div>
           ))}
+        <button className={'sideitem muted' + (moreAgentsActive ? ' selected' : '')} aria-current={moreAgentsActive ? 'page' : undefined} onClick={onMoreAgents}>
+          <ChevronRight size={15} /> More agents
+        </button>
         <button className="sideitem muted" onClick={onAgentNew}>
-          <Plus size={15} /> New Agent
+          <Plus size={15} /> New agent
         </button>
         {groups.map(
           ({ label, sessions: rows }) =>
@@ -138,7 +159,7 @@ export function Sidebar({
               <div key={label}>
                 <div className="label space">{label}</div>
                 {rows.map((s) => (
-                  <div className="sessionrow group" key={s.id}>
+                  <div className={'sessionrow group' + (sessionId === s.id ? ' sessionrow-selected' : '')} key={s.id}>
                     <button
                       className={
                         'session ' + (sessionId === s.id ? 'chosen' : '')
@@ -148,13 +169,7 @@ export function Sidebar({
                     >
                       {s.title}
                     </button>
-                    <button
-                      className="p-1 opacity-100 [@media(hover:hover)]:opacity-0 group-hover:opacity-100! group-focus-within:opacity-100!"
-                      aria-label={`Delete ${s.title}`}
-                      onClick={() => onDelete(s.id)}
-                    >
-                      <Trash2 size={12} />
-                    </button>
+                    <SessionActions session={s} onRename={onRename} onFork={onFork} onDelete={onDelete} />
                   </div>
                 ))}
               </div>
@@ -176,10 +191,7 @@ export function Sidebar({
           onClick={onSettings}
         >
           <span className="avatar">{initials}</span>
-          <span>
-            {userName || 'Operator'}<small>Settings</small>
-          </span>
-          <Settings size={15} />
+          <span>{userName || 'Operator'}</span>
         </button>
       </div>
     </aside>
