@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS remote_mcps (
   name TEXT NOT NULL,
   url TEXT NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 1,
+  oauth_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS plugins (
@@ -151,6 +152,10 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   const cols = sqlite.query('PRAGMA table_info(agent_profiles)').all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === 'meta_capabilities_json')) {
     sqlite.exec("ALTER TABLE agent_profiles ADD COLUMN meta_capabilities_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  const mcpCols = sqlite.query('PRAGMA table_info(remote_mcps)').all() as Array<{ name: string }>;
+  if (!mcpCols.some((c) => c.name === 'oauth_json')) {
+    sqlite.exec("ALTER TABLE remote_mcps ADD COLUMN oauth_json TEXT NOT NULL DEFAULT '{}'");
   }
   const db = drizzle(sqlite, { schema });
   seedDefaults(db);

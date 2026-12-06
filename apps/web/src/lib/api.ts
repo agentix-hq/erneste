@@ -180,6 +180,10 @@ export const ernesteApi = {
       readSuccess(rpc.api.tools['remote-mcps'][':id'].$patch({ param: idParam(id), json })),
     delete: (id: string) =>
       readSuccess(rpc.api.tools['remote-mcps'][':id'].$delete({ param: idParam(id) })),
+    startOAuth: (id: string) =>
+      readSuccess(rpc.api.tools['remote-mcps'][':id'].oauth.start.$post({ param: idParam(id) })),
+    disconnectOAuth: (id: string) =>
+      readSuccess(rpc.api.tools['remote-mcps'][':id'].oauth.disconnect.$post({ param: idParam(id) })),
   },
   plugins: {
     list: () => readSuccess(rpc.api.tools.plugins.$get()),

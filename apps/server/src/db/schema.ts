@@ -118,6 +118,7 @@ export const remoteMcps = sqliteTable('remote_mcps', {
   name: text('name').notNull(),
   url: text('url').notNull(),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  oauthJson: text('oauth_json').notNull().default('{}'),
   createdAt: text('created_at').notNull(),
 });
 

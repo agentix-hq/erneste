@@ -32,6 +32,7 @@ type Item = {
   createdAt?: string;
   toolName?: string;
   decision?: string;
+  oauthStatus?: string;
 };
 const date = (value?: string) =>
   value ? new Date(value).toLocaleString() : '—';
@@ -110,6 +111,11 @@ export function SettingsModal({
   }
   useEffect(() => {
     void load();
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'erneste-oauth-connected') void load();
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
   }, []);
   useEffect(() => {
     if (activeTab !== 'Connectors') return;
@@ -478,11 +484,43 @@ export function SettingsModal({
                 {mcps.map((m) => (
                   <div className="settingrow" key={m.id}>
                     <span>
-                      {m.name}
+                      {m.name}{' '}
+                      {m.oauthStatus && m.oauthStatus !== 'none' && (
+                        <small>({`OAuth: ${m.oauthStatus}`})</small>
+                      )}
                       <br />
                       <small>{m.url}</small>
                     </span>
-                    <span>
+                    <span className="flex items-center gap-2">
+                      {m.oauthStatus === 'connected' ? (
+                        <Button
+                          variant="secondary"
+                          onClick={() =>
+                            void run(() =>
+                              ernesteApi.remoteMcps.disconnectOAuth(m.id),
+                            )
+                          }
+                        >
+                          Disconnect OAuth
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="secondary"
+                          onClick={() =>
+                            void run(async () => {
+                              const { authorizeUrl } =
+                                await ernesteApi.remoteMcps.startOAuth(m.id);
+                              window.open(
+                                authorizeUrl,
+                                '_blank',
+                                'noopener,noreferrer',
+                              );
+                            })
+                          }
+                        >
+                          Connect OAuth
+                        </Button>
+                      )}
                       {toggle(
                         `Enable ${m.name}`,
                         !!m.enabled,
@@ -490,7 +528,7 @@ export function SettingsModal({
                           void run(() =>
                             ernesteApi.remoteMcps.update(m.id, { enabled }),
                           ),
-                      )}{' '}
+                      )}
                       <Button
                         variant="secondary"
                         onClick={() =>

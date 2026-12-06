@@ -3,6 +3,7 @@ export * from './secrets';
 export * from './plugins';
 export * from './starter-plugins/erneste-meta';
 export * from './remote-mcp';
+export * from './mcp-oauth';
 export * from './web-search';
 export * from './gateway';
 export * from './http-mcp';

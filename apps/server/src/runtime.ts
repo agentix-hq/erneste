@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
+import { createRemoteMcpTokenProvider } from './oauth-store';
 import { createDefaultRegistry, type HarnessAdapterRegistry } from '@erneste/acp-bridge';
 import { ConnectorHub } from '@erneste/connector';
 import {
@@ -116,7 +117,14 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
 
     remoteMcpRegistry.servers.clear();
     for (const remote of remotes) {
-      remoteMcpRegistry.register(remote.id, new RemoteMcpClient(remote.url));
+      remoteMcpRegistry.register(
+        remote.id,
+        new RemoteMcpClient(
+          remote.url,
+          {},
+          createRemoteMcpTokenProvider(db, remote.id),
+        ),
+      );
     }
     sources.splice(localSources.length, sources.length, ...remoteMcpRegistry.servers.values());
 

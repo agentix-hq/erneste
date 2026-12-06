@@ -26,6 +26,21 @@ const rpcInput = <Input extends { json?: object; query?: object }>() =>
   createMiddleware<{}, string, { in: Input }>(async (_c, next) => next());
 
 import { MetaCapabilitySchema, type MetaCapability } from '@erneste/shared';
+import {
+  buildAuthorizationUrl,
+  discoverMcpOAuth,
+  encryptSecret,
+  exchangeAuthorizationCode,
+  generateOAuthState,
+  generatePkce,
+  registerOAuthClient,
+} from '../../../packages/mcp-gateway/src/index';
+import {
+  getOAuthSecretKey,
+  parseStoredOAuth,
+  serializeRemoteMcp,
+  type StoredRemoteMcpOAuth,
+} from './oauth-store';
 type AgentInput = Partial<Pick<typeof schema.agentProfiles.$inferSelect,
   'name' | 'hatColor' | 'hatGlyph' | 'defaultHarness' | 'defaultModel' | 'contextTier' | 'instructions' | 'pinned'>> & {
   metaCapabilities?: MetaCapability[];
@@ -432,7 +447,11 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     })
 
     // Tools (Remote MCPs, Plugins, Web Search, Audit Logs)
-    .get('/api/tools/remote-mcps', (c) => c.json({ remoteMcps: db.select().from(schema.remoteMcps).all() }))
+    .get('/api/tools/remote-mcps', (c) =>
+      c.json({
+        remoteMcps: db.select().from(schema.remoteMcps).all().map(serializeRemoteMcp),
+      }),
+    )
     .post('/api/tools/remote-mcps', rpcInput<{ json: RemoteMcpInput }>(), async (c) => {
       const body = await c.req.json();
       const record = {
@@ -440,11 +459,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         name: String(body.name ?? 'Remote MCP'),
         url: String(body.url ?? ''),
         enabled: Boolean(body.enabled ?? true),
+        oauthJson: '{}',
         createdAt: new Date().toISOString(),
       };
       db.insert(schema.remoteMcps).values(record).run();
       runtime.syncToolsFromDb();
-      return c.json({ remoteMcp: record }, 201);
+      return c.json({ remoteMcp: serializeRemoteMcp(record) }, 201);
     })
     .patch('/api/tools/remote-mcps/:id', rpcInput<{ json: RemoteMcpInput }>(), async (c) => {
       const id = c.req.param('id');
@@ -459,12 +479,126 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       };
       db.update(schema.remoteMcps).set(updated).where(eq(schema.remoteMcps.id, id)).run();
       runtime.syncToolsFromDb();
-      return c.json({ remoteMcp: updated });
+      return c.json({ remoteMcp: serializeRemoteMcp(updated) });
     })
     .delete('/api/tools/remote-mcps/:id', (c) => {
       db.delete(schema.remoteMcps).where(eq(schema.remoteMcps.id, c.req.param('id'))).run();
       runtime.syncToolsFromDb();
       return c.json({ deleted: true });
+    })
+    .post('/api/tools/remote-mcps/:id/oauth/start', async (c) => {
+      const id = c.req.param('id');
+      const existing = db.select().from(schema.remoteMcps).where(eq(schema.remoteMcps.id, id)).get();
+      if (!existing) return c.json({ error: 'Remote MCP not found' }, 404);
+      try {
+        const origin = new URL(c.req.url).origin;
+        const redirectUri = `${origin}/api/tools/remote-mcps/${encodeURIComponent(id)}/oauth/callback`;
+        const discovery = await discoverMcpOAuth(existing.url);
+        const prev = parseStoredOAuth(existing.oauthJson);
+        let clientId = prev.clientId;
+        let clientSecretEnc = prev.clientSecretEnc;
+        if (!clientId) {
+          if (!discovery.authorizationServer.registration_endpoint) {
+            return c.json(
+              { error: 'OAuth server does not advertise a dynamic client registration endpoint' },
+              400,
+            );
+          }
+          const reg = await registerOAuthClient(
+            discovery.authorizationServer.registration_endpoint,
+            redirectUri,
+          );
+          clientId = reg.client_id;
+          if (reg.client_secret) {
+            clientSecretEnc = encryptSecret(reg.client_secret, getOAuthSecretKey());
+          }
+        }
+        const pkce = generatePkce();
+        const state = generateOAuthState();
+        const next: StoredRemoteMcpOAuth = {
+          ...prev,
+          status: 'pending',
+          resource: discovery.resource,
+          tokenEndpoint: discovery.authorizationServer.token_endpoint,
+          clientId,
+          clientSecretEnc,
+          pendingState: state,
+          pendingVerifier: pkce.verifier,
+          pendingRedirectUri: redirectUri,
+          error: undefined,
+        };
+        db.update(schema.remoteMcps)
+          .set({ oauthJson: JSON.stringify(next) })
+          .where(eq(schema.remoteMcps.id, id))
+          .run();
+        const authorizeUrl = buildAuthorizationUrl({
+          authorizationEndpoint: discovery.authorizationServer.authorization_endpoint,
+          clientId,
+          redirectUri,
+          codeChallenge: pkce.challenge,
+          state,
+          resource: discovery.resource,
+          scope: discovery.scopes?.join(' '),
+        });
+        return c.json({ authorizeUrl });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return c.json({ error: message }, 400);
+      }
+    })
+    .get('/api/tools/remote-mcps/:id/oauth/callback', async (c) => {
+      const id = c.req.param('id');
+      const code = c.req.query('code');
+      const state = c.req.query('state');
+      const oauthError = c.req.query('error');
+      const existing = db.select().from(schema.remoteMcps).where(eq(schema.remoteMcps.id, id)).get();
+      if (!existing) return c.text('Remote MCP not found', 404);
+      const prev = parseStoredOAuth(existing.oauthJson);
+      if (oauthError) {
+        const failed: StoredRemoteMcpOAuth = { ...prev, status: 'error', error: oauthError };
+        db.update(schema.remoteMcps).set({ oauthJson: JSON.stringify(failed) }).where(eq(schema.remoteMcps.id, id)).run();
+        return c.html(`<!doctype html><html><body><h2>OAuth failed: ${oauthError}</h2><p>You can close this tab.</p></body></html>`, 400);
+      }
+      if (!code || !state || state !== prev.pendingState || !prev.pendingVerifier || !prev.tokenEndpoint || !prev.clientId || !prev.pendingRedirectUri) {
+        return c.text('Invalid or expired OAuth state', 400);
+      }
+      try {
+        const key = getOAuthSecretKey();
+        const tokens = await exchangeAuthorizationCode({
+          tokenEndpoint: prev.tokenEndpoint,
+          code,
+          redirectUri: prev.pendingRedirectUri,
+          clientId: prev.clientId,
+          codeVerifier: prev.pendingVerifier,
+          resource: prev.resource,
+        });
+        const next: StoredRemoteMcpOAuth = {
+          status: 'connected',
+          resource: prev.resource,
+          tokenEndpoint: prev.tokenEndpoint,
+          clientId: prev.clientId,
+          clientSecretEnc: prev.clientSecretEnc,
+          accessTokenEnc: encryptSecret(tokens.access_token, key),
+          refreshTokenEnc: tokens.refresh_token ? encryptSecret(tokens.refresh_token, key) : undefined,
+          expiresAt: tokens.expires_at,
+        };
+        db.update(schema.remoteMcps).set({ oauthJson: JSON.stringify(next) }).where(eq(schema.remoteMcps.id, id)).run();
+        runtime.syncToolsFromDb();
+        return c.html('<!doctype html><html><body><h2>MCP OAuth connected!</h2><p>You can close this tab and return to Erneste.</p><script>window.opener?.postMessage({type:"erneste-oauth-connected"},"*");window.close();</script></body></html>');
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const failed: StoredRemoteMcpOAuth = { ...prev, status: 'error', error: message };
+        db.update(schema.remoteMcps).set({ oauthJson: JSON.stringify(failed) }).where(eq(schema.remoteMcps.id, id)).run();
+        return c.html(`<!doctype html><html><body><h2>OAuth exchange failed</h2><pre>${message}</pre></body></html>`, 400);
+      }
+    })
+    .post('/api/tools/remote-mcps/:id/oauth/disconnect', (c) => {
+      const id = c.req.param('id');
+      const existing = db.select().from(schema.remoteMcps).where(eq(schema.remoteMcps.id, id)).get();
+      if (!existing) return c.json({ error: 'Remote MCP not found' }, 404);
+      db.update(schema.remoteMcps).set({ oauthJson: '{}' }).where(eq(schema.remoteMcps.id, id)).run();
+      runtime.syncToolsFromDb();
+      return c.json({ remoteMcp: serializeRemoteMcp({ ...existing, oauthJson: '{}' }) });
     })
 
     .get('/api/tools/plugins', (c) => c.json({ plugins: db.select().from(schema.plugins).all() }))
