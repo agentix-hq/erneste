@@ -152,6 +152,11 @@ CREATE TABLE IF NOT EXISTS bearer_tokens (
   token_hash TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;
 
 export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite') {

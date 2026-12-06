@@ -166,3 +166,9 @@ export const bearerTokens = sqliteTable('bearer_tokens', {
   tokenHash: text('token_hash').notNull(),
   createdAt: text('created_at').notNull(),
 });
+
+export const appSettings = sqliteTable('app_settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});

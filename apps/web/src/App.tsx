@@ -14,6 +14,7 @@ import { ChatWorkspace } from './components/ChatWorkspace';
 import { SettingsModal } from './components/SettingsModal';
 import { AgentProfileModal } from './components/AgentProfileModal';
 import { CommandPalette } from './components/CommandPalette';
+import { OnboardingWizard } from './components/OnboardingWizard';
 
 type Modal = 'settings' | 'agent' | 'edit-agent' | 'search' | null;
 type SessionDetail = {
@@ -37,6 +38,12 @@ export default function App() {
   const [modal, setModal] = useState<Modal>(null);
   const [notice, setNotice] = useState('');
   const [offline, setOffline] = useState(false);
+  const [onboarding, setOnboarding] = useState<{
+    checked: boolean;
+    hasOwner: boolean;
+    signedIn: boolean;
+    completed: boolean;
+  }>({ checked: false, hasOwner: true, signedIn: true, completed: true });
   const request = useRef<AbortController | null>(null);
   const selectedSession = useRef('');
 
@@ -69,6 +76,24 @@ export default function App() {
     } catch (error) {
       if (!controller.signal.aborted) setNotice(String(error));
     }
+  }, []);
+
+  useEffect(() => {
+    Promise.all([
+      ernesteApi.onboarding.status(),
+      ernesteApi.auth.session().catch(() => null),
+    ])
+      .then(([status, authSession]) => {
+        setOnboarding({
+          checked: true,
+          hasOwner: status.hasOwner,
+          signedIn: Boolean(authSession?.user),
+          completed: status.completed,
+        });
+      })
+      .catch(() => {
+        setOnboarding((prev) => ({ ...prev, checked: true }));
+      });
   }, []);
 
   useEffect(() => {
@@ -258,6 +283,27 @@ export default function App() {
       ]
     : savedMessages;
   const closeModal = () => setModal(null);
+
+  if (
+    onboarding.checked &&
+    (!onboarding.hasOwner || !onboarding.signedIn || !onboarding.completed)
+  ) {
+    return (
+      <OnboardingWizard
+        hasOwner={onboarding.hasOwner}
+        signedIn={onboarding.signedIn}
+        onComplete={() => {
+          setOnboarding({
+            checked: true,
+            hasOwner: true,
+            signedIn: true,
+            completed: true,
+          });
+          void refresh();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="app">
