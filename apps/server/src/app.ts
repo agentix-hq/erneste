@@ -1,0 +1,585 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { and, desc, eq } from 'drizzle-orm';
+import { Hono } from 'hono';
+import { createMiddleware } from 'hono/factory';
+import { cors } from 'hono/cors';
+import { streamSSE } from 'hono/streaming';
+import { compactSessionForHandoff, MODEL_CATALOGS } from '@erneste/acp-bridge';
+import { handleMcpHttpRequest, type ApprovalChoice } from '@erneste/mcp-gateway';
+import { buildTurnOnePreamble, generateIdentityLayer, type ContextTier, type Harness } from '@erneste/sandbox';
+import { createRuntime, type ErnesteRuntime } from './runtime';
+import { createAuth, createAuthHandler } from './auth';
+import { createDb, type ErnesteDb } from './db';
+import * as schema from './db/schema';
+
+function hashToken(raw: string): string {
+  return createHash('sha256').update(raw).digest('hex');
+}
+
+const validHarness = (value: unknown): value is Harness =>
+  value === 'opencode' || value === 'antigravity' || value === 'codex' || value === 'fx';
+const validTier = (value: unknown): value is ContextTier =>
+  value === 'compact' || value === 'standard' || value === 'full';
+
+// Keep request parsing in the handlers while exposing their input types to RPC.
+const rpcInput = <Input extends { json?: object; query?: object }>() =>
+  createMiddleware<{}, string, { in: Input }>(async (_c, next) => next());
+
+type AgentInput = Partial<Pick<typeof schema.agentProfiles.$inferSelect,
+  'name' | 'hatColor' | 'hatGlyph' | 'defaultHarness' | 'defaultModel' | 'contextTier' | 'instructions' | 'pinned'>>;
+type SessionInput = Partial<Pick<typeof schema.chatSessions.$inferSelect,
+  'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier'>>;
+type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled'>>;
+type Credentials = { email: string; password: string };
+
+export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime } = {}) {
+  const app = new Hono();
+  const auth = createAuth(db);
+  const requireAuth = options.requireAuth ?? process.env.ERNESTE_ALLOW_UNAUTH_DEV !== '1';
+  const runtime = options.runtime ?? createRuntime(db);
+  const { broadcast } = runtime;
+  const sseListeners = runtime.listeners;
+
+  const handleAuth = createAuthHandler(db, auth);
+  const routes = app
+    .use('*', cors())
+    .get('/api/health', (c) => c.json({ status: 'ok' as const, service: 'erneste-server' as const }))
+
+    // Better Auth owns these responses and handles additional auth paths.
+    .get('/api/auth/get-session', (c) => handleAuth(c.req.raw))
+    .post('/api/auth/sign-in/email', rpcInput<{ json: Credentials & { rememberMe?: boolean } }>(), (c) => handleAuth(c.req.raw))
+    .post('/api/auth/sign-up/email', rpcInput<{ json: Credentials & { name: string } }>(), (c) => handleAuth(c.req.raw))
+    .post('/api/auth/sign-out', rpcInput<{ json: Record<string, never> }>(), (c) => handleAuth(c.req.raw))
+    .on(['GET', 'POST'], '/api/auth/*', (c) => handleAuth(c.req.raw))
+
+    // External MCP Gateway (Streamable HTTP authenticated by per-profile Bearer token)
+    .on(['POST', 'DELETE'], '/api/mcp', rpcInput<{ json?: { jsonrpc: '2.0'; id?: string | number | null; method: string; params?: Record<string, unknown> } }>(), async (c) => {
+      return handleMcpHttpRequest(c.req.raw, runtime.gateway, async (token) => {
+        const tokenHash = hashToken(token);
+        const found = db.select().from(schema.bearerTokens).where(eq(schema.bearerTokens.tokenHash, tokenHash)).get();
+        if (!found) return null;
+        const rules = db
+          .select()
+          .from(schema.permissionRules)
+          .where(eq(schema.permissionRules.agentProfileId, found.agentProfileId))
+          .all();
+        return {
+          profileId: found.agentProfileId,
+          sessionId: `external-${found.id}`,
+          tier: 'standard',
+          policy: {
+            rules: rules.map((r) => ({ pattern: r.toolPattern, decision: r.action as 'allow' | 'ask' | 'deny' })),
+          },
+        };
+      });
+    })
+
+    // Session auth middleware for all other /api/* routes
+    .use('/api/*', async (c, next) => {
+      const path = c.req.path;
+      if (path === '/api/health' || path.startsWith('/api/auth/') || path === '/api/mcp') {
+        return next();
+      }
+      if (!requireAuth) return next();
+      const session = await auth.api.getSession({ headers: c.req.raw.headers });
+      if (!session) return c.json({ error: 'Unauthorized' }, 401);
+      return next();
+    })
+
+    // Cross-tab SSE event stream
+    .get('/api/events', (c) =>
+      streamSSE(c, async (stream) => {
+        const listener = (event: string, data: unknown) => {
+          void stream.writeSSE({ event, data: JSON.stringify(data) });
+        };
+        sseListeners.add(listener);
+        await stream.writeSSE({ event: 'connected', data: JSON.stringify({ ts: Date.now() }) });
+        await new Promise<void>((resolve) => {
+          c.req.raw.signal.addEventListener('abort', () => {
+            sseListeners.delete(listener);
+            resolve();
+          });
+        });
+      }),
+    )
+
+    // Agent Profiles
+    .get('/api/agents', (c) => {
+      const rows = db.select().from(schema.agentProfiles).all();
+      return c.json({ agents: rows });
+    })
+
+    .post('/api/agents', rpcInput<{ json: AgentInput }>(), async (c) => {
+      const body = await c.req.json();
+      if (body.defaultHarness !== undefined && !validHarness(body.defaultHarness)) {
+        return c.json({ error: 'Invalid defaultHarness' }, 400);
+      }
+      if (body.contextTier !== undefined && !validTier(body.contextTier)) {
+        return c.json({ error: 'Invalid contextTier' }, 400);
+      }
+      const now = new Date().toISOString();
+      const id = `agent-${crypto.randomUUID().slice(0, 8)}`;
+      const record = {
+        id,
+        name: String(body.name ?? 'New Agent'),
+        hatColor: String(body.hatColor ?? '#d9622b'),
+        hatGlyph: String(body.hatGlyph ?? 'search'),
+        defaultHarness: String(body.defaultHarness ?? 'antigravity'),
+        defaultModel: String(body.defaultModel ?? 'gemini-4-neon'),
+        contextTier: String(body.contextTier ?? 'standard'),
+        instructions: String(body.instructions ?? ''),
+        pinned: Boolean(body.pinned ?? false),
+        createdAt: now,
+        updatedAt: now,
+      };
+      db.insert(schema.agentProfiles).values(record).run();
+      return c.json({ agent: record }, 201);
+    })
+
+    .patch('/api/agents/:id', rpcInput<{ json: AgentInput }>(), async (c) => {
+      const id = c.req.param('id');
+      const body = await c.req.json();
+      if (body.defaultHarness !== undefined && !validHarness(body.defaultHarness)) {
+        return c.json({ error: 'Invalid defaultHarness' }, 400);
+      }
+      if (body.contextTier !== undefined && !validTier(body.contextTier)) {
+        return c.json({ error: 'Invalid contextTier' }, 400);
+      }
+      const existing = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, id)).get();
+      if (!existing) return c.json({ error: 'Agent profile not found' }, 404);
+      const updated = {
+        ...existing,
+        ...(body.name !== undefined ? { name: String(body.name) } : {}),
+        ...(body.hatColor !== undefined ? { hatColor: String(body.hatColor) } : {}),
+        ...(body.hatGlyph !== undefined ? { hatGlyph: String(body.hatGlyph) } : {}),
+        ...(body.defaultHarness !== undefined ? { defaultHarness: String(body.defaultHarness) } : {}),
+        ...(body.defaultModel !== undefined ? { defaultModel: String(body.defaultModel) } : {}),
+        ...(body.contextTier !== undefined ? { contextTier: String(body.contextTier) } : {}),
+        ...(body.instructions !== undefined ? { instructions: String(body.instructions) } : {}),
+        ...(body.pinned !== undefined ? { pinned: Boolean(body.pinned) } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      db.update(schema.agentProfiles).set(updated).where(eq(schema.agentProfiles.id, id)).run();
+      return c.json({ agent: updated });
+    })
+
+    .delete('/api/agents/:id', (c) => {
+      const id = c.req.param('id');
+      db.delete(schema.agentProfiles).where(eq(schema.agentProfiles.id, id)).run();
+      return c.json({ deleted: true });
+    })
+
+    .get('/api/agents/:id/permissions', (c) => {
+      const id = c.req.param('id');
+      const rules = db.select().from(schema.permissionRules).where(eq(schema.permissionRules.agentProfileId, id)).all();
+      return c.json({ rules });
+    })
+
+    .post('/api/agents/:id/permissions', rpcInput<{ json: { toolPattern?: string; action?: 'allow' | 'ask' | 'deny' } }>(), async (c) => {
+      const id = c.req.param('id');
+      const body = await c.req.json();
+      if (body.action !== undefined && !['allow', 'ask', 'deny'].includes(body.action)) {
+        return c.json({ error: 'Invalid action' }, 400);
+      }
+      const rule = {
+        id: `rule-${crypto.randomUUID().slice(0, 8)}`,
+        agentProfileId: id,
+        toolPattern: String(body.toolPattern ?? '*'),
+        action: String(body.action ?? 'ask'),
+        createdAt: new Date().toISOString(),
+      };
+      db.insert(schema.permissionRules).values(rule).run();
+      return c.json({ rule }, 201);
+    })
+
+    .delete('/api/agents/:id/permissions/:ruleId', (c) => {
+      const result = db.delete(schema.permissionRules).where(and(
+        eq(schema.permissionRules.agentProfileId, c.req.param('id')),
+        eq(schema.permissionRules.id, c.req.param('ruleId')),
+      )).returning({ id: schema.permissionRules.id }).get();
+      if (!result) return c.json({ error: 'Permission rule not found' }, 404);
+      return c.json({ deleted: true });
+    })
+
+    // Sessions & Handoff
+    .get('/api/sessions', (c) => {
+      const sessions = db.select().from(schema.chatSessions).orderBy(desc(schema.chatSessions.updatedAt)).all();
+      return c.json({ sessions });
+    })
+
+    .post('/api/sessions', rpcInput<{ json: SessionInput & { agentProfileId?: string } }>(), async (c) => {
+      const body = await c.req.json();
+      if (body.harness !== undefined && !validHarness(body.harness)) {
+        return c.json({ error: 'Invalid harness' }, 400);
+      }
+      if (body.contextTier !== undefined && !validTier(body.contextTier)) {
+        return c.json({ error: 'Invalid contextTier' }, 400);
+      }
+      const agentProfileId = String(body.agentProfileId ?? 'agent-research');
+      const profile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, agentProfileId)).get();
+      if (!profile) return c.json({ error: 'Agent profile not found' }, 404);
+      const now = new Date().toISOString();
+      const session = {
+        id: `session-${crypto.randomUUID().slice(0, 8)}`,
+        agentProfileId,
+        title: String(body.title ?? 'New Session'),
+        harness: body.harness ?? profile.defaultHarness,
+        model: String(body.model ?? profile.defaultModel),
+        thinkingLevel: String(body.thinkingLevel ?? 'Low'),
+        contextTier: body.contextTier ?? profile.contextTier,
+        createdAt: now,
+        updatedAt: now,
+      };
+      db.insert(schema.chatSessions).values(session).run();
+      return c.json({ session }, 201);
+    })
+
+    .get('/api/sessions/:id', (c) => {
+      const id = c.req.param('id');
+      const session = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
+      if (!session) return c.json({ error: 'Session not found' }, 404);
+      const sessionMessages = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
+      const approvals = db.select().from(schema.approvalRequests).where(eq(schema.approvalRequests.sessionId, id)).all();
+      return c.json({ session, messages: sessionMessages, approvals });
+    })
+
+    .patch('/api/sessions/:id', rpcInput<{ json: SessionInput }>(), async (c) => {
+      const id = c.req.param('id');
+      const body = await c.req.json();
+      if (body.harness !== undefined && !validHarness(body.harness)) {
+        return c.json({ error: 'Invalid harness' }, 400);
+      }
+      if (body.contextTier !== undefined && !validTier(body.contextTier)) {
+        return c.json({ error: 'Invalid contextTier' }, 400);
+      }
+      const existing = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
+      if (!existing) return c.json({ error: 'Session not found' }, 404);
+
+      const nextHarness = body.harness !== undefined ? String(body.harness) : existing.harness;
+      const nextTier = (body.contextTier !== undefined ? String(body.contextTier) : existing.contextTier) as
+        | 'compact'
+        | 'standard'
+        | 'full';
+      const updated = {
+        ...existing,
+        ...(body.title !== undefined ? { title: String(body.title) } : {}),
+        harness: nextHarness,
+        ...(body.model !== undefined ? { model: String(body.model) } : {}),
+        ...(body.thinkingLevel !== undefined ? { thinkingLevel: String(body.thinkingLevel) } : {}),
+        contextTier: nextTier,
+        updatedAt: new Date().toISOString(),
+      };
+      db.update(schema.chatSessions).set(updated).where(eq(schema.chatSessions.id, id)).run();
+
+      let handoffSummary: string | null = null;
+      if (nextHarness !== existing.harness) {
+        const history = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
+        handoffSummary = compactSessionForHandoff(
+          history.map((m) => ({ role: m.role as 'user' | 'assistant' | 'system', content: m.content })),
+          nextTier,
+        );
+        const handoffMsg = {
+          id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+          sessionId: id,
+          role: 'system',
+          content: `Handoff from ${existing.harness} -> ${nextHarness} (${nextTier} tier)\n${handoffSummary}`,
+          createdAt: new Date().toISOString(),
+        };
+        db.insert(schema.messages).values(handoffMsg).run();
+        broadcast('handoff', { sessionId: id, from: existing.harness, to: nextHarness, tier: nextTier });
+      }
+
+      return c.json({ session: updated, handoffSummary });
+    })
+
+    .delete('/api/sessions/:id', (c) => {
+      const id = c.req.param('id');
+      db.delete(schema.messages).where(eq(schema.messages.sessionId, id)).run();
+      db.delete(schema.chatSessions).where(eq(schema.chatSessions.id, id)).run();
+      return c.json({ deleted: true });
+    })
+
+    .post('/api/sessions/:id/messages', rpcInput<{ json: { content: string } }>(), async (c) => {
+      const id = c.req.param('id');
+      const session = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
+      if (!session) return c.json({ error: 'Session not found' }, 404);
+      const body = await c.req.json();
+      const content = String(body.content ?? '').trim();
+      if (!content) return c.json({ error: 'content is required' }, 400);
+
+      const now = new Date().toISOString();
+      const userMsg = {
+        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+        sessionId: id,
+        role: 'user',
+        content,
+        createdAt: now,
+      };
+      db.transaction((tx) => {
+        tx.insert(schema.messages).values(userMsg).run();
+        tx.update(schema.chatSessions).set({ updatedAt: now }).where(eq(schema.chatSessions.id, id)).run();
+      });
+
+      const profile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, session.agentProfileId)).get();
+      const history = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
+      const lastAssistant = history.findLastIndex(m => m.role === 'assistant');
+      const handoff = history.slice(lastAssistant + 1).find(m => m.role === 'system' && m.content.startsWith('Handoff from '));
+      const identity = {
+        agentId: session.agentProfileId,
+        root: runtime.agentWorkspaceRoot,
+        tier: session.contextTier as ContextTier,
+        instructions: profile?.instructions ?? '',
+      };
+      return streamSSE(c, async (stream) => {
+        let replyText = '';
+        try {
+          const adapter = runtime.adapters.get(session.harness as Harness);
+          if (!adapter) throw new Error('Unknown harness');
+          let active = runtime.harnessSessions.get(id);
+          await generateIdentityLayer(identity);
+          const starting = !active || active.harness !== session.harness;
+          if (!active || starting) {
+            const workspace = runtime.getAgentWorkspaceDir(session.agentProfileId);
+            active = { harness: session.harness, id: await adapter.startSession(workspace) };
+            runtime.harnessSessions.set(id, active);
+          }
+          const preamble = starting || handoff ? buildTurnOnePreamble(identity) : '';
+          const prompt = [preamble, handoff?.content, content].filter(Boolean).join('\n\n');
+          const harnessSession = active.id;
+          for await (const event of adapter.sendPrompt(harnessSession, prompt)) {
+            if (event.type === 'error') throw new Error(event.message);
+            if (event.type === 'text_delta') replyText += event.text;
+            if (event.type !== 'done') await stream.writeSSE({ event: event.type, data: JSON.stringify(event.type === 'text_delta' ? { delta: event.text } : event) });
+          }
+          const assistantMsg = { id: `msg-${crypto.randomUUID()}`, sessionId: id, role: 'assistant', content: replyText, createdAt: new Date().toISOString() };
+          db.insert(schema.messages).values(assistantMsg).run();
+          await stream.writeSSE({ event: 'done', data: JSON.stringify({ message: assistantMsg }) });
+        } catch (error) {
+          await stream.writeSSE({ event: 'error', data: JSON.stringify({ error: String(error) }) });
+        }
+      });
+    })
+
+    // Approvals
+    .get('/api/approvals', (c) => {
+      const approvals = db.select().from(schema.approvalRequests).all();
+      return c.json({ approvals });
+    })
+
+    .post('/api/approvals/:id/decide', rpcInput<{ json: { decision?: ApprovalChoice } }>(), async (c) => {
+      const id = c.req.param('id');
+      const body = await c.req.json();
+      const decision = String(body.decision ?? 'denied');
+      if (!['approved_once', 'approved_session', 'denied'].includes(decision)) {
+        return c.json({ error: 'Invalid decision' }, 400);
+      }
+      const existing = db.select().from(schema.approvalRequests).where(eq(schema.approvalRequests.id, id)).get();
+      if (!existing) return c.json({ error: 'Approval request not found' }, 404);
+
+      if (existing.status !== 'pending' || Date.parse(existing.expiresAt) <= Date.now()) {
+        return c.json({ error: 'Approval request is settled or expired' }, 409);
+      }
+
+      const resolved = runtime.approvalManager.decide(id, decision as ApprovalChoice);
+      if (resolved) return c.json({ approval: { ...existing, status: decision } });
+      db.transaction((tx) => {
+        tx.update(schema.approvalRequests).set({ status: decision }).where(eq(schema.approvalRequests.id, id)).run();
+        tx.insert(schema.auditLogs)
+          .values({
+            id: `audit-${crypto.randomUUID().slice(0, 8)}`,
+            agentProfileId: existing.agentProfileId,
+            sessionId: existing.sessionId,
+            toolName: existing.toolName,
+            decision: `ask->${decision}`,
+            latencyMs: 0,
+            createdAt: new Date().toISOString(),
+          })
+          .run();
+      });
+      broadcast('approval:resolved', { id, status: decision });
+      return c.json({ approval: { ...existing, status: decision } });
+    })
+
+    // Tools (Remote MCPs, Plugins, Web Search, Audit Logs)
+    .get('/api/tools/remote-mcps', (c) => c.json({ remoteMcps: db.select().from(schema.remoteMcps).all() }))
+    .post('/api/tools/remote-mcps', rpcInput<{ json: RemoteMcpInput }>(), async (c) => {
+      const body = await c.req.json();
+      const record = {
+        id: `mcp-${crypto.randomUUID().slice(0, 8)}`,
+        name: String(body.name ?? 'Remote MCP'),
+        url: String(body.url ?? ''),
+        enabled: Boolean(body.enabled ?? true),
+        createdAt: new Date().toISOString(),
+      };
+      db.insert(schema.remoteMcps).values(record).run();
+      runtime.syncToolsFromDb();
+      return c.json({ remoteMcp: record }, 201);
+    })
+    .patch('/api/tools/remote-mcps/:id', rpcInput<{ json: RemoteMcpInput }>(), async (c) => {
+      const id = c.req.param('id');
+      const body = await c.req.json();
+      const existing = db.select().from(schema.remoteMcps).where(eq(schema.remoteMcps.id, id)).get();
+      if (!existing) return c.json({ error: 'Remote MCP not found' }, 404);
+      const updated = {
+        ...existing,
+        ...(body.name !== undefined ? { name: String(body.name) } : {}),
+        ...(body.url !== undefined ? { url: String(body.url) } : {}),
+        ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+      };
+      db.update(schema.remoteMcps).set(updated).where(eq(schema.remoteMcps.id, id)).run();
+      runtime.syncToolsFromDb();
+      return c.json({ remoteMcp: updated });
+    })
+    .delete('/api/tools/remote-mcps/:id', (c) => {
+      db.delete(schema.remoteMcps).where(eq(schema.remoteMcps.id, c.req.param('id'))).run();
+      runtime.syncToolsFromDb();
+      return c.json({ deleted: true });
+    })
+
+    .get('/api/tools/plugins', (c) => c.json({ plugins: db.select().from(schema.plugins).all() }))
+    .patch('/api/tools/plugins/:id', rpcInput<{ json: Partial<Pick<typeof schema.plugins.$inferSelect, 'enabled' | 'configJson'>> }>(), async (c) => {
+      const id = c.req.param('id');
+      const body = await c.req.json();
+      const existing = db.select().from(schema.plugins).where(eq(schema.plugins.id, id)).get();
+      if (!existing) return c.json({ error: 'Plugin not found' }, 404);
+      const updated = {
+        ...existing,
+        ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+        ...(body.configJson !== undefined ? { configJson: String(body.configJson) } : {}),
+      };
+      db.update(schema.plugins).set(updated).where(eq(schema.plugins.id, id)).run();
+      return c.json({ plugin: updated });
+    })
+
+    .get('/api/tools/web-search', (c) =>
+      c.json({ providers: db.select().from(schema.webSearchProviders).all() }),
+    )
+    .patch('/api/tools/web-search/:id', rpcInput<{ json: Partial<Pick<typeof schema.webSearchProviders.$inferSelect, 'active' | 'endpoint'>> }>(), async (c) => {
+      const id = c.req.param('id');
+      const body = await c.req.json();
+      const existing = db.select().from(schema.webSearchProviders).where(eq(schema.webSearchProviders.id, id)).get();
+      if (!existing) return c.json({ error: 'Web search provider not found' }, 404);
+      db.transaction((tx) => {
+        if (body.active) tx.update(schema.webSearchProviders).set({ active: false }).run();
+        tx.update(schema.webSearchProviders)
+          .set({
+            ...(body.active !== undefined ? { active: Boolean(body.active) } : {}),
+            ...(body.endpoint !== undefined ? { endpoint: String(body.endpoint) } : {}),
+          })
+          .where(eq(schema.webSearchProviders.id, id))
+          .run();
+      });
+      runtime.syncToolsFromDb();
+      return c.json({ providers: db.select().from(schema.webSearchProviders).all() });
+    })
+
+    .get('/api/audit-logs', (c) => c.json({ logs: db.select().from(schema.auditLogs).all() }))
+
+    // Connectors
+    .get('/api/connectors', (c) => {
+      const list = db.select().from(schema.connectors).all().map(({ tokenHash: _, ...rest }) => { const live = runtime.connectorHub.connectors.find(c => c.id === rest.id); return { ...rest, status: live ? 'online' : 'offline', exposedToolsJson: JSON.stringify(live?.servers.flatMap(s => s.tools) ?? []), lastSeenAt: live ? new Date(live.lastSeen).toISOString() : rest.lastSeenAt }; });
+      return c.json({ connectors: list });
+    })
+
+    .post('/api/connectors', rpcInput<{ json: { name?: string } }>(), async (c) => {
+      const body = await c.req.json();
+      const rawToken = `ern_conn_${randomBytes(18).toString('hex')}`;
+      const record = {
+        id: `conn-${crypto.randomUUID().slice(0, 8)}`,
+        name: String(body.name ?? 'Personal Machine'),
+        tokenHash: hashToken(rawToken),
+        status: 'offline',
+        exposedToolsJson: '[]',
+        lastSeenAt: null,
+        createdAt: new Date().toISOString(),
+      };
+      db.insert(schema.connectors).values(record).run();
+      const { tokenHash: _, ...safeRecord } = record;
+      return c.json({ connector: safeRecord, pairingToken: rawToken }, 201);
+    })
+
+    .delete('/api/connectors/:id', (c) => {
+      const id = c.req.param('id');
+      db.delete(schema.connectors).where(eq(schema.connectors.id, id)).run();
+      (runtime.connectorHub as { disconnect?: (id: string) => void }).disconnect?.(id);
+      broadcast('connector:updated', { id, deleted: true });
+      return c.json({ deleted: true });
+    })
+
+    // Sandboxes & Harness Login
+    .get('/api/sandboxes', async (c) => {
+      const statuses = await runtime.dockerManager.listStatuses();
+      return c.json({ sandboxes: Object.entries(statuses).map(([harness, status]) => ({ harness, status, models: MODEL_CATALOGS[harness as Harness] })) });
+    })
+    .post('/api/sandboxes/:harness/start', rpcInput<{ json: { agentId?: string } }>(), async (c) => {
+      const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
+      const body = await c.req.json().catch(() => ({}));
+      const name = await runtime.dockerManager.startInstance(harness, String(body.agentId ?? 'default'), runtime.workspace);
+      broadcast('sandbox:status', { harness, status: 'running' }); return c.json({ sandbox: { harness, status: 'running' as const, name } });
+    })
+    .post('/api/sandboxes/:harness/stop', async (c) => {
+      const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
+      await runtime.dockerManager.stopInstance(harness); broadcast('sandbox:status', { harness, status: 'stopped' }); return c.json({ sandbox: { harness, status: 'stopped' as const } });
+    })
+    .post('/api/sandboxes/:harness/login', rpcInput<{ json: { apiKey?: string } }>(), async (c) => {
+      const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
+      const body = await c.req.json().catch(() => ({})); const result = await runtime.harnessAuth.login(harness, body.apiKey); return c.json({ harness, ...result });
+    })
+
+    // External MCP Gateway Bearer Tokens
+    .get('/api/settings/tokens', (c) => {
+      const tokens = db.select().from(schema.bearerTokens).all().map(({ tokenHash: _, ...rest }) => rest);
+      return c.json({ tokens });
+    })
+
+    .post('/api/settings/tokens', rpcInput<{ json: { agentProfileId?: string; label?: string } }>(), async (c) => {
+      const body = await c.req.json();
+      const rawToken = `ern_mcp_${randomBytes(20).toString('hex')}`;
+      const record = {
+        id: `tok-${crypto.randomUUID().slice(0, 8)}`,
+        agentProfileId: String(body.agentProfileId ?? 'agent-research'),
+        label: String(body.label ?? 'External Agent'),
+        tokenPrefix: rawToken.slice(0, 14),
+        tokenHash: hashToken(rawToken),
+        createdAt: new Date().toISOString(),
+      };
+      db.insert(schema.bearerTokens).values(record).run();
+      const { tokenHash: _, ...safeRecord } = record;
+      return c.json({ token: safeRecord, secret: rawToken }, 201);
+    })
+
+    .delete('/api/settings/tokens/:id', (c) => {
+      db.delete(schema.bearerTokens).where(eq(schema.bearerTokens.id, c.req.param('id'))).run();
+      return c.json({ deleted: true });
+    })
+
+    // Global Raycast-style Search (Cmd+K)
+    .get('/api/search', rpcInput<{ query: { q?: string } }>(), (c) => {
+      const q = (c.req.query('q') ?? '').trim().toLowerCase();
+      const agents = db
+        .select()
+        .from(schema.agentProfiles)
+        .all()
+        .filter((a) => !q || a.name.toLowerCase().includes(q));
+      const sessions = db
+        .select()
+        .from(schema.chatSessions)
+        .all()
+        .filter((s) => !q || s.title.toLowerCase().includes(q));
+      const pluginsList = db
+        .select()
+        .from(schema.plugins)
+        .all()
+        .filter((p) => !q || p.name.toLowerCase().includes(q));
+      const remoteMcps = db.select().from(schema.remoteMcps).all()
+        .filter((remote) => remote.name.toLowerCase().includes(q));
+      const connectors = db.select({ id: schema.connectors.id, name: schema.connectors.name })
+        .from(schema.connectors).all()
+        .filter((connector) => connector.name.toLowerCase().includes(q));
+      return c.json({ agents, sessions, tools: [...pluginsList, ...remoteMcps, ...connectors], remoteMcps, connectors });
+    });
+
+  return routes;
+}
+
+export type AppType = ReturnType<typeof createApp>;

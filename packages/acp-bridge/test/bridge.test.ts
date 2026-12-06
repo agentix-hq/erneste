@@ -1,0 +1,169 @@
+import { test, expect } from "bun:test";
+import {
+  AcpClient,
+  MockTransport,
+  OpenCodeAdapter,
+  AntigravityAdapter,
+  CodexAdapter,
+  FxAdapter,
+  HarnessAdapterRegistry,
+  compactSessionForHandoff,
+} from "../src";
+const mock = () =>
+  new MockTransport((m, send) => {
+    if (m.method === "initialize")
+      send({ jsonrpc: "2.0", id: m.id, result: {} });
+    if (m.method === "session/new")
+      send({ jsonrpc: "2.0", id: m.id, result: { sessionId: "s" } });
+    if (m.method === "session/prompt") {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "hello" },
+          },
+        },
+      });
+      send({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn" } });
+    }
+  });
+test("ACP streams notifications and completion", async () => {
+  const client = new AcpClient(mock());
+  await client.initialize();
+  expect(await client.startSession("/work")).toBe("s");
+  const events = [];
+  for await (const event of client.prompt("s", "hi")) events.push(event);
+  expect(events).toEqual([
+    { type: "text_delta", text: "hello" },
+    { type: "done", reason: "end_turn" },
+  ]);
+});
+test("catalogs and registry", async () => {
+  const registry = new HarnessAdapterRegistry();
+  for (const Adapter of [OpenCodeAdapter, AntigravityAdapter, CodexAdapter]) {
+    const adapter = new Adapter(mock());
+    registry.register(adapter);
+    expect(await adapter.startSession("/work")).toBe("s");
+  }
+  registry.register(new FxAdapter());
+  for (const harness of ["opencode", "antigravity", "codex", "fx"] as const)
+    expect(
+      (await registry.get(harness)!.listModels()).length,
+    ).toBeGreaterThanOrEqual(3);
+});
+test("fx streams direct stdout", async () => {
+  const adapter = new FxAdapter(["cat"]);
+  const id = await adapter.startSession(process.cwd());
+  const events = [];
+  for await (const event of adapter.sendPrompt(id, "hello")) events.push(event);
+  expect(events).toEqual([
+    { type: "text_delta", text: "hello" },
+    { type: "done" },
+  ]);
+});
+test("handoff compacts older turns", () => {
+  const messages = Array.from({ length: 30 }, (_, i) => ({
+    role: "user",
+    content: `fact ${i} ${"x".repeat(200)}`,
+  }));
+  for (const [tier, count] of [
+    ["compact", 2],
+    ["standard", 6],
+    ["full", 12],
+  ] as const) {
+    const result = compactSessionForHandoff(messages, tier);
+    const [summary, recent] = result.split("Recent conversation:");
+    expect(summary.length).toBeLessThan(700);
+    expect((recent.match(/user:/g) ?? []).length).toBe(count);
+    expect(recent).toContain("fact 29");
+  }
+});
+
+test("cancellation sends an ACP notification while a prompt is active", async () => {
+  const messages: any[] = [];
+  let finish: ((message: any) => void) | undefined;
+  let promptId: number | undefined;
+  const transport = new MockTransport((message, respond) => {
+    messages.push(message);
+    if (message.method === "session/prompt") {
+      finish = respond;
+      promptId = message.id;
+    }
+    if (message.method === "session/cancel")
+      finish?.({
+        jsonrpc: "2.0",
+        id: promptId,
+        result: { stopReason: "cancelled" },
+      });
+  });
+  const client = new AcpClient(transport);
+  const iterator = client.prompt("s", "hello")[Symbol.asyncIterator]();
+  const next = iterator.next();
+  await client.cancel("s");
+  expect(await next).toEqual({
+    value: { type: "done", reason: "cancelled" },
+    done: false,
+  });
+  expect(messages[1]).toEqual({
+    jsonrpc: "2.0",
+    method: "session/cancel",
+    params: { sessionId: "s" },
+  });
+  await iterator.return?.();
+});
+
+test("default registry contains all four adapters", async () => {
+  const { createDefaultRegistry } = await import("../src");
+  const registry = createDefaultRegistry();
+  expect(registry.list().map((adapter) => adapter.harness)).toEqual([
+    "opencode",
+    "antigravity",
+    "codex",
+    "fx",
+  ]);
+});
+
+test("handoff labels tier and summarizes older messages as bullets", () => {
+  const messages = Array.from({ length: 4 }, (_, i) => ({
+    role: "user",
+    content: `turn ${i}: ${"detail ".repeat(50)}`,
+  }));
+  const result = compactSessionForHandoff(messages, "compact");
+  expect(result).toContain('<session-handoff tier="compact">');
+  expect(result).toContain("- user: turn 0");
+  expect(result.split("Recent conversation:")[1]).not.toContain("turn 1");
+  expect(result.split("Recent conversation:")[1]).toContain("turn 2");
+});
+
+test("ACP maps thought and tool updates and reports errors", async () => {
+  const transport = new MockTransport((message, respond) => {
+    if (message.method !== "session/prompt") return;
+    for (const update of [
+      { sessionUpdate: "agent_thought_chunk", content: { text: "thinking" } },
+      { sessionUpdate: "tool_call", toolCallId: "t" },
+      { sessionUpdate: "tool_call_update", toolCallId: "t" },
+    ])
+      respond({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: "s", update },
+      });
+    respond({
+      jsonrpc: "2.0",
+      id: message.id,
+      error: { code: -32603, message: "failed" },
+    });
+  });
+  const events = await Array.fromAsync(
+    new AcpClient(transport).prompt("s", "hi"),
+  );
+  expect(events.map((event) => event.type)).toEqual([
+    "thinking_delta",
+    "tool_call_start",
+    "tool_call_result",
+    "error",
+  ]);
+});

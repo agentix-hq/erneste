@@ -1,0 +1,348 @@
+import { hc } from 'hono/client';
+import type { AppType } from '../../../server/src/app';
+import type { ApprovalRequest } from '../../../../packages/mcp-gateway/src/permissions';
+import type * as Schema from '../../../server/src/db/schema';
+import type { HarnessType } from '../../../../packages/acp-bridge/src/types';
+
+export interface Agent {
+  id: string;
+  name: string;
+  hatColor: string;
+  hatGlyph: string;
+  defaultHarness: string;
+  defaultModel: string;
+  contextTier: string;
+  instructions: string;
+  pinned: boolean;
+}
+export interface Session {
+  id: string;
+  agentProfileId: string;
+  title: string;
+  harness: string;
+  model: string;
+  thinkingLevel: string;
+  contextTier: string;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface Message {
+  id: string;
+  sessionId: string;
+  role: string;
+  content: string;
+  toolCallsJson?: string | null;
+  createdAt: string;
+}
+export interface Approval {
+  id: string;
+  toolName: string;
+  argsJson: string;
+  status: string;
+  expiresAt: string;
+}
+export interface Sandbox {
+  harness: string;
+  status: string;
+  authStatus?: string;
+  models: Array<string | { id: string; name?: string }>;
+}
+
+export const rpc = hc<AppType>('', { init: { credentials: 'include' } });
+
+type JsonResponse = Pick<Response, 'ok' | 'status' | 'text' | 'json'>;
+
+async function readJson<T>(pending: Promise<JsonResponse>): Promise<T> {
+  const response = await pending;
+  if (!response.ok)
+    throw new Error(`${response.status}: ${await response.text()}`);
+  return response.json();
+}
+
+function readSuccess<R extends JsonResponse>(pending: Promise<R>) {
+  return readJson<Awaited<ReturnType<Exclude<R, { ok: false }>['json']>>>(pending);
+}
+
+// Compatibility for callers that supply a path and RequestInit directly.
+export function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const { method = 'GET', headers: inputHeaders, ...init } = options;
+  const headers = new Headers(inputHeaders);
+  if (!headers.has('Content-Type'))
+    headers.set('Content-Type', 'application/json');
+  type RequestMethod = (args: {}, options: { init: RequestInit }) => Promise<Response>;
+  const dynamicRoutes = rpc as unknown as Record<string, Record<string, RequestMethod>>;
+  return readJson(dynamicRoutes['api' + path][`$${method.toLowerCase()}`]({}, {
+    init: { ...init, headers },
+  }));
+}
+
+export const post = <T>(path: string, body: unknown = {}) =>
+  api<T>(path, { method: 'POST', body: JSON.stringify(body) });
+export const patch = <T>(path: string, body: unknown) =>
+  api<T>(path, { method: 'PATCH', body: JSON.stringify(body) });
+export const remove = <T>(path: string) => api<T>(path, { method: 'DELETE' });
+
+export type PermissionRule = typeof Schema.permissionRules.$inferSelect;
+type Plugin = typeof Schema.plugins.$inferSelect;
+type WebSearchProvider = typeof Schema.webSearchProviders.$inferSelect;
+type JsonDates<T> = { [K in keyof T]: T[K] extends Date ? string : T[K] };
+type AuthUser = JsonDates<typeof Schema.user.$inferSelect>;
+type AuthSession = JsonDates<typeof Schema.session.$inferSelect>;
+type Credentials = { email: string; password: string };
+type AgentInput = Partial<Omit<Agent, 'id'>>;
+type SessionInput = Partial<
+  Pick<Session, 'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier'>
+>;
+type RemoteMcpInput = Partial<Pick<typeof Schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled'>>;
+type ApprovalDecision = 'approved_once' | 'approved_session' | 'denied';
+
+const idParam = (id: string) => ({ id: encodeURIComponent(id) });
+
+type McpRequest = {
+  jsonrpc: '2.0';
+  id?: string | number | null;
+  method: string;
+  params?: Record<string, unknown>;
+};
+
+type McpReply = {
+  jsonrpc: '2.0';
+  id: string | number | null;
+} & ({ result: unknown } | { error: { code: number; message: string } });
+
+function mcpHeaders(token: string, sessionId?: string) {
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  if (sessionId) headers['Mcp-Session-Id'] = sessionId;
+  return headers;
+}
+
+export const ernesteApi = {
+  health: () => readSuccess(rpc.api.health.$get()),
+  auth: {
+    session: (signal?: AbortSignal) =>
+      readJson<{ user: AuthUser; session: AuthSession } | null>(
+        rpc.api.auth['get-session'].$get({}, { init: { signal } }),
+      ),
+    signIn: (json: Credentials & { rememberMe?: boolean }) =>
+      readJson<{ user: AuthUser; token: string; redirect: boolean; url?: string }>(
+        rpc.api.auth['sign-in'].email.$post({ json }),
+      ),
+    signUp: (json: Credentials & { name: string }) =>
+      readJson<{ user: AuthUser; token: string | null }>(
+        rpc.api.auth['sign-up'].email.$post({ json }),
+      ),
+    signOut: () =>
+      readJson<{ success: boolean }>(rpc.api.auth['sign-out'].$post({ json: {} })),
+  },
+  agents: {
+    list: () => readSuccess(rpc.api.agents.$get()),
+    create: (json: AgentInput) => readSuccess(rpc.api.agents.$post({ json })),
+    update: (id: string, json: AgentInput) =>
+      readSuccess(rpc.api.agents[':id'].$patch({ param: idParam(id), json })),
+    delete: (id: string) =>
+      readSuccess(rpc.api.agents[':id'].$delete({ param: idParam(id) })),
+  },
+  permissions: {
+    list: (id: string, signal?: AbortSignal) =>
+      readSuccess(rpc.api.agents[':id'].permissions.$get({ param: idParam(id) }, { init: { signal } })),
+    create: (id: string, json: { toolPattern: string; action: 'allow' | 'ask' | 'deny' }) =>
+      readSuccess(rpc.api.agents[':id'].permissions.$post({ param: idParam(id), json })),
+    delete: (id: string, ruleId: string) =>
+      readSuccess(rpc.api.agents[':id'].permissions[':ruleId'].$delete({
+        param: { ...idParam(id), ruleId: encodeURIComponent(ruleId) },
+      })),
+  },
+  sessions: {
+    list: () => readSuccess(rpc.api.sessions.$get()),
+    create: (json: SessionInput & { agentProfileId?: string }) =>
+      readSuccess(rpc.api.sessions.$post({ json })),
+    get: (id: string, signal?: AbortSignal) =>
+      readSuccess(rpc.api.sessions[':id'].$get({ param: idParam(id) }, { init: { signal } })),
+    update: (id: string, json: SessionInput) =>
+      readSuccess(rpc.api.sessions[':id'].$patch({ param: idParam(id), json })),
+    delete: (id: string) =>
+      readSuccess(rpc.api.sessions[':id'].$delete({ param: idParam(id) })),
+    sendMessage: streamMessage,
+  },
+  approvals: {
+    list: () => readSuccess(rpc.api.approvals.$get()),
+    decide: (id: string, decision: ApprovalDecision) =>
+      readSuccess(rpc.api.approvals[':id'].decide.$post({
+        param: idParam(id), json: { decision },
+      })),
+  },
+  remoteMcps: {
+    list: () => readSuccess(rpc.api.tools['remote-mcps'].$get()),
+    create: (json: RemoteMcpInput) => readSuccess(rpc.api.tools['remote-mcps'].$post({ json })),
+    update: (id: string, json: RemoteMcpInput) =>
+      readSuccess(rpc.api.tools['remote-mcps'][':id'].$patch({ param: idParam(id), json })),
+    delete: (id: string) =>
+      readSuccess(rpc.api.tools['remote-mcps'][':id'].$delete({ param: idParam(id) })),
+  },
+  plugins: {
+    list: () => readSuccess(rpc.api.tools.plugins.$get()),
+    update: (id: string, json: Partial<Pick<Plugin, 'enabled' | 'configJson'>>) =>
+      readSuccess(rpc.api.tools.plugins[':id'].$patch({ param: idParam(id), json })),
+  },
+  webSearch: {
+    list: () => readSuccess(rpc.api.tools['web-search'].$get()),
+    update: (id: string, json: Partial<Pick<WebSearchProvider, 'active' | 'endpoint'>>) =>
+      readSuccess(rpc.api.tools['web-search'][':id'].$patch({ param: idParam(id), json })),
+  },
+  auditLogs: () => readSuccess(rpc.api['audit-logs'].$get()),
+  connectors: {
+    list: (signal?: AbortSignal) =>
+      readSuccess(rpc.api.connectors.$get({}, { init: { signal } })),
+    create: (json: { name: string }) => readSuccess(rpc.api.connectors.$post({ json })),
+    delete: (id: string) =>
+      readSuccess(rpc.api.connectors[':id'].$delete({ param: idParam(id) })),
+  },
+  sandboxes: {
+    list: () => readSuccess(rpc.api.sandboxes.$get()),
+    start: (harness: HarnessType, agentId?: string) =>
+      readSuccess(rpc.api.sandboxes[':harness'].start.$post({ param: { harness }, json: { agentId } })),
+    stop: (harness: HarnessType) =>
+      readSuccess(rpc.api.sandboxes[':harness'].stop.$post({ param: { harness } })),
+    login: (harness: HarnessType, apiKey?: string) =>
+      readSuccess(rpc.api.sandboxes[':harness'].login.$post({ param: { harness }, json: { apiKey } })),
+  },
+  bearerTokens: {
+    list: () => readSuccess(rpc.api.settings.tokens.$get()),
+    create: (json: { agentProfileId: string; label: string }) =>
+      readSuccess(rpc.api.settings.tokens.$post({ json })),
+    delete: (id: string) =>
+      readSuccess(rpc.api.settings.tokens[':id'].$delete({ param: idParam(id) })),
+  },
+  search: (q: string, signal?: AbortSignal) =>
+    readSuccess(rpc.api.search.$get({ query: { q } }, { init: { signal } })),
+  mcp: {
+    async request(token: string, body: McpRequest, sessionId?: string) {
+      const response = await rpc.api.mcp.$post(
+        { json: body },
+        { headers: mcpHeaders(token, sessionId) },
+      );
+      const reply = response.headers
+        .get('Content-Type')
+        ?.includes('application/json')
+        ? ((await response.json()) as McpReply)
+        : null;
+      if (!response.ok && !reply)
+        throw new Error(`MCP request failed (${response.status})`);
+      return { reply, sessionId: response.headers.get('Mcp-Session-Id') };
+    },
+    async close(token: string, sessionId: string) {
+      const response = await rpc.api.mcp.$delete(
+        {},
+        { headers: mcpHeaders(token, sessionId) },
+      );
+      if (!response.ok)
+        throw new Error(`MCP session close failed (${response.status})`);
+    },
+  },
+  events: subscribeToEvents,
+};
+
+type MessageEvents = {
+  text_delta: { delta: string };
+  thinking_delta: { type: 'thinking_delta'; text: string };
+  tool_call_start: {
+    type: 'tool_call_start';
+    id: string;
+    data: Record<string, unknown>;
+  };
+  tool_call_result: {
+    type: 'tool_call_result';
+    id: string;
+    data: Record<string, unknown>;
+  };
+  approval_required: { type: 'approval_required'; id: string; data: unknown };
+  approval_resolved: { type: 'approval_resolved'; id: string; data: unknown };
+  handoff_started: { type: 'handoff_started'; data?: unknown };
+  handoff_completed: { type: 'handoff_completed'; data?: unknown };
+  done: { message: Message };
+  error: { error: string };
+};
+
+type EventArgs<Events> = {
+  [Name in keyof Events]: [event: Name, data: Events[Name]];
+}[keyof Events];
+
+type WorkspaceEvents = {
+  connected: { ts: number };
+  handoff: { sessionId: string; from: string; to: string; tier: string };
+  'sandbox:status': { harness: HarnessType; status: 'running' | 'stopped' };
+  'approval:created': ApprovalRequest;
+  'approval:resolved':
+    | { id: string; status: ApprovalDecision }
+    | (ApprovalRequest & { choice: ApprovalDecision | 'expired' });
+};
+
+function subscribeToEvents<Name extends keyof WorkspaceEvents>(
+  name: Name,
+  onEvent: (data: WorkspaceEvents[Name]) => void,
+) {
+  const source = new EventSource(rpc.api.events.$path(), { withCredentials: true });
+  source.addEventListener(name, (event: MessageEvent<string>) => {
+    onEvent(JSON.parse(event.data) as WorkspaceEvents[Name]);
+  });
+  return () => source.close();
+}
+
+export async function streamMessage(
+  id: string,
+  content: string,
+  onEvent: (...args: EventArgs<MessageEvents>) => void,
+) {
+  const response = await rpc.api.sessions[':id'].messages.$post(
+    { param: idParam(id), json: { content } },
+    { headers: { Accept: 'text/event-stream' } },
+  );
+  if (!response.ok || !response.body)
+    throw new Error(`Message failed (${response.status})`);
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  function dispatch(block: string) {
+    let event = 'message';
+    const data: string[] = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+    }
+    if (!data.length) return;
+
+    const payload: unknown = JSON.parse(data.join('\n'));
+    if (event === 'tool_call_start' || event === 'tool_call_result') {
+      const { id, data } = payload as { id: string; data: unknown };
+      const details =
+        data && typeof data === 'object' && !Array.isArray(data)
+          ? (data as Record<string, unknown>)
+          : { value: data };
+      if (event === 'tool_call_start')
+        onEvent(event, { type: event, id, data: details });
+      else onEvent(event, { type: event, id, data: details });
+      return;
+    }
+    onEvent(...([event, payload] as EventArgs<MessageEvents>));
+    if (event === 'error')
+      throw new Error((payload as MessageEvents['error']).error);
+  }
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      for (let boundary; (boundary = /\r?\n\r?\n/.exec(buffer));) {
+        dispatch(buffer.slice(0, boundary.index));
+        buffer = buffer.slice(boundary.index + boundary[0].length);
+      }
+      if (done) break;
+    }
+    if (buffer.trim()) dispatch(buffer);
+  } finally {
+    await reader.cancel();
+    reader.releaseLock();
+  }
+}

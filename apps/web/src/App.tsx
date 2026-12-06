@@ -1,0 +1,341 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ernesteApi,
+  rpc,
+  streamMessage,
+  type Agent,
+  type Approval,
+  type Message,
+  type Sandbox,
+  type Session,
+} from './lib/api';
+import { Sidebar } from './components/Sidebar';
+import { ChatWorkspace } from './components/ChatWorkspace';
+import { SettingsModal } from './components/SettingsModal';
+import { AgentProfileModal } from './components/AgentProfileModal';
+import { CommandPalette } from './components/CommandPalette';
+
+type Modal = 'settings' | 'agent' | 'edit-agent' | 'search' | null;
+type SessionDetail = {
+  session: Session;
+  messages: Message[];
+  approvals: Approval[];
+};
+type PendingTurn = { user: Message; assistant: Message };
+
+export default function App() {
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [sandboxes, setSandboxes] = useState<Sandbox[]>([]);
+  const [agentId, setAgentId] = useState('');
+  const [sessionId, setSessionId] = useState('');
+  const [detail, setDetail] = useState<SessionDetail>();
+  const [pending, setPending] = useState<Record<string, PendingTurn>>({});
+  const [completedCalls, setCompletedCalls] = useState<Record<string, string>>(
+    {},
+  );
+  const [modal, setModal] = useState<Modal>(null);
+  const [notice, setNotice] = useState('');
+  const [offline, setOffline] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const selectedSession = useRef('');
+
+  const refresh = useCallback(async () => {
+    try {
+      const [profiles, history, instances] = await Promise.all([
+        ernesteApi.agents.list(),
+        ernesteApi.sessions.list(),
+        ernesteApi.sandboxes.list(),
+      ]);
+      setAgents(profiles.agents);
+      setSessions(history.sessions);
+      setSandboxes(instances.sandboxes);
+      setAgentId((id) => id || profiles.agents[0]?.id || '');
+      setOffline(false);
+    } catch {
+      setOffline(true);
+    }
+  }, []);
+
+  const loadSession = useCallback(async () => {
+    const id = selectedSession.current;
+    if (!id) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    try {
+      const result = await ernesteApi.sessions.get(id, controller.signal);
+      if (!controller.signal.aborted) setDetail(result);
+    } catch (error) {
+      if (!controller.signal.aborted) setNotice(String(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    if (typeof EventSource === 'undefined') return;
+    const source = new EventSource(rpc.api.events.$path(), { withCredentials: true });
+    function sync() {
+      void refresh();
+      void loadSession();
+    }
+    source.addEventListener('connected', sync);
+    source.addEventListener('handoff', sync);
+    source.addEventListener('sandbox:status', () => void refresh());
+    source.addEventListener('approval:created', loadSession);
+    source.addEventListener('approval:resolved', loadSession);
+    source.onerror = () => setOffline(true);
+    return () => {
+      source.close();
+      request.current?.abort();
+    };
+  }, [refresh, loadSession]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = (
+      localStorage.getItem('theme') || 'dark'
+    ).toLowerCase();
+    function openSearch(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setModal('search');
+      }
+    }
+    window.addEventListener('keydown', openSearch);
+    return () => window.removeEventListener('keydown', openSearch);
+  }, []);
+
+  function selectSession(id: string) {
+    request.current?.abort();
+    selectedSession.current = id;
+    setSessionId(id);
+    setNotice('');
+    void loadSession();
+  }
+
+  function selectAgent(id: string) {
+    setAgentId(id);
+    selectSession('');
+  }
+
+  const currentDetail = detail?.session.id === sessionId ? detail : undefined;
+  const session =
+    currentDetail?.session ?? sessions.find((item) => item.id === sessionId);
+  const agent = agents.find(
+    (item) => item.id === (session?.agentProfileId ?? agentId),
+  );
+
+  async function createSession() {
+    if (!agent) {
+      setNotice('Create an Agent Profile first.');
+      return;
+    }
+    try {
+      const result = await ernesteApi.sessions.create({
+        agentProfileId: agent.id,
+        harness: agent.defaultHarness,
+        model: agent.defaultModel,
+        contextTier: agent.contextTier,
+      });
+      setSessions((items) => [result.session, ...items]);
+      selectSession(result.session.id);
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  async function deleteSession(id: string) {
+    try {
+      await ernesteApi.sessions.delete(id);
+      if (selectedSession.current === id) selectSession('');
+      await refresh();
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  async function changeSession(changes: Partial<Session>) {
+    try {
+      await ernesteApi.sessions.update(sessionId, changes);
+      await Promise.all([refresh(), loadSession()]);
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  async function send(content: string) {
+    const id = sessionId;
+    if (!id || pending[id]) return;
+    const createdAt = new Date().toISOString();
+    const user = {
+      id: crypto.randomUUID(),
+      sessionId: id,
+      role: 'user',
+      content,
+      createdAt,
+    };
+    let assistant = {
+      id: crypto.randomUUID(),
+      sessionId: id,
+      role: 'assistant',
+      content: '',
+      createdAt,
+      toolCallsJson: '',
+    };
+    const toolCalls = new Map<string, Record<string, unknown>>();
+
+    const initialReply = assistant;
+    setPending((turns) => ({
+      ...turns,
+      [id]: { user, assistant: initialReply },
+    }));
+    try {
+      await streamMessage(id, content, (event, data) => {
+        if (event === 'error') throw new Error(data.error);
+        if (event === 'text_delta') {
+          assistant = { ...assistant, content: assistant.content + data.delta };
+        } else if (
+          event === 'tool_call_start' ||
+          event === 'tool_call_result'
+        ) {
+          const key = String(data.id);
+          const details = data.data;
+          const fields =
+            typeof details === 'object' && details !== null
+              ? details
+              : { details };
+          toolCalls.set(key, { ...toolCalls.get(key), ...fields });
+          assistant = {
+            ...assistant,
+            toolCallsJson: JSON.stringify([...toolCalls.values()]),
+          };
+        } else {
+          if (event === 'done' && assistant.toolCallsJson) {
+            const calls = assistant.toolCallsJson;
+            setCompletedCalls((current) => ({
+              ...current,
+              [data.message.id]: calls,
+            }));
+          }
+          return;
+        }
+        const update = assistant;
+        setPending((turns) => ({
+          ...turns,
+          [id]: { user, assistant: update },
+        }));
+      });
+    } catch (error) {
+      setNotice(String(error));
+    } finally {
+      if (selectedSession.current === id) await loadSession();
+      setPending((turns) => {
+        const next = { ...turns };
+        delete next[id];
+        return next;
+      });
+      void refresh();
+    }
+  }
+
+  const savedMessages = (currentDetail?.messages ?? []).map((message) => {
+    const calls = completedCalls[message.id];
+    return calls && !message.toolCallsJson
+      ? { ...message, toolCallsJson: calls }
+      : message;
+  });
+  const turn = pending[sessionId];
+  const savedUser = savedMessages.at(-1);
+  const userAlreadySaved =
+    savedUser?.role === 'user' &&
+    savedUser.content === turn?.user.content &&
+    savedUser.createdAt >= turn.user.createdAt;
+  const messages = turn
+    ? [
+        ...savedMessages,
+        ...(userAlreadySaved ? [] : [turn.user]),
+        turn.assistant,
+      ]
+    : savedMessages;
+  const closeModal = () => setModal(null);
+
+  return (
+    <div className="app">
+      <Sidebar
+        agents={agents}
+        sessions={sessions}
+        agentId={agent?.id ?? agentId}
+        sessionId={sessionId}
+        onAgent={selectAgent}
+        onSession={selectSession}
+        onDelete={deleteSession}
+        onNew={() => void createSession()}
+        onAgentNew={() => setModal('agent')}
+        onAgentEdit={() => setModal('edit-agent')}
+        onSettings={() => setModal('settings')}
+        onSearch={() => setModal('search')}
+      />
+      <ChatWorkspace
+        key={sessionId}
+        agent={agent}
+        session={session}
+        messages={messages}
+        approvals={currentDetail?.approvals ?? []}
+        sandboxes={sandboxes}
+        busy={Boolean(turn)}
+        onChange={(changes) => void changeSession(changes)}
+        onSend={send}
+        onRefresh={() => void loadSession()}
+        onError={setNotice}
+      />
+      {(notice || offline) && (
+        <div className="globalnotice" role="status">
+          {notice || 'Workspace disconnected. Reconnecting…'}
+          {notice && (
+            <button aria-label="Dismiss notice" onClick={() => setNotice('')}>
+              ×
+            </button>
+          )}
+          {offline && (
+            <button
+              onClick={() => {
+                void refresh();
+                void loadSession();
+              }}
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+      {modal === 'settings' && (
+        <SettingsModal
+          agents={agents}
+          sandboxes={sandboxes}
+          onClose={closeModal}
+          onRefresh={() => void refresh()}
+          onError={setNotice}
+        />
+      )}
+      {(modal === 'agent' || modal === 'edit-agent') && (
+        <AgentProfileModal
+          agent={modal === 'edit-agent' ? agent : undefined}
+          onClose={closeModal}
+          onSaved={(profile) => {
+            selectAgent(profile.id);
+            closeModal();
+            void refresh();
+          }}
+          onError={setNotice}
+        />
+      )}
+      {modal === 'search' && (
+        <CommandPalette
+          onClose={closeModal}
+          onAgent={selectAgent}
+          onSession={selectSession}
+        />
+      )}
+    </div>
+  );
+}
