@@ -30,12 +30,14 @@ import {
   buildAuthorizationUrl,
   discoverMcpOAuth,
   encryptSecret,
+  evaluatePolicy,
   exchangeAuthorizationCode,
   fetchViaSingleProxy,
   generateOAuthState,
   generatePkce,
   validateProxyUrl,
   registerOAuthClient,
+  type ProfilePolicy,
 } from '../../../packages/mcp-gateway/src/index';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -108,7 +110,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     .post('/api/auth/sign-in/email', rpcInput<{ json: Credentials & { rememberMe?: boolean } }>(), (c) => handleAuth(c.req.raw))
     .post('/api/auth/sign-up/email', rpcInput<{ json: Credentials & { name: string } }>(), (c) => handleAuth(c.req.raw))
     .post('/api/auth/sign-out', rpcInput<{ json: Record<string, never> }>(), (c) => handleAuth(c.req.raw))
-    .post('/api/auth/update-user', rpcInput<{ json: { name: string } }>(), (c) => handleAuth(c.req.raw))
+    .post('/api/auth/update-user', rpcInput<{ json: { name?: string; image?: string | null } }>(), (c) => handleAuth(c.req.raw))
     .post('/api/auth/delete-user', rpcInput<{ json: Record<string, never> }>(), (c) => handleAuth(c.req.raw))
     .on(['GET', 'POST'], '/api/auth/*', (c) => handleAuth(c.req.raw))
 
@@ -652,6 +654,59 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             await adapter.setModel?.(active.id, session.model);
             active.model = session.model;
           }
+          let availableToolsBlock = '';
+          if (starting || handoff) {
+            const rules = db
+              .select()
+              .from(schema.permissionRules)
+              .where(eq(schema.permissionRules.agentProfileId, session.agentProfileId))
+              .all();
+            const policy: ProfilePolicy = {
+              rules: rules.map((r) => ({
+                pattern: r.toolPattern,
+                decision: r.action as 'allow' | 'ask' | 'deny',
+              })),
+            };
+            const byProvider: Record<string, string[]> = {};
+            const remotes = db
+              .select()
+              .from(schema.remoteMcps)
+              .where(eq(schema.remoteMcps.enabled, true))
+              .all();
+            await Promise.all(
+              remotes.map(async (m) => {
+                const client = runtime.remoteMcpRegistry.servers.get(m.id);
+                if (!client) return;
+                const listed = await Promise.race([
+                  Promise.resolve(client.tools()).catch(() => []),
+                  new Promise<Array<{ name: string }>>((resolve) => setTimeout(() => resolve([]), 1500)),
+                ]);
+                const allowed = listed
+                  .map((t) => t.name)
+                  .filter((name) => evaluatePolicy(policy, name) !== 'deny');
+                if (allowed.length > 0) byProvider[m.name] = allowed;
+              }),
+            );
+            const hostTools = await Promise.resolve(runtime.pluginHost.tools()).catch(() => []);
+            for (const t of hostTools) {
+              if (evaluatePolicy(policy, t.name) === 'deny') continue;
+              const dot = t.name.indexOf('.');
+              const provider = dot > 0 ? t.name.slice(0, dot) : 'plugins';
+              (byProvider[provider] ??= []).push(t.name);
+            }
+            const activeSearch = db
+              .select()
+              .from(schema.webSearchProviders)
+              .where(eq(schema.webSearchProviders.active, true))
+              .all();
+            if (activeSearch.length > 0 && evaluatePolicy(policy, 'web_search') !== 'deny') {
+              byProvider.web_search = ['web_search'];
+            }
+            if (Object.keys(byProvider).length > 0) {
+              availableToolsBlock =
+                `Available tools (via Erneste MCP — use \`search_tools\` with a specific tool name to inspect its schema, then \`execute\` to run it):\n\`\`\`json\n${JSON.stringify(byProvider, null, 2)}\n\`\`\``;
+            }
+          }
           const preamble = starting || handoff ? buildTurnOnePreamble(identity) : '';
           const priorTurns = starting && !handoff
             ? history
@@ -663,7 +718,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           const historyBlock = priorTurns
             ? `<conversation-history>\n${priorTurns}\n</conversation-history>`
             : '';
-          const prompt = [preamble, handoff?.content, historyBlock, content].filter(Boolean).join('\n\n');
+          const prompt = [preamble, availableToolsBlock, handoff?.content, historyBlock, content].filter(Boolean).join('\n\n');
           const harnessSession = active.id;
           for await (const event of adapter.sendPrompt(harnessSession, prompt)) {
             if (event.type === 'error') throw new Error(event.message);
@@ -726,6 +781,80 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     })
 
     // Tools (Remote MCPs, Plugins, Web Search, Audit Logs)
+    .get('/api/tools/catalog', async (c) => {
+      const remotes = db.select().from(schema.remoteMcps).all();
+      const pluginRows = db.select().from(schema.plugins).all();
+      const connectorRows = db.select().from(schema.connectors).all();
+      const hostTools = await Promise.resolve(runtime.pluginHost.tools()).catch(() => []);
+
+      const mcpSources = await Promise.all(
+        remotes.map(async (m) => {
+          const client = runtime.remoteMcpRegistry.servers.get(m.id);
+          const listed = client
+            ? await Promise.race([
+                Promise.resolve(client.tools()).catch(() => []),
+                new Promise<Array<{ name: string }>>((resolve) => setTimeout(() => resolve([]), 1500)),
+              ])
+            : [];
+          return {
+            id: m.id,
+            kind: 'mcp' as const,
+            name: m.name,
+            wildcard: `${m.name}.*`,
+            tools: listed.map((t) => t.name),
+          };
+        }),
+      );
+
+      const pluginSources = pluginRows.map((p) => {
+        const prefix = `${p.name}.`;
+        const matching = hostTools
+          .filter((t) => t.name === p.name || t.name.startsWith(prefix))
+          .map((t) => t.name);
+        return {
+          id: p.id,
+          kind: 'plugin' as const,
+          name: p.name,
+          wildcard: `${p.name}.*`,
+          tools: matching,
+        };
+      });
+
+      const connectorSources = connectorRows.map((conn) => {
+        let exposed: string[] = [];
+        try {
+          const parsed = JSON.parse(conn.exposedToolsJson || '[]');
+          if (Array.isArray(parsed)) {
+            exposed = parsed.map((item) =>
+              typeof item === 'string' ? item : String((item as { name?: unknown })?.name ?? ''),
+            ).filter(Boolean);
+          }
+        } catch {
+          exposed = [];
+        }
+        return {
+          id: conn.id,
+          kind: 'connector' as const,
+          name: conn.name,
+          wildcard: `${conn.name}.*`,
+          tools: exposed,
+        };
+      });
+
+      const sources = [
+        ...mcpSources,
+        ...pluginSources,
+        ...connectorSources,
+        {
+          id: 'web-search',
+          kind: 'web-search' as const,
+          name: 'Web Search',
+          wildcard: 'web_search',
+          tools: ['web_search'],
+        },
+      ];
+      return c.json({ sources });
+    })
     .get('/api/tools/remote-mcps', (c) =>
       c.json({
         remoteMcps: db.select().from(schema.remoteMcps).all().map(serializeRemoteMcp),
@@ -908,6 +1037,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         createdAt: new Date().toISOString(),
       };
       db.insert(schema.plugins).values(record).run();
+      runtime.syncToolsFromDb();
       return c.json({ plugin: record }, 201);
     })
     .delete('/api/tools/plugins/:id', (c) => {
@@ -962,6 +1092,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         ...(body.proxyRef !== undefined ? { proxyRef: body.proxyRef ? String(body.proxyRef) : null } : {}),
       };
       db.update(schema.plugins).set(updated).where(eq(schema.plugins.id, id)).run();
+      runtime.syncToolsFromDb();
       return c.json({ plugin: updated });
     })
 

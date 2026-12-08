@@ -80,6 +80,13 @@ export function SettingsModal({
   const [selectedHarness, setSelectedHarness] = useState<'antigravity' | 'opencode' | 'codex' | 'fx' | 'pi' | null>(null);
   const [addingHarness, setAddingHarness] = useState(false);
   const [importingOwui, setImportingOwui] = useState(false);
+  const [editingSearch, setEditingSearch] = useState<Item | null>(null);
+  const [editSearchEndpoint, setEditSearchEndpoint] = useState('');
+  const [editSearchToken, setEditSearchToken] = useState('');
+  const [editSearchProxyRef, setEditSearchProxyRef] = useState('');
+  const [editingPlugin, setEditingPlugin] = useState<Item | null>(null);
+  const [editPluginConfig, setEditPluginConfig] = useState('{}');
+  const [editPluginProxyRef, setEditPluginProxyRef] = useState('');
   const [addingMcp, setAddingMcp] = useState(false);
   const [serverProxyRef, setServerProxyRef] = useState('');
   const [editingMcp, setEditingMcp] = useState<Item | null>(null);
@@ -124,6 +131,7 @@ export function SettingsModal({
   const [signed, setSigned] = useState('');
   const [accountName, setAccountName] = useState('');
   const [savedAccountName, setSavedAccountName] = useState('');
+  const [accountImage, setAccountImage] = useState<string | null>(null);
   const [tokens, setTokens] = useState<Item[]>([]),
     [mcps, setMcps] = useState<Item[]>([]),
     [plugins, setPlugins] = useState<Item[]>([]),
@@ -144,7 +152,7 @@ export function SettingsModal({
     Array<{ id: string; name: string; source: string; pluginCount: number }>
   >([]);
   const [availablePlugins, setAvailablePlugins] = useState<
-    Array<{ id: string; name: string; description?: string }>
+    Array<{ id: string; name?: string; description?: string }>
   >([]);
   const [addingPlugin, setAddingPlugin] = useState(false);
   const [newPluginName, setNewPluginName] = useState('');
@@ -178,6 +186,7 @@ export function SettingsModal({
       setSigned(session?.user?.email || '');
       setAccountName(session.user.name);
       setSavedAccountName(session.user.name);
+      setAccountImage(session.user.image ?? null);
       setTokens(t.tokens);
       setMcps(m.remoteMcps);
       setPlugins(p.plugins);
@@ -373,10 +382,52 @@ export function SettingsModal({
               <TabsContent value="Account" className="space-y-2">
                 <h3>Profile</h3>
                 <div className="account-profile">
-                  <span className="account-avatar" aria-hidden="true">{(accountName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('') || '?').toUpperCase()}</span>
+                  <span className="account-avatar overflow-hidden" aria-hidden="true">
+                    {accountImage ? (
+                      <img src={accountImage} alt="" className="size-full object-cover" />
+                    ) : (
+                      (accountName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('') || '?').toUpperCase()
+                    )}
+                  </span>
                   <div><strong>{savedAccountName}</strong><small>{signed}</small></div>
                 </div>
+                <input
+                  id="account-avatar-upload"
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      const img = new Image();
+                      img.onload = () => {
+                        const max = 192;
+                        const scale = Math.min(1, max / Math.max(img.width, img.height));
+                        const canvas = document.createElement('canvas');
+                        canvas.width = Math.max(1, Math.round(img.width * scale));
+                        canvas.height = Math.max(1, Math.round(img.height * scale));
+                        const ctx = canvas.getContext('2d');
+                        ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+                        const dataUrl = canvas.toDataURL('image/webp', 0.85);
+                        void runAccountAction(() => ernesteApi.auth.updateUser({ image: dataUrl }));
+                      };
+                      if (typeof reader.result === 'string') img.src = reader.result;
+                    };
+                    reader.readAsDataURL(file);
+                  }}
+                />
                 <div className="account-action-rows">
+                  <button type="button" onClick={() => document.getElementById('account-avatar-upload')?.click()}>
+                    <span>Upload avatar</span><span aria-hidden="true">›</span>
+                  </button>
+                  {accountImage && (
+                    <button type="button" onClick={() => void runAccountAction(() => ernesteApi.auth.updateUser({ image: null }))}>
+                      <span>Remove avatar</span><span aria-hidden="true">›</span>
+                    </button>
+                  )}
                   <button type="button" onClick={() => {
                     const name = window.prompt('Enter a new display name', savedAccountName)?.trim();
                     if (name && name !== savedAccountName) void runAccountAction(() => ernesteApi.auth.updateUser(name));
@@ -866,72 +917,89 @@ export function SettingsModal({
                 )}
                 <div className="tools-section-heading"><h3>Web search</h3><button type="button" aria-label="Add web search provider" onClick={() => setAddingSearch(true)}><Plus size={18} /></button></div>
                 {providers.length === 0 && <p>No web search providers configured.</p>}
-                {providers.map((p) => (
-                  <div key={p.id}>
-                    <div className="settingrow">
-                      <span>{p.name}</span>
-                      <Button
-                        variant={p.active ? 'default' : 'secondary'}
-                        aria-pressed={!!p.active}
-                        disabled={p.active}
-                        onClick={() =>
-                          void run(() =>
-                            ernesteApi.webSearch.update(p.id, {
-                              active: true,
-                            }),
-                          )
-                        }
+                {providers.length > 0 && (
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3">
+                    {providers.map((p) => (
+                      <div
+                        className="group col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
+                        key={p.id}
                       >
-                        {p.active ? 'Active' : 'Activate'}
-                      </Button>
-                    </div>
-                    {p.kind === 'searxng' && (
-                      <Input
-                        aria-label={`${p.name} endpoint`}
-                        value={endpoints[p.id] ?? p.endpoint ?? ''}
-                        onChange={(e) =>
-                          setEndpoints((current) => ({
-                            ...current,
-                            [p.id]: e.target.value,
-                          }))
-                        }
-                      />
-                    )}
-                    {(p.kind === 'firecrawl' || p.kind === 'exa') && (
-                      <div className="search-token-field">
-                        <label>API token {p.hasToken && <small>(saved)</small>}
-                          <Input type="password" autoComplete="off" placeholder={p.hasToken ? 'Leave blank to keep current token' : 'Optional API token'} value={searchTokens[p.id] ?? ''} onChange={(event) => setSearchTokens((current) => ({ ...current, [p.id]: event.target.value }))} />
-                        </label>
-                        {p.hasToken && <Button variant="secondary" onClick={() => void run(() => ernesteApi.webSearch.update(p.id, { token: null }))}>Remove token</Button>}
-                      </div>
-                    )}
-                    <div className="my-2">
-                      <label className="text-xs">
-                        Use proxy
-                        {renderProxySelect(
-                          searchProxyRefs[p.id] ?? p.proxyRef ?? '',
-                          (val) => setSearchProxyRefs((current) => ({ ...current, [p.id]: val })),
-                          `${p.name} proxy`,
+                        {toggle(
+                          `Activate ${p.name}`,
+                          !!p.active,
+                          (active) => {
+                            if (active) {
+                              void run(() =>
+                                ernesteApi.webSearch.update(p.id, { active: true }),
+                              );
+                            }
+                          },
                         )}
-                      </label>
-                    </div>
-                    <Button
-                      variant="secondary"
-                      onClick={() =>
-                        void run(async () => {
-                          await ernesteApi.webSearch.update(p.id, {
-                            ...(p.kind === 'searxng' ? { endpoint: endpoints[p.id] ?? p.endpoint } : {}),
-                            proxyRef: (searchProxyRefs[p.id] ?? p.proxyRef ?? '') || null,
-                            ...(searchTokens[p.id]?.trim() ? { token: searchTokens[p.id].trim() } : {}),
-                          });
-                          setSearchTokens((current) => ({ ...current, [p.id]: '' }));
-                        })
-                      }
-                    >
-                      Save
-                    </Button>
+                        <span className="min-w-0">
+                          <span className="flex items-center gap-2">
+                            <span className="truncate">{p.name}</span>
+                            {p.active && (
+                              <Badge className="shrink-0 border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-400">
+                                Active
+                              </Badge>
+                            )}
+                            {p.hasToken && (
+                              <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
+                                Token saved
+                              </Badge>
+                            )}
+                          </span>
+                          <small className="block truncate text-[var(--muted-foreground)]">
+                            {p.kind === 'searxng' ? p.endpoint : p.kind}
+                          </small>
+                        </span>
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label={`Actions for ${p.name}`}
+                              className="m-0! flex size-8 items-center justify-center rounded-md border-0! bg-transparent! p-0! text-[var(--muted-foreground)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 hover:bg-white/5! hover:text-[var(--text)]!"
+                            >
+                              <MoreHorizontal size={16} />
+                            </button>
+                          </PopoverTrigger>
+                          <PopoverPortal>
+                            <PopoverContent
+                              className="session-action-menu z-[200]"
+                              side="bottom"
+                              align="end"
+                              sideOffset={4}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditSearchEndpoint(p.endpoint ?? '');
+                                  setEditSearchToken('');
+                                  setEditSearchProxyRef(p.proxyRef ?? '');
+                                  setEditingSearch(p);
+                                }}
+                              >
+                                Edit
+                              </button>
+                              {!p.active && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void run(() =>
+                                      ernesteApi.webSearch.update(p.id, { active: true }),
+                                    )
+                                  }
+                                >
+                                  Activate
+                                </button>
+                              )}
+                            </PopoverContent>
+                          </PopoverPortal>
+                        </Popover>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
 
                 <div className="tools-section-heading">
                   <h3>Plugins</h3>
@@ -1018,69 +1086,77 @@ export function SettingsModal({
                 )}
                 {plugins.length === 0 && <p>No plugins added.</p>}
                 {plugins.length > 0 && (
-                  <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-3">
-                    {plugins.map((pl) => {
-                      const configVal = configs[pl.id] ?? pl.configJson ?? '{}';
-                      return (
-                        <div
-                          className="col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
-                          key={pl.id}
-                        >
-                          {toggle(
-                            `Enable ${pl.name}`,
-                            !!pl.enabled,
-                            (enabled) =>
-                              void run(() =>
-                                ernesteApi.plugins.update(pl.id, { enabled }),
-                              ),
-                          )}
-                          <div className="min-w-0 space-y-1">
-                            <div className="truncate font-medium">{pl.name}</div>
-                            <Input
-                              aria-label={`${pl.name} config JSON`}
-                              className="h-7 font-mono text-xs"
-                              value={configVal}
-                              onChange={(e) =>
-                                setConfigs((current) => ({
-                                  ...current,
-                                  [pl.id]: e.target.value,
-                                }))
-                              }
-                            />
-                            <div className="pt-1">
-                              {renderProxySelect(
-                                pluginProxyRefs[pl.id] ?? pl.proxyRef ?? '',
-                                (val) => setPluginProxyRefs((current) => ({ ...current, [pl.id]: val })),
-                                `${pl.name} proxy`,
-                              )}
-                            </div>
-                          </div>
-                          <Button
-                            variant="secondary"
-                            className="w-full"
-                            onClick={() =>
-                              void run(() =>
-                                ernesteApi.plugins.update(pl.id, {
-                                  configJson: configVal,
-                                  proxyRef: (pluginProxyRefs[pl.id] ?? pl.proxyRef ?? '') || null,
-                                }),
-                              )
-                            }
-                          >
-                            Save
-                          </Button>
-                          <Button
-                            variant="secondary"
-                            className="w-full"
-                            onClick={() =>
-                              void run(() => ernesteApi.plugins.delete(pl.id))
-                            }
-                          >
-                            Delete
-                          </Button>
-                        </div>
-                      );
-                    })}
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3">
+                    {plugins.map((pl) => (
+                      <div
+                        className="group col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
+                        key={pl.id}
+                      >
+                        {toggle(
+                          `Enable ${pl.name}`,
+                          !!pl.enabled,
+                          (enabled) =>
+                            void run(() =>
+                              ernesteApi.plugins.update(pl.id, { enabled }),
+                            ),
+                        )}
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium">{pl.name}</span>
+                          <small className="block truncate font-mono text-[var(--muted-foreground)]">
+                            {pl.configJson && pl.configJson !== '{}' ? pl.configJson : 'Default config'}
+                          </small>
+                        </span>
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label={`Actions for ${pl.name}`}
+                              className="m-0! flex size-8 items-center justify-center rounded-md border-0! bg-transparent! p-0! text-[var(--muted-foreground)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 hover:bg-white/5! hover:text-[var(--text)]!"
+                            >
+                              <MoreHorizontal size={16} />
+                            </button>
+                          </PopoverTrigger>
+                          <PopoverPortal>
+                            <PopoverContent
+                              className="session-action-menu z-[200]"
+                              side="bottom"
+                              align="end"
+                              sideOffset={4}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditPluginConfig(pl.configJson ?? '{}');
+                                  setEditPluginProxyRef(pl.proxyRef ?? '');
+                                  setEditingPlugin(pl);
+                                }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void run(() =>
+                                    ernesteApi.plugins.update(pl.id, { enabled: !pl.enabled }),
+                                  )
+                                }
+                              >
+                                {pl.enabled ? 'Disable' : 'Enable'}
+                              </button>
+                              <button
+                                type="button"
+                                className="session-action-delete"
+                                onClick={() =>
+                                  void run(() => ernesteApi.plugins.delete(pl.id))
+                                }
+                              >
+                                Delete
+                              </button>
+                            </PopoverContent>
+                          </PopoverPortal>
+                        </Popover>
+                      </div>
+                    ))}
                   </div>
                 )}
 
@@ -1145,38 +1221,60 @@ export function SettingsModal({
                     No external plugin registries added.
                   </p>
                 ) : (
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3">
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3">
                     {registries.map((reg) => (
                       <div
-                        className="col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
+                        className="group col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
                         key={reg.id}
                       >
                         <span className="min-w-0">
-                          <span className="block truncate">
-                            {reg.name} <small>({reg.pluginCount} plugins)</small>
+                          <span className="flex items-center gap-2">
+                            <span className="truncate">{reg.name}</span>
+                            <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
+                              {reg.pluginCount} plugins
+                            </Badge>
                           </span>
                           <small className="block truncate text-[var(--muted-foreground)]">
                             {reg.source}
                           </small>
                         </span>
-                        <Button
-                          variant="secondary"
-                          className="w-full"
-                          onClick={() =>
-                            void run(() => ernesteApi.registries.sync(reg.id))
-                          }
-                        >
-                          Sync
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          className="w-full"
-                          onClick={() =>
-                            void run(() => ernesteApi.registries.delete(reg.id))
-                          }
-                        >
-                          Delete
-                        </Button>
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label={`Actions for ${reg.name}`}
+                              className="m-0! flex size-8 items-center justify-center rounded-md border-0! bg-transparent! p-0! text-[var(--muted-foreground)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 hover:bg-white/5! hover:text-[var(--text)]!"
+                            >
+                              <MoreHorizontal size={16} />
+                            </button>
+                          </PopoverTrigger>
+                          <PopoverPortal>
+                            <PopoverContent
+                              className="session-action-menu z-[200]"
+                              side="bottom"
+                              align="end"
+                              sideOffset={4}
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void run(() => ernesteApi.registries.sync(reg.id))
+                                }
+                              >
+                                Sync
+                              </button>
+                              <button
+                                type="button"
+                                className="session-action-delete"
+                                onClick={() =>
+                                  void run(() => ernesteApi.registries.delete(reg.id))
+                                }
+                              >
+                                Delete
+                              </button>
+                            </PopoverContent>
+                          </PopoverPortal>
+                        </Popover>
                       </div>
                     ))}
                   </div>
@@ -1887,6 +1985,119 @@ export function SettingsModal({
                 <div className="flex justify-end gap-2">
                   <Button type="button" variant="secondary" onClick={() => setGroupModal(null)}>Cancel</Button>
                   <Button type="submit">{groupModal?.mode === 'edit' ? 'Save changes' : 'Add group'}</Button>
+                </div>
+              </form>
+            </DialogContent>
+          </DialogPortal>
+        </Dialog>
+        <Dialog open={Boolean(editingSearch)} onOpenChange={(next) => { if (!next) setEditingSearch(null); }}>
+          <DialogPortal>
+            <DialogOverlay className="overlay nested-overlay" />
+            <DialogContent className="modal nested-dialog" aria-describedby={undefined}>
+              <div className="modalhead">
+                <DialogTitle>Edit {editingSearch?.name || 'web search provider'}</DialogTitle>
+                <DialogClose aria-label="Close">×</DialogClose>
+              </div>
+              <form
+                className="nested-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!editingSearch) return;
+                  const target = editingSearch;
+                  void run(async () => {
+                    await ernesteApi.webSearch.update(target.id, {
+                      ...(target.kind === 'searxng' ? { endpoint: editSearchEndpoint.trim() } : {}),
+                      proxyRef: editSearchProxyRef || null,
+                      ...(editSearchToken.trim() ? { token: editSearchToken.trim() } : {}),
+                    });
+                    setEditingSearch(null);
+                  });
+                }}
+              >
+                {editingSearch?.kind === 'searxng' && (
+                  <label>
+                    Endpoint URL
+                    <Input type="url" value={editSearchEndpoint} onChange={(e) => setEditSearchEndpoint(e.target.value)} required />
+                  </label>
+                )}
+                {(editingSearch?.kind === 'firecrawl' || editingSearch?.kind === 'exa') && (
+                  <div className="space-y-2">
+                    <label>
+                      API token {editingSearch.hasToken && <small>(saved)</small>}
+                      <Input
+                        type="password"
+                        autoComplete="off"
+                        placeholder={editingSearch.hasToken ? 'Leave blank to keep current token' : 'Optional API token'}
+                        value={editSearchToken}
+                        onChange={(e) => setEditSearchToken(e.target.value)}
+                      />
+                    </label>
+                    {editingSearch.hasToken && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() =>
+                          void run(async () => {
+                            await ernesteApi.webSearch.update(editingSearch.id, { token: null });
+                            setEditingSearch((prev) => (prev ? { ...prev, hasToken: false } : null));
+                          })
+                        }
+                      >
+                        Remove token
+                      </Button>
+                    )}
+                  </div>
+                )}
+                <label>
+                  Use proxy
+                  {renderProxySelect(editSearchProxyRef, setEditSearchProxyRef, 'Edit web search provider proxy')}
+                </label>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="secondary" onClick={() => setEditingSearch(null)}>Cancel</Button>
+                  <Button type="submit">Save changes</Button>
+                </div>
+              </form>
+            </DialogContent>
+          </DialogPortal>
+        </Dialog>
+        <Dialog open={Boolean(editingPlugin)} onOpenChange={(next) => { if (!next) setEditingPlugin(null); }}>
+          <DialogPortal>
+            <DialogOverlay className="overlay nested-overlay" />
+            <DialogContent className="modal nested-dialog" aria-describedby={undefined}>
+              <div className="modalhead">
+                <DialogTitle>Edit {editingPlugin?.name || 'plugin'}</DialogTitle>
+                <DialogClose aria-label="Close">×</DialogClose>
+              </div>
+              <form
+                className="nested-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!editingPlugin) return;
+                  const target = editingPlugin;
+                  void run(async () => {
+                    await ernesteApi.plugins.update(target.id, {
+                      configJson: editPluginConfig.trim() || '{}',
+                      proxyRef: editPluginProxyRef || null,
+                    });
+                    setEditingPlugin(null);
+                  });
+                }}
+              >
+                <label>
+                  Config JSON
+                  <Input
+                    className="font-mono text-xs"
+                    value={editPluginConfig}
+                    onChange={(e) => setEditPluginConfig(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Use proxy
+                  {renderProxySelect(editPluginProxyRef, setEditPluginProxyRef, 'Edit plugin proxy')}
+                </label>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="secondary" onClick={() => setEditingPlugin(null)}>Cancel</Button>
+                  <Button type="submit">Save changes</Button>
                 </div>
               </form>
             </DialogContent>

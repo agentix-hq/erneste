@@ -154,8 +154,12 @@ export const ernesteApi = {
       ),
     signOut: () =>
       readJson<{ success: boolean }>(rpc.api.auth['sign-out'].$post({ json: {} })),
-    updateUser: (name: string) =>
-      readJson<{ status: boolean }>(rpc.api.auth['update-user'].$post({ json: { name } })),
+    updateUser: (input: string | { name?: string; image?: string | null }) =>
+      readJson<{ status: boolean }>(
+        rpc.api.auth['update-user'].$post({
+          json: typeof input === 'string' ? { name: input } : input,
+        }),
+      ),
     deleteUser: () =>
       readJson<{ success: boolean }>(rpc.api.auth['delete-user'].$post({ json: {} })),
   },
@@ -215,6 +219,7 @@ export const ernesteApi = {
         param: idParam(id), json: { decision },
       })),
   },
+  toolCatalog: () => readSuccess(rpc.api.tools.catalog.$get()),
   remoteMcps: {
     list: () => readSuccess(rpc.api.tools['remote-mcps'].$get()),
     create: (json: RemoteMcpInput) => readSuccess(rpc.api.tools['remote-mcps'].$post({ json })),

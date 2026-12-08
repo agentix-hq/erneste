@@ -50,6 +50,7 @@ export function Sidebar({
   onSearch: () => void;
 }) {
   const [userName, setUserName] = useState('');
+  const [userImage, setUserImage] = useState<string | null>(null);
   const [visibleSessions, setVisibleSessions] = useState(6);
   const [collapsed, setCollapsed] = useState(
     () => localStorage.getItem('erneste:sidebar-collapsed') === '1',
@@ -76,10 +77,14 @@ export function Sidebar({
         .then((session) => {
           if (!controller.signal.aborted) {
             setUserName(session?.user?.name.trim() || '');
+            setUserImage(session?.user?.image ?? null);
           }
         })
         .catch(() => {
-          if (!controller.signal.aborted) setUserName('');
+          if (!controller.signal.aborted) {
+            setUserName('');
+            setUserImage(null);
+          }
         });
     }
 
@@ -339,7 +344,9 @@ export function Sidebar({
             title={userName || 'Operator'}
             onClick={onSettings}
           >
-            <span className="avatar">{initials}</span>
+            <span className="avatar overflow-hidden">
+              {userImage ? <img src={userImage} alt="" className="size-full object-cover" /> : initials}
+            </span>
           </button>
         ) : (
           <button
@@ -347,7 +354,9 @@ export function Sidebar({
             aria-label="Open settings"
             onClick={onSettings}
           >
-            <span className="avatar">{initials}</span>
+            <span className="avatar overflow-hidden">
+              {userImage ? <img src={userImage} alt="" className="size-full object-cover" /> : initials}
+            </span>
             <span>{userName || 'Operator'}</span>
           </button>
         )}
