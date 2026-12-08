@@ -62,7 +62,12 @@ export default function App() {
       setAgents(profiles.agents);
       setSessions(history.sessions);
       setSandboxes(instances.sandboxes);
-      setAgentId((id) => id || profiles.agents[0]?.id || '');
+      setAgentId((id) => {
+        if (id) return id;
+        const savedDefault = localStorage.getItem('erneste:default-agent');
+        const matched = savedDefault ? profiles.agents.find((a) => a.id === savedDefault) : undefined;
+        return matched?.id ?? profiles.agents[0]?.id ?? '';
+      });
       setOffline(false);
     } catch {
       setOffline(true);
@@ -187,6 +192,18 @@ export default function App() {
     });
     if (updateUrl) window.history.pushState(null, '', `/new?agent=${encodeURIComponent(resolvedProfile.name)}`);
   }
+
+  const initializedDefaultSession = useRef(false);
+
+  useEffect(() => {
+    if (initializedDefaultSession.current || agents.length === 0) return;
+    if (sessionId || draftSession || window.location.pathname === '/new') {
+      initializedDefaultSession.current = true;
+      return;
+    }
+    initializedDefaultSession.current = true;
+    createSession(undefined, false);
+  }, [agents, sessionId, draftSession]);
 
   useEffect(() => {
     function syncNewSessionFromUrl() {

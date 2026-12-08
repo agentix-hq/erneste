@@ -33,13 +33,19 @@ function ToolCalls({ json }: { json: string }) {
     </details>
   );
 }
-function WaitingMarker({ sending }: { sending: boolean }) {
+function WaitingMarker({ sending, startingSandbox }: { sending: boolean; startingSandbox?: boolean }) {
   return (
     <div className="tool-activity">
       <div className="tool-activity-item">
         <div className="flex items-center gap-2 py-1 text-sm text-[var(--muted-foreground)]">
           <Marker status="waiting" compact />
-          <span>{sending ? 'Sending...' : 'Waiting for output...'}</span>
+          <span>
+            {startingSandbox
+              ? 'Starting agent sandbox...'
+              : sending
+                ? 'Sending...'
+                : 'Waiting for output...'}
+          </span>
         </div>
       </div>
     </div>
@@ -105,6 +111,8 @@ export function ChatWorkspace({
       setSending(false);
     }
   }
+  const activeSandbox = sandboxes.find((s) => s.harness === session?.harness);
+  const startingSandbox = Boolean(activeSandbox && activeSandbox.status !== 'running');
   const isNewChat = Boolean(session && messages.length === 0 && approvals.length === 0);
   let lastAssistantIndex = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -243,7 +251,7 @@ export function ChatWorkspace({
                 index === messages.length - 1 &&
                 !m.content.trim() &&
                 !m.toolCallsJson ? (
-                  <WaitingMarker sending={sending} />
+                  <WaitingMarker sending={sending} startingSandbox={startingSandbox} />
                 ) : (
                   <Markdown text={m.content} />
                 )}
@@ -265,7 +273,7 @@ export function ChatWorkspace({
             ),
           )}
           {(sending || busy) && messages[messages.length - 1]?.role === 'user' && (
-            <WaitingMarker sending={sending} />
+            <WaitingMarker sending={sending} startingSandbox={startingSandbox} />
           )}
           {approvals.map((a) => (
             <ApprovalCard
