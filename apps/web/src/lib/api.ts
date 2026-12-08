@@ -48,7 +48,12 @@ export interface Approval {
 export interface Sandbox {
   harness: string;
   status: string;
+  authenticated?: boolean;
   authStatus?: string;
+  usageLimits?: {
+    summary?: string;
+    windows?: Array<{ label: string; usedPercent?: number; resetsAt?: string }>;
+  };
   added: boolean;
   models: Array<string | { id: string; name?: string }>;
 }
@@ -258,6 +263,8 @@ export const ernesteApi = {
       readSuccess(rpc.api.sandboxes[':harness'].stop.$post({ param: { harness } })),
     login: (harness: HarnessType, apiKey?: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].login.$post({ param: { harness }, json: { apiKey } })),
+    logout: (harness: HarnessType) =>
+      readSuccess(rpc.api.sandboxes[':harness'].logout.$post({ param: { harness } })),
     addFxProvider: (json: { name: string; baseUrl: string; apiKey?: string }) =>
       readSuccess(rpc.api.sandboxes.fx.providers.$post({ json })),
   },
