@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { UserRound, Palette, MessageSquare, Boxes, Wrench, Cable, Ellipsis, Plus, Link2, Unlink, Trash2 } from 'lucide-react';
+import { UserRound, Palette, MessageSquare, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal } from 'lucide-react';
 import { ernesteApi, rpc, type Agent, type Sandbox } from '../lib/api';
 import {
   Dialog,
@@ -14,6 +14,7 @@ import { Switch } from './ui/switch';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Badge } from './ui/badge';
+import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
 import { accountChangedEvent } from './Sidebar';
 import { ConnectHarnessModal } from './ConnectHarnessModal';
 import { OpenWebUiImportModal } from './OpenWebUiImportModal';
@@ -28,6 +29,7 @@ type Item = {
   active?: boolean;
   configJson?: string;
   endpoint?: string;
+  proxyRef?: string | null;
   kind?: string;
   hasToken?: boolean;
   status?: string;
@@ -79,7 +81,32 @@ export function SettingsModal({
   const [addingHarness, setAddingHarness] = useState(false);
   const [importingOwui, setImportingOwui] = useState(false);
   const [addingMcp, setAddingMcp] = useState(false);
+  const [serverProxyRef, setServerProxyRef] = useState('');
+  const [editingMcp, setEditingMcp] = useState<Item | null>(null);
+  const [editMcpName, setEditMcpName] = useState('');
+  const [editMcpUrl, setEditMcpUrl] = useState('');
+  const [editMcpProxyRef, setEditMcpProxyRef] = useState('');
   const [addingSearch, setAddingSearch] = useState(false);
+  const [searchProxyRef, setSearchProxyRef] = useState('');
+  const [searchProxyRefs, setSearchProxyRefs] = useState<Record<string, string>>({});
+  const [pluginProxyRefs, setPluginProxyRefs] = useState<Record<string, string>>({});
+  const [newPluginProxyRef, setNewPluginProxyRef] = useState('');
+  const [proxies, setProxies] = useState<
+    Array<{ id: string; name: string; url: string; enabled: boolean; hasAuth: boolean }>
+  >([]);
+  const [proxyGroups, setProxyGroups] = useState<
+    Array<{ id: string; name: string; strategy: 'failover' | 'round-robin'; proxyIds: string[]; enabled: boolean }>
+  >([]);
+  const [proxyTestStatus, setProxyTestStatus] = useState<Record<string, { ok: boolean; label: string }>>({});
+  const [proxyModal, setProxyModal] = useState<null | { mode: 'add' | 'edit'; id?: string }>(null);
+  const [proxyName, setProxyName] = useState('');
+  const [proxyUrl, setProxyUrl] = useState('');
+  const [proxyUser, setProxyUser] = useState('');
+  const [proxyPass, setProxyPass] = useState('');
+  const [groupModal, setGroupModal] = useState<null | { mode: 'add' | 'edit'; id?: string }>(null);
+  const [groupName, setGroupName] = useState('');
+  const [groupStrategy, setGroupStrategy] = useState<'failover' | 'round-robin'>('failover');
+  const [groupProxyIds, setGroupProxyIds] = useState<string[]>([]);
   const [searchName, setSearchName] = useState('');
   const [searchKind, setSearchKind] = useState('searxng');
   const [searchEndpoint, setSearchEndpoint] = useState('');
@@ -139,13 +166,14 @@ export function SettingsModal({
         window.location.reload();
         return;
       }
-      const [t, m, p, w, l, r] = await Promise.all([
+      const [t, m, p, w, l, r, px] = await Promise.all([
         ernesteApi.bearerTokens.list(),
         ernesteApi.remoteMcps.list(),
         ernesteApi.plugins.list(),
         ernesteApi.webSearch.list(),
         ernesteApi.auditLogs(),
         ernesteApi.registries.list(),
+        ernesteApi.proxies.list(),
       ]);
       setSigned(session?.user?.email || '');
       setAccountName(session.user.name);
@@ -157,6 +185,13 @@ export function SettingsModal({
       setProviders(w.providers);
       setLogs(l.logs);
       setRegistries(r.registries);
+      setProxies(px.proxies);
+      setProxyGroups(
+        px.groups.map((g) => ({
+          ...g,
+          strategy: g.strategy === 'round-robin' ? 'round-robin' : 'failover',
+        })),
+      );
     } catch (e) {
       onError(String(e));
     }
@@ -264,6 +299,29 @@ export function SettingsModal({
   );
   connectorUrl.protocol = connectorUrl.protocol === 'https:' ? 'wss:' : 'ws:';
   const command = `erneste-connector --url ${connectorUrl.href} --token ${pairingToken}`;
+  const renderProxySelect = (value: string, onChange: (next: string) => void, ariaLabel = 'Use proxy') => (
+    <select aria-label={ariaLabel} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">None (Direct)</option>
+      {proxies.length > 0 && (
+        <optgroup label="Proxies">
+          {proxies.map((px) => (
+            <option key={px.id} value={`proxy:${px.id}`}>
+              {px.name} ({px.url})
+            </option>
+          ))}
+        </optgroup>
+      )}
+      {proxyGroups.length > 0 && (
+        <optgroup label="Proxy Groups">
+          {proxyGroups.map((grp) => (
+            <option key={grp.id} value={`group:${grp.id}`}>
+              {grp.name} ({grp.strategy})
+            </option>
+          ))}
+        </optgroup>
+      )}
+    </select>
+  );
   return (
     <Dialog
       open
@@ -685,10 +743,10 @@ export function SettingsModal({
                 <div className="tools-section-heading"><h3>MCP servers</h3><button type="button" aria-label="Add MCP server" onClick={() => setAddingMcp(true)}><Plus size={18} /></button></div>
                 {mcps.length === 0 && <p>No MCP servers added.</p>}
                 {mcps.length > 0 && (
-                  <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-3">
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3">
                     {mcps.map((m) => (
                       <div
-                        className="col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
+                        className="group col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
                         key={m.id}
                       >
                         {toggle(
@@ -700,62 +758,108 @@ export function SettingsModal({
                             ),
                         )}
                         <span className="min-w-0">
-                          <span className="block truncate">
-                            {m.name}{' '}
-                            {m.oauthStatus && m.oauthStatus !== 'none' && (
-                              <small>({`OAuth: ${m.oauthStatus}`})</small>
+                          <span className="flex items-center gap-2">
+                            <span className="truncate">{m.name}</span>
+                            {(m.oauthStatus === 'pending' || m.oauthStatus === 'error') && (
+                              <Badge
+                                className="shrink-0 border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-300"
+                              >
+                                • Pending authentication
+                              </Badge>
+                            )}
+                            {m.oauthStatus === 'connected' && (
+                              <Badge
+                                className="shrink-0 border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-400"
+                              >
+                                Connected
+                              </Badge>
                             )}
                           </span>
                           <small className="block truncate text-[var(--muted-foreground)]">
                             {m.url}
                           </small>
                         </span>
-                        {m.oauthStatus === 'connected' ? (
-                          <Button
-                            variant="secondary"
-                            size="icon"
-                            aria-label={`Disconnect OAuth for ${m.name}`}
-                            title="Disconnect OAuth"
-                            onClick={() =>
-                              void run(() =>
-                                ernesteApi.remoteMcps.disconnectOAuth(m.id),
-                              )
-                            }
-                          >
-                            <Unlink size={15} />
-                          </Button>
-                        ) : (
-                          <Button
-                            variant="secondary"
-                            size="icon"
-                            aria-label={`Connect OAuth for ${m.name}`}
-                            title="Connect OAuth"
-                            onClick={() =>
-                              void run(async () => {
-                                const { authorizeUrl } =
-                                  await ernesteApi.remoteMcps.startOAuth(m.id);
-                                window.open(
-                                  authorizeUrl,
-                                  '_blank',
-                                  'noopener,noreferrer',
-                                );
-                              })
-                            }
-                          >
-                            <Link2 size={15} />
-                          </Button>
-                        )}
-                        <Button
-                          variant="secondary"
-                          size="icon"
-                          aria-label={`Delete ${m.name}`}
-                          title="Delete"
-                          onClick={() =>
-                            void run(() => ernesteApi.remoteMcps.delete(m.id))
-                          }
-                        >
-                          <Trash2 size={15} />
-                        </Button>
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label={`Actions for ${m.name}`}
+                              className="m-0! flex size-8 items-center justify-center rounded-md border-0! bg-transparent! p-0! text-[var(--muted-foreground)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 hover:bg-white/5! hover:text-[var(--text)]!"
+                            >
+                              <MoreHorizontal size={16} />
+                            </button>
+                          </PopoverTrigger>
+                          <PopoverPortal>
+                            <PopoverContent
+                              className="session-action-menu z-[200]"
+                              side="bottom"
+                              align="end"
+                              sideOffset={4}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditMcpName(m.name ?? '');
+                                  setEditMcpUrl(m.url ?? '');
+                                  setEditMcpProxyRef(m.proxyRef ?? '');
+                                  setEditingMcp(m);
+                                }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void run(() =>
+                                    ernesteApi.remoteMcps.update(m.id, {
+                                      enabled: !m.enabled,
+                                    }),
+                                  )
+                                }
+                              >
+                                {m.enabled ? 'Disable' : 'Enable'}
+                              </button>
+                              {m.oauthStatus === 'connected' ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void run(() =>
+                                      ernesteApi.remoteMcps.disconnectOAuth(m.id),
+                                    )
+                                  }
+                                >
+                                  Disconnect OAuth
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void run(async () => {
+                                      const { authorizeUrl } =
+                                        await ernesteApi.remoteMcps.startOAuth(m.id);
+                                      window.open(
+                                        authorizeUrl,
+                                        '_blank',
+                                        'noopener,noreferrer',
+                                      );
+                                    })
+                                  }
+                                >
+                                  Connect OAuth
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="session-action-delete"
+                                onClick={() =>
+                                  void run(() => ernesteApi.remoteMcps.delete(m.id))
+                                }
+                              >
+                                Delete
+                              </button>
+                            </PopoverContent>
+                          </PopoverPortal>
+                        </Popover>
                       </div>
                     ))}
                   </div>
@@ -801,12 +905,23 @@ export function SettingsModal({
                         {p.hasToken && <Button variant="secondary" onClick={() => void run(() => ernesteApi.webSearch.update(p.id, { token: null }))}>Remove token</Button>}
                       </div>
                     )}
+                    <div className="my-2">
+                      <label className="text-xs">
+                        Use proxy
+                        {renderProxySelect(
+                          searchProxyRefs[p.id] ?? p.proxyRef ?? '',
+                          (val) => setSearchProxyRefs((current) => ({ ...current, [p.id]: val })),
+                          `${p.name} proxy`,
+                        )}
+                      </label>
+                    </div>
                     <Button
                       variant="secondary"
                       onClick={() =>
                         void run(async () => {
                           await ernesteApi.webSearch.update(p.id, {
                             ...(p.kind === 'searxng' ? { endpoint: endpoints[p.id] ?? p.endpoint } : {}),
+                            proxyRef: (searchProxyRefs[p.id] ?? p.proxyRef ?? '') || null,
                             ...(searchTokens[p.id]?.trim() ? { token: searchTokens[p.id].trim() } : {}),
                           });
                           setSearchTokens((current) => ({ ...current, [p.id]: '' }));
@@ -866,6 +981,10 @@ export function SettingsModal({
                         onChange={(e) => setNewPluginConfig(e.target.value)}
                       />
                     </label>
+                    <label>
+                      Use proxy
+                      {renderProxySelect(newPluginProxyRef, setNewPluginProxyRef, 'New plugin proxy')}
+                    </label>
                     <div className="flex gap-2">
                       <Button
                         type="button"
@@ -875,10 +994,12 @@ export function SettingsModal({
                             await ernesteApi.plugins.create({
                               name: newPluginName.trim(),
                               configJson: newPluginConfig.trim() || '{}',
+                              proxyRef: newPluginProxyRef || null,
                               enabled: true,
                             });
                             setNewPluginName('');
                             setNewPluginConfig('{}');
+                            setNewPluginProxyRef('');
                             setAddingPlugin(false);
                           })
                         }
@@ -926,6 +1047,13 @@ export function SettingsModal({
                                 }))
                               }
                             />
+                            <div className="pt-1">
+                              {renderProxySelect(
+                                pluginProxyRefs[pl.id] ?? pl.proxyRef ?? '',
+                                (val) => setPluginProxyRefs((current) => ({ ...current, [pl.id]: val })),
+                                `${pl.name} proxy`,
+                              )}
+                            </div>
                           </div>
                           <Button
                             variant="secondary"
@@ -934,6 +1062,7 @@ export function SettingsModal({
                               void run(() =>
                                 ernesteApi.plugins.update(pl.id, {
                                   configJson: configVal,
+                                  proxyRef: (pluginProxyRefs[pl.id] ?? pl.proxyRef ?? '') || null,
                                 }),
                               )
                             }
@@ -1050,6 +1179,308 @@ export function SettingsModal({
                         </Button>
                       </div>
                     ))}
+                  </div>
+                )}
+
+                <div className="tools-section-heading">
+                  <h3>Tool Proxies</h3>
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <button type="button" aria-label="Add proxy or proxy group">
+                        <Plus size={18} />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverPortal>
+                      <PopoverContent
+                        className="session-action-menu z-[200]"
+                        side="bottom"
+                        align="end"
+                        sideOffset={4}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProxyName('');
+                            setProxyUrl('');
+                            setProxyUser('');
+                            setProxyPass('');
+                            setProxyModal({ mode: 'add' });
+                          }}
+                        >
+                          Add proxy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGroupName('');
+                            setGroupStrategy('failover');
+                            setGroupProxyIds([]);
+                            setGroupModal({ mode: 'add' });
+                          }}
+                        >
+                          Add proxy group
+                        </button>
+                      </PopoverContent>
+                    </PopoverPortal>
+                  </Popover>
+                </div>
+                {proxies.length === 0 && proxyGroups.length === 0 ? (
+                  <p className="text-xs text-[var(--muted-foreground)]">
+                    No tool proxies or proxy groups configured.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3">
+                    {proxies.map((px) => {
+                      const testInfo = proxyTestStatus[`proxy:${px.id}`];
+                      return (
+                        <div
+                          className="group col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
+                          key={px.id}
+                        >
+                          {toggle(
+                            `Enable ${px.name}`,
+                            !!px.enabled,
+                            (enabled) =>
+                              void run(() =>
+                                ernesteApi.proxies.update(px.id, { enabled }),
+                              ),
+                          )}
+                          <span className="min-w-0">
+                            <span className="flex items-center gap-2">
+                              <span className="truncate">{px.name}</span>
+                              {px.hasAuth && (
+                                <Badge className="shrink-0 px-1.5 py-0 text-[10px]">Auth</Badge>
+                              )}
+                              {testInfo && (
+                                <Badge
+                                  className={
+                                    'shrink-0 px-1.5 py-0 text-[10px] ' +
+                                    (testInfo.ok
+                                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                                      : 'border-red-500/40 bg-red-500/10 text-red-400')
+                                  }
+                                >
+                                  {testInfo.label}
+                                </Badge>
+                              )}
+                            </span>
+                            <small className="block truncate font-mono text-[var(--muted-foreground)]">
+                              {px.url}
+                            </small>
+                          </span>
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <button
+                                type="button"
+                                aria-label={`Actions for ${px.name}`}
+                                className="m-0! flex size-8 items-center justify-center rounded-md border-0! bg-transparent! p-0! text-[var(--muted-foreground)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 hover:bg-white/5! hover:text-[var(--text)]!"
+                              >
+                                <MoreHorizontal size={16} />
+                              </button>
+                            </PopoverTrigger>
+                            <PopoverPortal>
+                              <PopoverContent
+                                className="session-action-menu z-[200]"
+                                side="bottom"
+                                align="end"
+                                sideOffset={4}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setProxyTestStatus((s) => ({
+                                      ...s,
+                                      [`proxy:${px.id}`]: { ok: true, label: 'Testing...' },
+                                    }));
+                                    void ernesteApi.proxies
+                                      .test(px.id)
+                                      .then((res) => {
+                                        setProxyTestStatus((s) => ({
+                                          ...s,
+                                          [`proxy:${px.id}`]: res.ok
+                                            ? { ok: true, label: `OK · ${res.latencyMs}ms` }
+                                            : {
+                                                ok: false,
+                                                label:
+                                                  'error' in res && res.error
+                                                    ? `Failed: ${res.error}`
+                                                    : 'Failed',
+                                              },
+                                        }));
+                                      })
+                                      .catch((err) => {
+                                        setProxyTestStatus((s) => ({
+                                          ...s,
+                                          [`proxy:${px.id}`]: { ok: false, label: String(err) },
+                                        }));
+                                      });
+                                  }}
+                                >
+                                  Test
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setProxyName(px.name);
+                                    setProxyUrl(px.url);
+                                    setProxyUser('');
+                                    setProxyPass('');
+                                    setProxyModal({ mode: 'edit', id: px.id });
+                                  }}
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void run(() =>
+                                      ernesteApi.proxies.update(px.id, { enabled: !px.enabled }),
+                                    )
+                                  }
+                                >
+                                  {px.enabled ? 'Disable' : 'Enable'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="session-action-delete"
+                                  onClick={() =>
+                                    void run(() => ernesteApi.proxies.delete(px.id))
+                                  }
+                                >
+                                  Delete
+                                </button>
+                              </PopoverContent>
+                            </PopoverPortal>
+                          </Popover>
+                        </div>
+                      );
+                    })}
+                    {proxyGroups.map((grp) => {
+                      const testInfo = proxyTestStatus[`group:${grp.id}`];
+                      return (
+                        <div
+                          className="group col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
+                          key={grp.id}
+                        >
+                          {toggle(
+                            `Enable ${grp.name}`,
+                            !!grp.enabled,
+                            (enabled) =>
+                              void run(() =>
+                                ernesteApi.proxyGroups.update(grp.id, { enabled }),
+                              ),
+                          )}
+                          <span className="min-w-0">
+                            <span className="flex items-center gap-2">
+                              <span className="truncate">{grp.name}</span>
+                              <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
+                                Group · {grp.strategy}
+                              </Badge>
+                              {testInfo && (
+                                <Badge
+                                  className={
+                                    'shrink-0 px-1.5 py-0 text-[10px] ' +
+                                    (testInfo.ok
+                                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                                      : 'border-red-500/40 bg-red-500/10 text-red-400')
+                                  }
+                                >
+                                  {testInfo.label}
+                                </Badge>
+                              )}
+                            </span>
+                            <small className="block truncate text-[var(--muted-foreground)]">
+                              {grp.proxyIds.length} {grp.proxyIds.length === 1 ? 'proxy' : 'proxies'}
+                            </small>
+                          </span>
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <button
+                                type="button"
+                                aria-label={`Actions for ${grp.name}`}
+                                className="m-0! flex size-8 items-center justify-center rounded-md border-0! bg-transparent! p-0! text-[var(--muted-foreground)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 hover:bg-white/5! hover:text-[var(--text)]!"
+                              >
+                                <MoreHorizontal size={16} />
+                              </button>
+                            </PopoverTrigger>
+                            <PopoverPortal>
+                              <PopoverContent
+                                className="session-action-menu z-[200]"
+                                side="bottom"
+                                align="end"
+                                sideOffset={4}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setProxyTestStatus((s) => ({
+                                      ...s,
+                                      [`group:${grp.id}`]: { ok: true, label: 'Testing...' },
+                                    }));
+                                    void ernesteApi.proxyGroups
+                                      .test(grp.id)
+                                      .then((res) => {
+                                        const okCount = (res.results ?? []).filter((r: { ok: boolean }) => r.ok).length;
+                                        const total = (res.results ?? []).length;
+                                        setProxyTestStatus((s) => ({
+                                          ...s,
+                                          [`group:${grp.id}`]: res.ok
+                                            ? { ok: true, label: `${okCount}/${total} healthy` }
+                                            : {
+                                                ok: false,
+                                                label:
+                                                  'error' in res && res.error
+                                                    ? String(res.error)
+                                                    : `0/${total} healthy`,
+                                              },
+                                        }));
+                                      })
+                                      .catch((err) => {
+                                        setProxyTestStatus((s) => ({
+                                          ...s,
+                                          [`group:${grp.id}`]: { ok: false, label: String(err) },
+                                        }));
+                                      });
+                                  }}
+                                >
+                                  Test
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setGroupName(grp.name);
+                                    setGroupStrategy(grp.strategy);
+                                    setGroupProxyIds(grp.proxyIds);
+                                    setGroupModal({ mode: 'edit', id: grp.id });
+                                  }}
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void run(() =>
+                                      ernesteApi.proxyGroups.update(grp.id, { enabled: !grp.enabled }),
+                                    )
+                                  }
+                                >
+                                  {grp.enabled ? 'Disable' : 'Enable'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="session-action-delete"
+                                  onClick={() =>
+                                    void run(() => ernesteApi.proxyGroups.delete(grp.id))
+                                  }
+                                >
+                                  Delete
+                                </button>
+                              </PopoverContent>
+                            </PopoverPortal>
+                          </Popover>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </TabsContent>
@@ -1292,10 +1723,171 @@ export function SettingsModal({
             <DialogOverlay className="overlay nested-overlay" />
             <DialogContent className="modal nested-dialog" aria-describedby={undefined}>
               <div className="modalhead"><DialogTitle>Add MCP server</DialogTitle><DialogClose aria-label="Close">×</DialogClose></div>
-              <form className="nested-form" onSubmit={(event) => { event.preventDefault(); void run(async () => { await ernesteApi.remoteMcps.create({ name: serverName.trim(), url: url.trim() }); setServerName(''); setUrl(''); setAddingMcp(false); }); }}>
+              <form className="nested-form" onSubmit={(event) => { event.preventDefault(); void run(async () => { await ernesteApi.remoteMcps.create({ name: serverName.trim(), url: url.trim(), proxyRef: serverProxyRef || null }); setServerName(''); setUrl(''); setServerProxyRef(''); setAddingMcp(false); }); }}>
                 <label>Name<Input value={serverName} onChange={(event) => setServerName(event.target.value)} required /></label>
                 <label>Server URL<Input type="url" value={url} onChange={(event) => setUrl(event.target.value)} required /></label>
+                <label>Use proxy{renderProxySelect(serverProxyRef, setServerProxyRef, 'MCP server proxy')}</label>
                 <Button type="submit">Add server</Button>
+              </form>
+            </DialogContent>
+          </DialogPortal>
+        </Dialog>
+        <Dialog open={Boolean(editingMcp)} onOpenChange={(next) => { if (!next) setEditingMcp(null); }}>
+          <DialogPortal>
+            <DialogOverlay className="overlay nested-overlay" />
+            <DialogContent className="modal nested-dialog" aria-describedby={undefined}>
+              <div className="modalhead"><DialogTitle>Edit MCP server</DialogTitle><DialogClose aria-label="Close">×</DialogClose></div>
+              <form
+                className="nested-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!editingMcp) return;
+                  const targetId = editingMcp.id;
+                  void run(async () => {
+                    await ernesteApi.remoteMcps.update(targetId, {
+                      name: editMcpName.trim(),
+                      url: editMcpUrl.trim(),
+                      proxyRef: editMcpProxyRef || null,
+                    });
+                    setEditingMcp(null);
+                  });
+                }}
+              >
+                <label>Name<Input value={editMcpName} onChange={(event) => setEditMcpName(event.target.value)} required /></label>
+                <label>Server URL<Input type="url" value={editMcpUrl} onChange={(event) => setEditMcpUrl(event.target.value)} required /></label>
+                <label>Use proxy{renderProxySelect(editMcpProxyRef, setEditMcpProxyRef, 'Edit MCP server proxy')}</label>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="secondary" onClick={() => setEditingMcp(null)}>Cancel</Button>
+                  <Button type="submit">Save changes</Button>
+                </div>
+              </form>
+            </DialogContent>
+          </DialogPortal>
+        </Dialog>
+        <Dialog open={Boolean(proxyModal)} onOpenChange={(next) => { if (!next) setProxyModal(null); }}>
+          <DialogPortal>
+            <DialogOverlay className="overlay nested-overlay" />
+            <DialogContent className="modal nested-dialog" aria-describedby={undefined}>
+              <div className="modalhead">
+                <DialogTitle>{proxyModal?.mode === 'edit' ? 'Edit Tool Proxy' : 'Add Tool Proxy'}</DialogTitle>
+                <DialogClose aria-label="Close">×</DialogClose>
+              </div>
+              <form
+                className="nested-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!proxyModal) return;
+                  void run(async () => {
+                    if (proxyModal.mode === 'edit' && proxyModal.id) {
+                      await ernesteApi.proxies.update(proxyModal.id, {
+                        name: proxyName.trim(),
+                        url: proxyUrl.trim(),
+                        ...(proxyUser.trim() ? { username: proxyUser.trim() } : {}),
+                        ...(proxyPass ? { password: proxyPass } : {}),
+                      });
+                    } else {
+                      await ernesteApi.proxies.create({
+                        name: proxyName.trim(),
+                        url: proxyUrl.trim(),
+                        ...(proxyUser.trim() ? { username: proxyUser.trim() } : {}),
+                        ...(proxyPass ? { password: proxyPass } : {}),
+                      });
+                    }
+                    setProxyModal(null);
+                  });
+                }}
+              >
+                <label>Name<Input value={proxyName} onChange={(e) => setProxyName(e.target.value)} placeholder="Home SOCKS5" required /></label>
+                <label>
+                  Proxy URL
+                  <Input
+                    value={proxyUrl}
+                    onChange={(e) => setProxyUrl(e.target.value)}
+                    placeholder="http://, https://, socks5://, or socks5h://"
+                    required
+                  />
+                </label>
+                <label>Username (optional)<Input value={proxyUser} onChange={(e) => setProxyUser(e.target.value)} autoComplete="off" /></label>
+                <label>Password (optional)<Input type="password" value={proxyPass} onChange={(e) => setProxyPass(e.target.value)} autoComplete="off" /></label>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="secondary" onClick={() => setProxyModal(null)}>Cancel</Button>
+                  <Button type="submit">{proxyModal?.mode === 'edit' ? 'Save changes' : 'Add proxy'}</Button>
+                </div>
+              </form>
+            </DialogContent>
+          </DialogPortal>
+        </Dialog>
+        <Dialog open={Boolean(groupModal)} onOpenChange={(next) => { if (!next) setGroupModal(null); }}>
+          <DialogPortal>
+            <DialogOverlay className="overlay nested-overlay" />
+            <DialogContent className="modal nested-dialog" aria-describedby={undefined}>
+              <div className="modalhead">
+                <DialogTitle>{groupModal?.mode === 'edit' ? 'Edit Proxy Group' : 'Add Proxy Group'}</DialogTitle>
+                <DialogClose aria-label="Close">×</DialogClose>
+              </div>
+              <form
+                className="nested-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!groupModal) return;
+                  void run(async () => {
+                    if (groupModal.mode === 'edit' && groupModal.id) {
+                      await ernesteApi.proxyGroups.update(groupModal.id, {
+                        name: groupName.trim(),
+                        strategy: groupStrategy,
+                        proxyIds: groupProxyIds,
+                      });
+                    } else {
+                      await ernesteApi.proxyGroups.create({
+                        name: groupName.trim(),
+                        strategy: groupStrategy,
+                        proxyIds: groupProxyIds,
+                      });
+                    }
+                    setGroupModal(null);
+                  });
+                }}
+              >
+                <label>Name<Input value={groupName} onChange={(e) => setGroupName(e.target.value)} placeholder="EU Failover" required /></label>
+                <label>
+                  Strategy
+                  <select
+                    value={groupStrategy}
+                    onChange={(e) => setGroupStrategy(e.target.value === 'round-robin' ? 'round-robin' : 'failover')}
+                  >
+                    <option value="failover">Failover (ordered fallback)</option>
+                    <option value="round-robin">Round-robin (load balance)</option>
+                  </select>
+                </label>
+                <div className="space-y-1.5">
+                  <div className="text-xs text-[var(--muted)]">Member proxies ({groupProxyIds.length} selected)</div>
+                  <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--card)] p-2">
+                    {proxies.length === 0 ? (
+                      <p className="text-xs text-[var(--muted-foreground)]">Add at least one proxy first.</p>
+                    ) : (
+                      proxies.map((px) => (
+                        <label key={px.id} className="m-0! flex! cursor-pointer items-center! gap-2.5! rounded px-2 py-1 text-xs hover:bg-white/5">
+                          <input
+                            type="checkbox"
+                            className="m-0! size-4! shrink-0!"
+                            checked={groupProxyIds.includes(px.id)}
+                            onChange={(e) =>
+                              setGroupProxyIds((prev) =>
+                                e.target.checked ? [...prev, px.id] : prev.filter((id) => id !== px.id),
+                              )
+                            }
+                          />
+                          <span className="truncate text-[var(--text)]">{px.name}</span>
+                          <span className="truncate font-mono text-[11px] text-[var(--muted-foreground)]">{px.url}</span>
+                        </label>
+                      ))
+                    )}
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="secondary" onClick={() => setGroupModal(null)}>Cancel</Button>
+                  <Button type="submit">{groupModal?.mode === 'edit' ? 'Save changes' : 'Add group'}</Button>
+                </div>
               </form>
             </DialogContent>
           </DialogPortal>
@@ -1305,13 +1897,73 @@ export function SettingsModal({
             <DialogOverlay className="overlay nested-overlay" />
             <DialogContent className="modal nested-dialog" aria-describedby={undefined}>
               <div className="modalhead"><DialogTitle>Add web search provider</DialogTitle><DialogClose aria-label="Close">×</DialogClose></div>
-              <form className="nested-form" onSubmit={(event) => { event.preventDefault(); void run(async () => { await ernesteApi.webSearch.create({ name: searchName.trim(), kind: searchKind, ...(searchKind === 'searxng' ? { endpoint: searchEndpoint.trim() } : {}), ...(searchKind !== 'searxng' && searchToken.trim() ? { token: searchToken.trim() } : {}) }); setSearchName(''); setSearchEndpoint(''); setSearchToken(''); setAddingSearch(false); }); }}>
-                <label>Name<Input value={searchName} onChange={(event) => setSearchName(event.target.value)} required /></label>
-                <label>Provider type<select value={searchKind} onChange={(event) => setSearchKind(event.target.value)}><option value="searxng">SearXNG</option><option value="firecrawl">Firecrawl</option><option value="exa">Exa</option></select></label>
-                {searchKind === 'searxng' && <label>Endpoint URL<Input type="url" value={searchEndpoint} onChange={(event) => setSearchEndpoint(event.target.value)} required /></label>}
-                {searchKind !== 'searxng' && <label>API token (optional)<Input type="password" autoComplete="off" value={searchToken} onChange={(event) => setSearchToken(event.target.value)} /></label>}
-                <Button type="submit">Add provider</Button>
-              </form>
+              {(() => {
+                const defaultNameForKind = (kind: string) => {
+                  const base = kind === 'firecrawl' ? 'Firecrawl' : kind === 'exa' ? 'Exa' : '';
+                  if (!base) return '';
+                  const existing = new Set(providers.map((p) => (p.name ?? '').trim().toLowerCase()));
+                  if (!existing.has(base.toLowerCase())) return base;
+                  let n = 1;
+                  while (existing.has(`${base} (${n})`.toLowerCase())) n++;
+                  return `${base} (${n})`;
+                };
+                return (
+                  <form
+                    className="nested-form"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const resolvedName = searchName.trim() || defaultNameForKind(searchKind);
+                      if (!resolvedName) return;
+                      void run(async () => {
+                        await ernesteApi.webSearch.create({
+                          name: resolvedName,
+                          kind: searchKind,
+                          ...(searchKind === 'searxng' ? { endpoint: searchEndpoint.trim() } : {}),
+                          ...(searchKind !== 'searxng' && searchToken.trim() ? { token: searchToken.trim() } : {}),
+                          proxyRef: searchProxyRef || null,
+                        });
+                        setSearchName('');
+                        setSearchEndpoint('');
+                        setSearchToken('');
+                        setSearchProxyRef('');
+                        setAddingSearch(false);
+                      });
+                    }}
+                  >
+                    <label>
+                      Name
+                      <Input
+                        value={searchName}
+                        placeholder={searchKind === 'searxng' ? '' : defaultNameForKind(searchKind)}
+                        onChange={(event) => setSearchName(event.target.value)}
+                        required={searchKind === 'searxng'}
+                      />
+                    </label>
+                    <label>
+                      Provider type
+                      <select
+                        value={searchKind}
+                        onChange={(event) => {
+                          const nextKind = event.target.value;
+                          const prevAuto = defaultNameForKind(searchKind);
+                          setSearchKind(nextKind);
+                          if (!searchName.trim() || searchName === prevAuto) {
+                            setSearchName(defaultNameForKind(nextKind));
+                          }
+                        }}
+                      >
+                        <option value="searxng">SearXNG</option>
+                        <option value="firecrawl">Firecrawl</option>
+                        <option value="exa">Exa</option>
+                      </select>
+                    </label>
+                    {searchKind === 'searxng' && <label>Endpoint URL<Input type="url" value={searchEndpoint} onChange={(event) => setSearchEndpoint(event.target.value)} required /></label>}
+                    {searchKind !== 'searxng' && <label>API token (optional)<Input type="password" autoComplete="off" value={searchToken} onChange={(event) => setSearchToken(event.target.value)} /></label>}
+                    <label>Use proxy{renderProxySelect(searchProxyRef, setSearchProxyRef, 'New web search provider proxy')}</label>
+                    <Button type="submit">Add provider</Button>
+                  </form>
+                );
+              })()}
             </DialogContent>
           </DialogPortal>
         </Dialog>

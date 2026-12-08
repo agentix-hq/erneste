@@ -110,7 +110,7 @@ type AgentInput = Partial<Omit<Agent, 'id'>>;
 type SessionInput = Partial<
   Pick<Session, 'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier'>
 >;
-type RemoteMcpInput = Partial<Pick<typeof Schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled'>>;
+type RemoteMcpInput = Partial<Pick<typeof Schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>>;
 type ApprovalDecision = 'approved_once' | 'approved_session' | 'denied';
 
 const idParam = (id: string) => ({ id: encodeURIComponent(id) });
@@ -229,12 +229,33 @@ export const ernesteApi = {
   },
   plugins: {
     list: () => readSuccess(rpc.api.tools.plugins.$get()),
-    create: (json: { name: string; configJson?: string; enabled?: boolean }) =>
+    create: (json: { name: string; configJson?: string; enabled?: boolean; proxyRef?: string | null }) =>
       readSuccess(rpc.api.tools.plugins.$post({ json })),
-    update: (id: string, json: Partial<Pick<Plugin, 'enabled' | 'configJson'>>) =>
+    update: (id: string, json: Partial<Pick<Plugin, 'enabled' | 'configJson' | 'proxyRef'>>) =>
       readSuccess(rpc.api.tools.plugins[':id'].$patch({ param: idParam(id), json })),
     delete: (id: string) =>
       readSuccess(rpc.api.tools.plugins[':id'].$delete({ param: idParam(id) })),
+  },
+  proxies: {
+    list: () => readSuccess(rpc.api.tools.proxies.$get()),
+    create: (json: { name: string; url: string; username?: string; password?: string; enabled?: boolean }) =>
+      readSuccess(rpc.api.tools.proxies.$post({ json })),
+    update: (id: string, json: { name?: string; url?: string; username?: string | null; password?: string | null; enabled?: boolean }) =>
+      readSuccess(rpc.api.tools.proxies[':id'].$patch({ param: idParam(id), json })),
+    delete: (id: string) =>
+      readSuccess(rpc.api.tools.proxies[':id'].$delete({ param: idParam(id) })),
+    test: (id: string) =>
+      readSuccess(rpc.api.tools.proxies[':id'].test.$post({ param: idParam(id) })),
+  },
+  proxyGroups: {
+    create: (json: { name: string; strategy?: 'failover' | 'round-robin'; proxyIds?: string[]; enabled?: boolean }) =>
+      readSuccess(rpc.api.tools['proxy-groups'].$post({ json })),
+    update: (id: string, json: { name?: string; strategy?: 'failover' | 'round-robin'; proxyIds?: string[]; enabled?: boolean }) =>
+      readSuccess(rpc.api.tools['proxy-groups'][':id'].$patch({ param: idParam(id), json })),
+    delete: (id: string) =>
+      readSuccess(rpc.api.tools['proxy-groups'][':id'].$delete({ param: idParam(id) })),
+    test: (id: string) =>
+      readSuccess(rpc.api.tools['proxy-groups'][':id'].test.$post({ param: idParam(id) })),
   },
   registries: {
     list: () => readSuccess(rpc.api.tools.registries.$get()),
@@ -247,8 +268,8 @@ export const ernesteApi = {
   },
   webSearch: {
     list: () => readSuccess(rpc.api.tools['web-search'].$get()),
-    create: (json: { name: string; kind: string; endpoint?: string; token?: string }) => readSuccess(rpc.api.tools['web-search'].$post({ json })),
-    update: (id: string, json: Partial<Pick<WebSearchProvider, 'active' | 'endpoint'>> & { token?: string | null }) =>
+    create: (json: { name: string; kind: string; endpoint?: string; token?: string; proxyRef?: string | null }) => readSuccess(rpc.api.tools['web-search'].$post({ json })),
+    update: (id: string, json: Partial<Pick<WebSearchProvider, 'active' | 'endpoint' | 'proxyRef'>> & { token?: string | null }) =>
       readSuccess(rpc.api.tools['web-search'][':id'].$patch({ param: idParam(id), json })),
   },
   auditLogs: () => readSuccess(rpc.api['audit-logs'].$get()),
