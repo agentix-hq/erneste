@@ -1,82 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, ChevronDown, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Paperclip } from 'lucide-react';
 import { ernesteApi, type Agent, type Approval, type Message, type Sandbox, type Session } from '../lib/api';
 import { ScrollArea } from './ui/scroll-area';
 import { ApprovalCard } from './ApprovalCard';
 import { ComposerPicker } from './ComposerPicker';
+import { Marker } from './ui/marker';
 import { HatIcon } from './HatIcon';
 import { SessionActions } from './SessionActions';
-
-function inline(text: string): ReactNode[] {
-  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) =>
-    part.startsWith('**') && part.endsWith('**') ? (
-      <strong key={i}>{part.slice(2, -2)}</strong>
-    ) : part.startsWith('`') && part.endsWith('`') ? (
-      <code
-        key={i}
-        className="rounded bg-[var(--card)] px-1 py-0.5 font-mono text-sm"
-      >
-        {part.slice(1, -1)}
-      </code>
-    ) : (
-      part
-    ),
-  );
-}
-function Markdown({ text }: { text: string }) {
-  const lines = text.split('\n');
-  const blocks: ReactNode[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.startsWith('```')) {
-      const code: string[] = [];
-      while (++i < lines.length && !lines[i].startsWith('```'))
-        code.push(lines[i]);
-      blocks.push(
-        <pre
-          key={i}
-          className="overflow-x-auto rounded-lg border border-[var(--border)] bg-[#141413] p-3 font-mono text-xs"
-        >
-          <code>{code.join('\n')}</code>
-        </pre>,
-      );
-    } else if (/^\s*(?:[-*+] |\d+\. )/.test(line)) {
-      const ordered = /^\s*\d+\. /.test(line);
-      const marker = ordered ? /^\s*\d+\. / : /^\s*[-*+] /;
-      const List = ordered ? 'ol' : 'ul';
-      const items = [line.replace(marker, '')];
-      while (i + 1 < lines.length && marker.test(lines[i + 1])) {
-        items.push(lines[++i].replace(marker, ''));
-      }
-      blocks.push(
-        <List
-          key={i}
-          className={
-            ordered ? 'list-decimal space-y-1 pl-5' : 'list-disc space-y-1 pl-5'
-          }
-        >
-          {items.map((item, index) => (
-            <li key={index}>{inline(item)}</li>
-          ))}
-        </List>,
-      );
-    } else if (/^#{1,6} /.test(line)) {
-      const level = line.match(/^#+/)![0].length;
-      const content = inline(line.slice(level + 1));
-      blocks.push(
-        <div
-          key={i}
-          role="heading"
-          aria-level={level}
-          className="mt-3 font-semibold text-[var(--text)]"
-        >
-          {content}
-        </div>,
-      );
-    } else if (line.trim()) blocks.push(<p key={i}>{inline(line)}</p>);
-  }
-  return <div className="space-y-2 leading-7 text-[var(--text)]">{blocks}</div>;
-}
+import { MarkdownRenderer as Markdown } from './MarkdownRenderer';
 function ToolCalls({ json }: { json: string }) {
   let calls: unknown[];
   try {
@@ -100,6 +31,18 @@ function ToolCalls({ json }: { json: string }) {
         );
       })}
     </details>
+  );
+}
+function WaitingMarker({ sending }: { sending: boolean }) {
+  return (
+    <div className="tool-activity">
+      <div className="tool-activity-item">
+        <div className="flex items-center gap-2 py-1 text-sm text-[var(--muted-foreground)]">
+          <Marker status="waiting" compact />
+          <span>{sending ? 'Sending...' : 'Waiting for output...'}</span>
+        </div>
+      </div>
+    </div>
   );
 }
 export function ChatWorkspace({
@@ -163,6 +106,13 @@ export function ChatWorkspace({
     }
   }
   const isNewChat = Boolean(session && messages.length === 0 && approvals.length === 0);
+  let lastAssistantIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'assistant') {
+      lastAssistantIndex = i;
+      break;
+    }
+  }
   const composer = session && (
     <div className="message-composer">
       <textarea
@@ -263,13 +213,17 @@ export function ChatWorkspace({
       ) : <>
       <ScrollArea className="min-h-0 flex-1 overflow-hidden">
         <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6 px-6 py-6">
-          {messages.map((m) =>
+          {messages.map((m, index) =>
             m.role === 'user' ? (
-              <div
-                key={m.id}
-                className="ml-auto max-w-[70%] whitespace-pre-wrap break-words rounded-2xl border border-[var(--border)] bg-[var(--card)] px-4 py-3"
-              >
-                {m.content}
+              <div key={m.id} className="group ml-auto flex max-w-[70%] flex-col items-end">
+                <div className="w-full whitespace-pre-wrap break-words rounded-2xl border border-[var(--border)] bg-[var(--card)] px-4 py-3">
+                  {m.content}
+                </div>
+                <div className="message-actions justify-end opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+                  <time dateTime={m.createdAt}>{new Date(m.createdAt).toLocaleString()}</time>
+                  <button type="button" aria-label="Copy message" title="Copy message" onClick={() => void navigator.clipboard.writeText(m.content).catch((error) => onError(String(error)))}><Copy size={15} /></button>
+                  <button type="button" aria-label="Fork at this message" title="Fork at this message" disabled={busy} onClick={() => onForkMessage(m.id)}><GitFork size={15} /></button>
+                </div>
               </div>
             ) : m.role === 'system' ? (
               <div
@@ -279,16 +233,39 @@ export function ChatWorkspace({
                 {m.content}
               </div>
             ) : (
-              <div key={m.id}>
+              <div key={m.id} className="group">
+                <div className="mb-2 flex items-center gap-2 text-sm font-medium text-[var(--text)]">
+                  <HatIcon size={22} color={agent?.hatColor} glyph={agent?.hatGlyph} />
+                  <span>{agent?.name || 'Erneste'}</span>
+                </div>
                 {m.toolCallsJson && <ToolCalls json={m.toolCallsJson} />}
-                <Markdown text={m.content} />
-                <div className="message-actions">
+                {(sending || busy) &&
+                index === messages.length - 1 &&
+                !m.content.trim() &&
+                !m.toolCallsJson ? (
+                  <WaitingMarker sending={sending} />
+                ) : (
+                  <Markdown text={m.content} />
+                )}
+                <div
+                  className={
+                    'message-actions transition-opacity duration-150 ' +
+                    (busy && index === messages.length - 1
+                      ? 'pointer-events-none opacity-0'
+                      : index === lastAssistantIndex
+                        ? 'opacity-100'
+                        : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')
+                  }
+                >
                   <button type="button" aria-label="Copy output" title="Copy output" onClick={() => void navigator.clipboard.writeText(m.content).catch((error) => onError(String(error)))}><Copy size={15} /></button>
                   <button type="button" aria-label="Fork at this message" title="Fork at this message" disabled={busy} onClick={() => onForkMessage(m.id)}><GitFork size={15} /></button>
                   <time dateTime={m.createdAt}>{new Date(m.createdAt).toLocaleString()}</time>
                 </div>
               </div>
             ),
+          )}
+          {(sending || busy) && messages[messages.length - 1]?.role === 'user' && (
+            <WaitingMarker sending={sending} />
           )}
           {approvals.map((a) => (
             <ApprovalCard

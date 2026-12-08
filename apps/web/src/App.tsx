@@ -164,20 +164,28 @@ export default function App() {
     (item) => item.id === (session?.agentProfileId ?? agentId),
   );
 
-  function createSession(profile = agent, updateUrl = true) {
-    if (!profile) {
+  function createSession(profile?: Agent, updateUrl = true) {
+    const savedAgentId = localStorage.getItem('erneste:default-agent');
+    const resolvedProfile =
+      profile ??
+      (savedAgentId ? agents.find((a) => a.id === savedAgentId) : undefined) ??
+      agent;
+    if (!resolvedProfile) {
       setNotice('Create an Agent Profile first.');
       return;
     }
+    const savedHarness = localStorage.getItem('erneste:default-harness');
+    const savedModel = localStorage.getItem('erneste:default-model');
     selectSession('');
-    setAgentId(profile.id);
+    setAgentId(resolvedProfile.id);
     setDraftSession({
-      id: '', agentProfileId: profile.id, title: 'New Session',
-      harness: profile.defaultHarness, model: profile.defaultModel,
-      thinkingLevel: 'Low', contextTier: profile.contextTier,
+      id: '', agentProfileId: resolvedProfile.id, title: 'New Session',
+      harness: savedHarness || resolvedProfile.defaultHarness,
+      model: savedModel || resolvedProfile.defaultModel,
+      thinkingLevel: 'Low', contextTier: resolvedProfile.contextTier,
       createdAt: '', updatedAt: '',
     });
-    if (updateUrl) window.history.pushState(null, '', `/new?agent=${encodeURIComponent(profile.name)}`);
+    if (updateUrl) window.history.pushState(null, '', `/new?agent=${encodeURIComponent(resolvedProfile.name)}`);
   }
 
   useEffect(() => {
@@ -366,6 +374,11 @@ export default function App() {
       <Sidebar
         agents={agents}
         sessions={sessions}
+        sessionStatuses={
+          sessionId && Boolean(turn)
+            ? { [sessionId]: 'streaming' }
+            : undefined
+        }
         agentId={showAgents || sessionId ? '' : (agent?.id ?? agentId)}
         sessionId={showAgents ? '' : sessionId}
         onAgent={(id) => {

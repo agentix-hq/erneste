@@ -3,6 +3,7 @@ import { Plus, Search, MoreHorizontal, ChevronRight } from 'lucide-react';
 import { HatIcon } from './HatIcon';
 import { SessionActions } from './SessionActions';
 import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
+import { Marker, type MarkerStatus } from './ui/marker';
 import { ernesteApi, type Agent, type Session } from '../lib/api';
 
 export const accountChangedEvent = 'erneste:account-changed';
@@ -10,6 +11,7 @@ export const accountChangedEvent = 'erneste:account-changed';
 export function Sidebar({
   agents,
   sessions,
+  sessionStatuses,
   agentId,
   sessionId,
   onAgent,
@@ -29,6 +31,7 @@ export function Sidebar({
 }: {
   agents: Agent[];
   sessions: Session[];
+  sessionStatuses?: Record<string, MarkerStatus>;
   agentId: string;
   sessionId: string;
   onAgent: (id: string) => void;
@@ -167,7 +170,21 @@ export function Sidebar({
                       aria-current={sessionId === s.id || undefined}
                       onClick={() => onSession(s.id)}
                     >
-                      {s.title}
+                      <Marker
+                        compact
+                        status={sessionStatuses?.[s.id] ?? 'idle'}
+                        title={
+                          sessionStatuses?.[s.id] === 'waiting'
+                            ? 'Waiting to send...'
+                            : sessionStatuses?.[s.id] === 'streaming'
+                              ? 'Streaming...'
+                              : sessionStatuses?.[s.id] === 'error'
+                                ? 'Error'
+                                : 'Ready'
+                        }
+                        className="mr-2"
+                      />
+                      <span className="truncate">{s.title}</span>
                     </button>
                     <SessionActions session={s} onRename={onRename} onFork={onFork} onDelete={onDelete} />
                   </div>
