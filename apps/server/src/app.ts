@@ -17,7 +17,7 @@ function hashToken(raw: string): string {
 }
 
 const validHarness = (value: unknown): value is Harness =>
-  value === 'opencode' || value === 'antigravity' || value === 'codex' || value === 'fx';
+  value === 'opencode' || value === 'antigravity' || value === 'codex' || value === 'fx' || value === 'pi';
 const validTier = (value: unknown): value is ContextTier =>
   value === 'compact' || value === 'standard' || value === 'full';
 
@@ -566,9 +566,22 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         content,
         createdAt: now,
       };
+      const shouldAutoTitle = !session.title || session.title.trim() === '' || session.title === 'New Session';
+      const autoTitle = shouldAutoTitle
+        ? (() => {
+            const clean = content.replace(/\s+/g, ' ').trim();
+            if (clean.length <= 48) return clean || 'New Session';
+            const cut = clean.slice(0, 48);
+            const lastSpace = cut.lastIndexOf(' ');
+            return `${(lastSpace > 20 ? cut.slice(0, lastSpace) : cut).trim()}…`;
+          })()
+        : session.title;
       db.transaction((tx) => {
         tx.insert(schema.messages).values(userMsg).run();
-        tx.update(schema.chatSessions).set({ updatedAt: now }).where(eq(schema.chatSessions.id, id)).run();
+        tx.update(schema.chatSessions)
+          .set(shouldAutoTitle ? { title: autoTitle, updatedAt: now } : { updatedAt: now })
+          .where(eq(schema.chatSessions.id, id))
+          .run();
       });
 
       const profile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, session.agentProfileId)).get();
@@ -591,15 +604,55 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           const starting = !active || active.harness !== session.harness;
           if (!active || starting) {
             const workspace = runtime.getAgentWorkspaceDir(session.agentProfileId);
-            active = { harness: session.harness, id: await adapter.startSession(workspace) };
+            let mcpToken = runtime.sandboxMcpTokens.get(session.agentProfileId);
+            if (!mcpToken) {
+              mcpToken = `erneste_sandbox_${crypto.randomUUID().replace(/-/g, '')}`;
+              db.insert(schema.bearerTokens).values({
+                id: `tok-${crypto.randomUUID().slice(0, 8)}`,
+                label: `sandbox-mcp:${session.agentProfileId}`,
+                tokenPrefix: mcpToken.slice(0, 12),
+                tokenHash: hashToken(mcpToken),
+                agentProfileId: session.agentProfileId,
+                createdAt: new Date().toISOString(),
+              }).run();
+              runtime.sandboxMcpTokens.set(session.agentProfileId, mcpToken);
+            }
+            const mcpServers = [{
+              name: 'erneste',
+              type: 'http' as const,
+              url: runtime.sandboxMcpUrl,
+              headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
+            }];
+            const harnessSessionId = await adapter.startSession(workspace, mcpServers);
+            active = { harness: session.harness, id: harnessSessionId };
             runtime.harnessSessions.set(id, active);
           }
+          if (session.model && active.model !== session.model) {
+            await adapter.setModel?.(active.id, session.model);
+            active.model = session.model;
+          }
           const preamble = starting || handoff ? buildTurnOnePreamble(identity) : '';
-          const prompt = [preamble, handoff?.content, content].filter(Boolean).join('\n\n');
+          const priorTurns = starting && !handoff
+            ? history
+                .slice(0, -1)
+                .filter((m) => m.role === 'user' || m.role === 'assistant')
+                .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
+                .join('\n\n')
+            : '';
+          const historyBlock = priorTurns
+            ? `<conversation-history>\n${priorTurns}\n</conversation-history>`
+            : '';
+          const prompt = [preamble, handoff?.content, historyBlock, content].filter(Boolean).join('\n\n');
           const harnessSession = active.id;
           for await (const event of adapter.sendPrompt(harnessSession, prompt)) {
             if (event.type === 'error') throw new Error(event.message);
             if (event.type === 'text_delta') replyText += event.text;
+            if (event.type === 'session_title') {
+              db.update(schema.chatSessions)
+                .set({ title: event.title, updatedAt: new Date().toISOString() })
+                .where(eq(schema.chatSessions.id, id))
+                .run();
+            }
             if (event.type !== 'done') await stream.writeSSE({ event: event.type, data: JSON.stringify(event.type === 'text_delta' ? { delta: event.text } : event) });
           }
           const assistantMsg = { id: `msg-${crypto.randomUUID()}`, sessionId: id, role: 'assistant', content: replyText, createdAt: new Date().toISOString() };
@@ -934,7 +987,18 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           const models = status === 'running' && adapter
             ? await adapter.listModels().catch(() => [])
             : [];
-          return { harness, status, models, added: added.includes(harness as Harness) };
+          const authInfo = status === 'running'
+            ? await runtime.harnessAuth.checkStatus(harness as Harness).catch(() => null)
+            : null;
+          return {
+            harness,
+            status,
+            models,
+            added: added.includes(harness as Harness),
+            authenticated: authInfo?.authenticated ?? false,
+            authStatus: authInfo?.authStatus ?? (status === 'running' ? 'Login status unavailable' : 'Sandbox stopped'),
+            usageLimits: authInfo?.usageLimits,
+          };
         }),
       );
       return c.json({ sandboxes });
@@ -960,10 +1024,20 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
       const body = await c.req.json().catch(() => ({})); const result = await runtime.harnessAuth.login(harness, body.apiKey); addHarness(harness); return c.json({ harness, ...result });
     })
+    .post('/api/sandboxes/:harness/logout', async (c) => {
+      const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
+      const result = await runtime.harnessAuth.logout(harness);
+      return c.json({ harness, ...result });
+    })
 
     // External MCP Gateway Bearer Tokens
     .get('/api/settings/tokens', (c) => {
-      const tokens = db.select().from(schema.bearerTokens).all().map(({ tokenHash: _, ...rest }) => rest);
+      const tokens = db
+        .select()
+        .from(schema.bearerTokens)
+        .all()
+        .filter((token) => !token.label.startsWith('sandbox-mcp:'))
+        .map(({ tokenHash: _, ...rest }) => rest);
       return c.json({ tokens });
     })
 

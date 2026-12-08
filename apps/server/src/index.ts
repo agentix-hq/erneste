@@ -22,6 +22,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 
 export default {
   port,
+  idleTimeout: 255,
   fetch(request: Request, server: { upgrade(request: Request): boolean }) {
     if (new URL(request.url).pathname === '/api/connector/ws') {
       if (server.upgrade(request)) return undefined;

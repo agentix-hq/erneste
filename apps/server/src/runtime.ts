@@ -3,7 +3,13 @@ import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { createRemoteMcpTokenProvider, getOAuthSecretKey } from './oauth-store';
 import { decryptSecret } from '@erneste/mcp-gateway';
-import { createDefaultRegistry, type HarnessAdapterRegistry } from '@erneste/acp-bridge';
+import {
+  CodexAdapter,
+  createDefaultRegistry,
+  DockerExecAcpTransport,
+  PiAdapter,
+  type HarnessAdapterRegistry,
+} from '@erneste/acp-bridge';
 import { ConnectorHub } from '@erneste/connector';
 import {
   ApprovalManager,
@@ -225,10 +231,32 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   syncToolsFromDb();
 
   const proxyUrl = process.env.ERNESTE_PROXY_URL ?? 'http://host.docker.internal:8080';
-  const mcpUrl = process.env.ERNESTE_MCP_URL ?? `http://127.0.0.1:${process.env.PORT ?? 3001}/api/mcp`;
-  const gatewayUrl = new URL(mcpUrl);
+  const serverPort = Number(process.env.PORT ?? 3001);
+  const mcpUrl = process.env.ERNESTE_MCP_URL ?? `http://127.0.0.1:${serverPort}/api/mcp`;
+  const sandboxMcpUrl = (() => {
+    const u = new URL(mcpUrl);
+    if (u.hostname === '127.0.0.1' || u.hostname === 'localhost') {
+      u.hostname = 'host.docker.internal';
+    }
+    return u.toString();
+  })();
+  const gatewayUrl = new URL(sandboxMcpUrl);
+  const defaultEgressDomains = [
+    'api.openai.com',
+    'auth.openai.com',
+    'chatgpt.com',
+    'ab.chatgpt.com',
+    'cdn.openai.com',
+    'api.anthropic.com',
+    'generativelanguage.googleapis.com',
+    'openrouter.ai',
+  ];
+  const envEgressDomains = (process.env.ERNESTE_EGRESS_ALLOWLIST ?? '')
+    .split(',')
+    .map((domain) => domain.trim())
+    .filter(Boolean);
   const egressProxy = new AllowlistEgressProxy({
-    allowedDomains: (process.env.ERNESTE_EGRESS_ALLOWLIST ?? '').split(',').map((domain) => domain.trim()).filter(Boolean),
+    allowedDomains: [...new Set([...defaultEgressDomains, ...envEgressDomains])],
     gateway: {
       host: gatewayUrl.hostname,
       port: Number(gatewayUrl.port || (gatewayUrl.protocol === 'https:' ? 443 : 80)),
@@ -239,14 +267,35 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   const dockerManager = new DockerHarnessManager({
     runner: options.runner,
     proxyUrl,
-    mcpUrl,
+    mcpUrl: sandboxMcpUrl,
+    internalNetwork:
+      process.env.ERNESTE_DOCKER_INTERNAL_NETWORK !== undefined
+        ? process.env.ERNESTE_DOCKER_INTERNAL_NETWORK === '1'
+        : process.platform !== 'darwin',
     images: {
       opencode: 'erneste-opencode',
       antigravity: 'erneste-antigravity',
       codex: 'erneste-codex',
       fx: 'erneste-fx',
+      pi: 'erneste-pi',
     },
   });
+
+  const adapters =
+    options.adapters ??
+    createDefaultRegistry()
+      .register(
+        new CodexAdapter(
+          () => new DockerExecAcpTransport('erneste-codex', ['codex-acp']),
+          '/home/agent',
+        ),
+      )
+      .register(
+        new PiAdapter(
+          () => new DockerExecAcpTransport('erneste-pi', ['pi-acp', '--no-builtin-tools']),
+          '/home/agent',
+        ),
+      );
 
   return {
     pluginHost,
@@ -259,7 +308,9 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
       activeMetaProfileId = id;
     },
     syncToolsFromDb,
-    adapters: options.adapters ?? createDefaultRegistry(),
+    adapters,
+    sandboxMcpUrl,
+    sandboxMcpTokens: new Map<string, string>(),
     dockerManager,
     harnessAuth: new HarnessAuth(options.runner),
     egressProxy,
@@ -268,7 +319,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     workspace: workspaceRoot,
     agentWorkspaceRoot,
     getAgentWorkspaceDir,
-    harnessSessions: new Map<string, { harness: string; id: string }>(),
+    harnessSessions: new Map<string, { harness: string; id: string; model?: string }>(),
     listeners,
     broadcast,
   };
