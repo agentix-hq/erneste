@@ -70,6 +70,9 @@ export function SettingsModal({
   const [defaultAgentId, setDefaultAgentId] = useState(
     () => localStorage.getItem('erneste:default-agent') || '',
   );
+  const [defaultGuardianReview, setDefaultGuardianReview] = useState(
+    () => localStorage.getItem('erneste:default-guardian-review') !== '0',
+  );
   const [defaultHarness, setDefaultHarness] = useState(
     () => localStorage.getItem('erneste:default-harness') || '',
   );
@@ -152,11 +155,20 @@ export function SettingsModal({
     Array<{ id: string; name: string; source: string; pluginCount: number }>
   >([]);
   const [availablePlugins, setAvailablePlugins] = useState<
-    Array<{ id: string; name?: string; description?: string }>
+    Array<{
+      id: string;
+      name?: string;
+      description?: string;
+      config?: string[];
+      secrets?: string[];
+      configFields?: Array<{ name: string; required?: boolean; default?: string; description?: string }>;
+      secretFields?: Array<{ name: string; required?: boolean; default?: string; description?: string }>;
+    }>
   >([]);
   const [addingPlugin, setAddingPlugin] = useState(false);
   const [newPluginName, setNewPluginName] = useState('');
   const [newPluginConfig, setNewPluginConfig] = useState('{}');
+  const [pluginConfigTab, setPluginConfigTab] = useState<'fields' | 'json'>('fields');
   const [addingRegistry, setAddingRegistry] = useState(false);
   const [regName, setRegName] = useState('');
   const [regSource, setRegSource] = useState('');
@@ -308,6 +320,136 @@ export function SettingsModal({
   );
   connectorUrl.protocol = connectorUrl.protocol === 'https:' ? 'wss:' : 'ws:';
   const command = `erneste-connector --url ${connectorUrl.href} --token ${pairingToken}`;
+  const renderPluginConfigEditor = (
+    pluginIdOrName: string,
+    configJson: string,
+    onChange: (nextJson: string) => void,
+  ) => {
+    const manifest = availablePlugins.find(
+      (ap) => ap.id === pluginIdOrName || ap.name === pluginIdOrName,
+    );
+    let parsed: Record<string, unknown> = {};
+    let parseError = false;
+    try {
+      const obj = JSON.parse(configJson || '{}');
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        parsed = obj as Record<string, unknown>;
+      } else {
+        parseError = true;
+      }
+    } catch {
+      parseError = true;
+    }
+
+    type FieldDef = { name: string; required: boolean; secret: boolean; description?: string; defaultVal?: string };
+    const fieldsByName = new Map<string, FieldDef>();
+    for (const k of manifest?.config ?? []) {
+      fieldsByName.set(k, { name: k, required: true, secret: false });
+    }
+    for (const f of manifest?.configFields ?? []) {
+      fieldsByName.set(f.name, {
+        name: f.name,
+        required: f.required !== false,
+        secret: false,
+        description: f.description,
+        defaultVal: f.default,
+      });
+    }
+    for (const k of manifest?.secrets ?? []) {
+      fieldsByName.set(k, { name: k, required: true, secret: true });
+    }
+    for (const f of manifest?.secretFields ?? []) {
+      fieldsByName.set(f.name, {
+        name: f.name,
+        required: f.required !== false,
+        secret: true,
+        description: f.description,
+        defaultVal: f.default,
+      });
+    }
+    for (const k of Object.keys(parsed)) {
+      if (!fieldsByName.has(k)) {
+        fieldsByName.set(k, { name: k, required: false, secret: /key|token|secret|pass/i.test(k) });
+      }
+    }
+    const fields = [...fieldsByName.values()];
+
+    const updateField = (key: string, val: string) => {
+      const next = { ...parsed };
+      if (val === '' && !fieldsByName.get(key)?.required) {
+        delete next[key];
+      } else {
+        next[key] = val;
+      }
+      onChange(JSON.stringify(next, null, 2));
+    };
+
+    return (
+      <Tabs
+        value={pluginConfigTab}
+        onValueChange={(v) => setPluginConfigTab(v === 'json' ? 'json' : 'fields')}
+        className="space-y-2"
+      >
+        <TabsList className="inline-flex rounded-md border border-[var(--border)] bg-[var(--bg)] p-0.5">
+          <TabsTrigger
+            value="fields"
+            className="m-0! rounded border-0! px-2.5! py-1! text-xs data-[state=active]:bg-[var(--card)] data-[state=active]:text-[var(--text)]"
+          >
+            Properties
+          </TabsTrigger>
+          <TabsTrigger
+            value="json"
+            className="m-0! rounded border-0! px-2.5! py-1! text-xs data-[state=active]:bg-[var(--card)] data-[state=active]:text-[var(--text)]"
+          >
+            JSON
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="fields" className="space-y-2">
+          {parseError ? (
+            <p className="text-xs text-amber-300">
+              Current config is not valid JSON — fix it in the JSON tab to edit individual properties.
+            </p>
+          ) : fields.length === 0 ? (
+            <p className="text-xs text-[var(--muted-foreground)]">
+              No manifest properties declared for this plugin. Switch to the JSON tab to add custom keys.
+            </p>
+          ) : (
+            fields.map((field) => (
+              <label key={field.name} className="m-0! block text-xs">
+                <span className="flex items-center gap-1">
+                  <span>{field.name}</span>
+                  {field.required && <span className="text-[#ed9871]">*</span>}
+                  {field.secret && (
+                    <span className="text-[10px] text-[var(--muted-foreground)]">(secret)</span>
+                  )}
+                </span>
+                <Input
+                  type={field.secret ? 'password' : 'text'}
+                  autoComplete="off"
+                  placeholder={field.description || field.defaultVal || `Enter ${field.name}`}
+                  value={parsed[field.name] !== undefined ? String(parsed[field.name]) : ''}
+                  onChange={(e) => updateField(field.name, e.target.value)}
+                />
+              </label>
+            ))
+          )}
+        </TabsContent>
+        <TabsContent value="json">
+          <label className="m-0! block text-xs">
+            Config JSON
+            <textarea
+              rows={4}
+              className="mt-1.5 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2 font-mono text-xs text-[var(--text)]"
+              placeholder="{}"
+              value={configJson}
+              onChange={(e) => onChange(e.target.value)}
+            />
+          </label>
+        </TabsContent>
+      </Tabs>
+    );
+  };
+
   const renderProxySelect = (value: string, onChange: (next: string) => void, ariaLabel = 'Use proxy') => (
     <select aria-label={ariaLabel} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">None (Direct)</option>
@@ -517,6 +659,19 @@ export function SettingsModal({
                   <p className="text-sm text-[var(--muted-foreground)]">
                     Choose the default agent, harness, and model used when starting a new session.
                   </p>
+                </div>
+                <div className="settingrow">
+                  <span>
+                    Guardian Review (Codex Auto-Review)
+                    <br />
+                    <small className="text-[var(--muted-foreground)]">
+                      Global default for Codex automatic safety checks before MCP tool calls.
+                    </small>
+                  </span>
+                  {toggle('Default Guardian Review', defaultGuardianReview, (enabled) => {
+                    setDefaultGuardianReview(enabled);
+                    localStorage.setItem('erneste:default-guardian-review', enabled ? '1' : '0');
+                  })}
                 </div>
                 <div className="space-y-2">
                   <label htmlFor="default-session-agent" className="block text-sm font-medium">
@@ -1040,15 +1195,7 @@ export function SettingsModal({
                         onChange={(e) => setNewPluginName(e.target.value)}
                       />
                     </label>
-                    <label>
-                      Config JSON
-                      <Input
-                        className="font-mono text-xs"
-                        placeholder="{}"
-                        value={newPluginConfig}
-                        onChange={(e) => setNewPluginConfig(e.target.value)}
-                      />
-                    </label>
+                    {renderPluginConfigEditor(newPluginName, newPluginConfig, setNewPluginConfig)}
                     <label>
                       Use proxy
                       {renderProxySelect(newPluginProxyRef, setNewPluginProxyRef, 'New plugin proxy')}
@@ -2083,14 +2230,11 @@ export function SettingsModal({
                   });
                 }}
               >
-                <label>
-                  Config JSON
-                  <Input
-                    className="font-mono text-xs"
-                    value={editPluginConfig}
-                    onChange={(e) => setEditPluginConfig(e.target.value)}
-                  />
-                </label>
+                {renderPluginConfigEditor(
+                  editingPlugin?.name ?? '',
+                  editPluginConfig,
+                  setEditPluginConfig,
+                )}
                 <label>
                   Use proxy
                   {renderProxySelect(editPluginProxyRef, setEditPluginProxyRef, 'Edit plugin proxy')}

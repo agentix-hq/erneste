@@ -262,6 +262,9 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
       .where(eq(schema.plugins.enabled, true)).all();
 
     void (async () => {
+      await pluginHost
+        .loadRegistry(new URL('../../../packages/mcp-gateway/src/starter-plugins/catalog.json', import.meta.url))
+        .catch(() => []);
       for (const reg of registries) {
         await pluginHost.loadRegistry(reg.source).catch(() => []);
       }
