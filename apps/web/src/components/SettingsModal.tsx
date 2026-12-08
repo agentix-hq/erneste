@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { UserRound, Palette, MessageSquare, Boxes, Wrench, Cable, Ellipsis, Plus } from 'lucide-react';
+import { UserRound, Palette, MessageSquare, Boxes, Wrench, Cable, Ellipsis, Plus, Link2, Unlink, Trash2 } from 'lucide-react';
 import { ernesteApi, rpc, type Agent, type Sandbox } from '../lib/api';
 import {
   Dialog,
@@ -116,6 +116,13 @@ export function SettingsModal({
   const [registries, setRegistries] = useState<
     Array<{ id: string; name: string; source: string; pluginCount: number }>
   >([]);
+  const [availablePlugins, setAvailablePlugins] = useState<
+    Array<{ id: string; name: string; description?: string }>
+  >([]);
+  const [addingPlugin, setAddingPlugin] = useState(false);
+  const [newPluginName, setNewPluginName] = useState('');
+  const [newPluginConfig, setNewPluginConfig] = useState('{}');
+  const [addingRegistry, setAddingRegistry] = useState(false);
   const [regName, setRegName] = useState('');
   const [regSource, setRegSource] = useState('');
   const [openWebUiJson, setOpenWebUiJson] = useState('');
@@ -146,6 +153,7 @@ export function SettingsModal({
       setTokens(t.tokens);
       setMcps(m.remoteMcps);
       setPlugins(p.plugins);
+      setAvailablePlugins(p.available ?? []);
       setProviders(w.providers);
       setLogs(l.logs);
       setRegistries(r.registries);
@@ -676,65 +684,82 @@ export function SettingsModal({
               <TabsContent value="Tools" className="space-y-2">
                 <div className="tools-section-heading"><h3>MCP servers</h3><button type="button" aria-label="Add MCP server" onClick={() => setAddingMcp(true)}><Plus size={18} /></button></div>
                 {mcps.length === 0 && <p>No MCP servers added.</p>}
-                {mcps.map((m) => (
-                  <div className="settingrow" key={m.id}>
-                    <span>
-                      {m.name}{' '}
-                      {m.oauthStatus && m.oauthStatus !== 'none' && (
-                        <small>({`OAuth: ${m.oauthStatus}`})</small>
-                      )}
-                      <br />
-                      <small>{m.url}</small>
-                    </span>
-                    <span className="flex items-center gap-2">
-                      {m.oauthStatus === 'connected' ? (
-                        <Button
-                          variant="secondary"
-                          onClick={() =>
-                            void run(() =>
-                              ernesteApi.remoteMcps.disconnectOAuth(m.id),
-                            )
-                          }
-                        >
-                          Disconnect OAuth
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="secondary"
-                          onClick={() =>
-                            void run(async () => {
-                              const { authorizeUrl } =
-                                await ernesteApi.remoteMcps.startOAuth(m.id);
-                              window.open(
-                                authorizeUrl,
-                                '_blank',
-                                'noopener,noreferrer',
-                              );
-                            })
-                          }
-                        >
-                          Connect OAuth
-                        </Button>
-                      )}
-                      {toggle(
-                        `Enable ${m.name}`,
-                        !!m.enabled,
-                        (enabled) =>
-                          void run(() =>
-                            ernesteApi.remoteMcps.update(m.id, { enabled }),
-                          ),
-                      )}
-                      <Button
-                        variant="secondary"
-                        onClick={() =>
-                          void run(() => ernesteApi.remoteMcps.delete(m.id))
-                        }
+                {mcps.length > 0 && (
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-3">
+                    {mcps.map((m) => (
+                      <div
+                        className="col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
+                        key={m.id}
                       >
-                        Delete
-                      </Button>
-                    </span>
+                        {toggle(
+                          `Enable ${m.name}`,
+                          !!m.enabled,
+                          (enabled) =>
+                            void run(() =>
+                              ernesteApi.remoteMcps.update(m.id, { enabled }),
+                            ),
+                        )}
+                        <span className="min-w-0">
+                          <span className="block truncate">
+                            {m.name}{' '}
+                            {m.oauthStatus && m.oauthStatus !== 'none' && (
+                              <small>({`OAuth: ${m.oauthStatus}`})</small>
+                            )}
+                          </span>
+                          <small className="block truncate text-[var(--muted-foreground)]">
+                            {m.url}
+                          </small>
+                        </span>
+                        {m.oauthStatus === 'connected' ? (
+                          <Button
+                            variant="secondary"
+                            size="icon"
+                            aria-label={`Disconnect OAuth for ${m.name}`}
+                            title="Disconnect OAuth"
+                            onClick={() =>
+                              void run(() =>
+                                ernesteApi.remoteMcps.disconnectOAuth(m.id),
+                              )
+                            }
+                          >
+                            <Unlink size={15} />
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="secondary"
+                            size="icon"
+                            aria-label={`Connect OAuth for ${m.name}`}
+                            title="Connect OAuth"
+                            onClick={() =>
+                              void run(async () => {
+                                const { authorizeUrl } =
+                                  await ernesteApi.remoteMcps.startOAuth(m.id);
+                                window.open(
+                                  authorizeUrl,
+                                  '_blank',
+                                  'noopener,noreferrer',
+                                );
+                              })
+                            }
+                          >
+                            <Link2 size={15} />
+                          </Button>
+                        )}
+                        <Button
+                          variant="secondary"
+                          size="icon"
+                          aria-label={`Delete ${m.name}`}
+                          title="Delete"
+                          onClick={() =>
+                            void run(() => ernesteApi.remoteMcps.delete(m.id))
+                          }
+                        >
+                          <Trash2 size={15} />
+                        </Button>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
                 <div className="tools-section-heading"><h3>Web search</h3><button type="button" aria-label="Add web search provider" onClick={() => setAddingSearch(true)}><Plus size={18} /></button></div>
                 {providers.length === 0 && <p>No web search providers configured.</p>}
                 {providers.map((p) => (
@@ -756,16 +781,18 @@ export function SettingsModal({
                         {p.active ? 'Active' : 'Activate'}
                       </Button>
                     </div>
-                    <Input
-                      aria-label={`${p.name} endpoint`}
-                      value={endpoints[p.id] ?? p.endpoint ?? ''}
-                      onChange={(e) =>
-                        setEndpoints((current) => ({
-                          ...current,
-                          [p.id]: e.target.value,
-                        }))
-                      }
-                    />
+                    {p.kind === 'searxng' && (
+                      <Input
+                        aria-label={`${p.name} endpoint`}
+                        value={endpoints[p.id] ?? p.endpoint ?? ''}
+                        onChange={(e) =>
+                          setEndpoints((current) => ({
+                            ...current,
+                            [p.id]: e.target.value,
+                          }))
+                        }
+                      />
+                    )}
                     {(p.kind === 'firecrawl' || p.kind === 'exa') && (
                       <div className="search-token-field">
                         <label>API token {p.hasToken && <small>(saved)</small>}
@@ -779,7 +806,7 @@ export function SettingsModal({
                       onClick={() =>
                         void run(async () => {
                           await ernesteApi.webSearch.update(p.id, {
-                            endpoint: endpoints[p.id] ?? p.endpoint,
+                            ...(p.kind === 'searxng' ? { endpoint: endpoints[p.id] ?? p.endpoint } : {}),
                             ...(searchTokens[p.id]?.trim() ? { token: searchTokens[p.id].trim() } : {}),
                           });
                           setSearchTokens((current) => ({ ...current, [p.id]: '' }));
@@ -790,6 +817,241 @@ export function SettingsModal({
                     </Button>
                   </div>
                 ))}
+
+                <div className="tools-section-heading">
+                  <h3>Plugins</h3>
+                  <button
+                    type="button"
+                    aria-label="Add plugin"
+                    onClick={() => {
+                      setAddingPlugin((v) => !v);
+                      if (!newPluginName && availablePlugins[0]) {
+                        setNewPluginName(availablePlugins[0].id);
+                      }
+                    }}
+                  >
+                    <Plus size={18} />
+                  </button>
+                </div>
+                {addingPlugin && (
+                  <div className="nested-form space-y-2 rounded-md border border-[var(--border)] bg-[var(--card)] p-3">
+                    <label>
+                      Bundled or Registry Plugin
+                      <select
+                        value={newPluginName}
+                        onChange={(e) => setNewPluginName(e.target.value)}
+                      >
+                        <option value="">Select a bundled plugin...</option>
+                        {availablePlugins.map((ap) => (
+                          <option key={ap.id} value={ap.id}>
+                            {ap.name} ({ap.id})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Or custom plugin ID / name
+                      <Input
+                        placeholder="e.g. obsidian, smart-home, or registry plugin id"
+                        value={newPluginName}
+                        onChange={(e) => setNewPluginName(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      Config JSON
+                      <Input
+                        className="font-mono text-xs"
+                        placeholder="{}"
+                        value={newPluginConfig}
+                        onChange={(e) => setNewPluginConfig(e.target.value)}
+                      />
+                    </label>
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        disabled={!newPluginName.trim()}
+                        onClick={() =>
+                          void run(async () => {
+                            await ernesteApi.plugins.create({
+                              name: newPluginName.trim(),
+                              configJson: newPluginConfig.trim() || '{}',
+                              enabled: true,
+                            });
+                            setNewPluginName('');
+                            setNewPluginConfig('{}');
+                            setAddingPlugin(false);
+                          })
+                        }
+                      >
+                        Add plugin
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => setAddingPlugin(false)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                {plugins.length === 0 && <p>No plugins added.</p>}
+                {plugins.length > 0 && (
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-3">
+                    {plugins.map((pl) => {
+                      const configVal = configs[pl.id] ?? pl.configJson ?? '{}';
+                      return (
+                        <div
+                          className="col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
+                          key={pl.id}
+                        >
+                          {toggle(
+                            `Enable ${pl.name}`,
+                            !!pl.enabled,
+                            (enabled) =>
+                              void run(() =>
+                                ernesteApi.plugins.update(pl.id, { enabled }),
+                              ),
+                          )}
+                          <div className="min-w-0 space-y-1">
+                            <div className="truncate font-medium">{pl.name}</div>
+                            <Input
+                              aria-label={`${pl.name} config JSON`}
+                              className="h-7 font-mono text-xs"
+                              value={configVal}
+                              onChange={(e) =>
+                                setConfigs((current) => ({
+                                  ...current,
+                                  [pl.id]: e.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+                          <Button
+                            variant="secondary"
+                            className="w-full"
+                            onClick={() =>
+                              void run(() =>
+                                ernesteApi.plugins.update(pl.id, {
+                                  configJson: configVal,
+                                }),
+                              )
+                            }
+                          >
+                            Save
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            className="w-full"
+                            onClick={() =>
+                              void run(() => ernesteApi.plugins.delete(pl.id))
+                            }
+                          >
+                            Delete
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="tools-section-heading">
+                  <h3>Plugin registries</h3>
+                  <button
+                    type="button"
+                    aria-label="Add plugin registry"
+                    onClick={() => setAddingRegistry((v) => !v)}
+                  >
+                    <Plus size={18} />
+                  </button>
+                </div>
+                {addingRegistry && (
+                  <div className="nested-form space-y-2 rounded-md border border-[var(--border)] bg-[var(--card)] p-3">
+                    <label>
+                      Registry name
+                      <Input
+                        placeholder="Subpolar Tools"
+                        value={regName}
+                        onChange={(e) => setRegName(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      catalog.json URL or path
+                      <Input
+                        placeholder="https://.../catalog.json"
+                        value={regSource}
+                        onChange={(e) => setRegSource(e.target.value)}
+                      />
+                    </label>
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        disabled={!regSource.trim()}
+                        onClick={() =>
+                          void run(async () => {
+                            await ernesteApi.registries.create({
+                              name: regName.trim() || 'Plugin Registry',
+                              source: regSource.trim(),
+                            });
+                            setRegName('');
+                            setRegSource('');
+                            setAddingRegistry(false);
+                          })
+                        }
+                      >
+                        Add registry
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => setAddingRegistry(false)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                {registries.length === 0 ? (
+                  <p className="text-xs text-[var(--muted-foreground)]">
+                    No external plugin registries added.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3">
+                    {registries.map((reg) => (
+                      <div
+                        className="col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
+                        key={reg.id}
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate">
+                            {reg.name} <small>({reg.pluginCount} plugins)</small>
+                          </span>
+                          <small className="block truncate text-[var(--muted-foreground)]">
+                            {reg.source}
+                          </small>
+                        </span>
+                        <Button
+                          variant="secondary"
+                          className="w-full"
+                          onClick={() =>
+                            void run(() => ernesteApi.registries.sync(reg.id))
+                          }
+                        >
+                          Sync
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          className="w-full"
+                          onClick={() =>
+                            void run(() => ernesteApi.registries.delete(reg.id))
+                          }
+                        >
+                          Delete
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </TabsContent>
               <TabsContent value="Connectors" className="space-y-2">
                 <h3>Connectors</h3>
@@ -1043,10 +1305,10 @@ export function SettingsModal({
             <DialogOverlay className="overlay nested-overlay" />
             <DialogContent className="modal nested-dialog" aria-describedby={undefined}>
               <div className="modalhead"><DialogTitle>Add web search provider</DialogTitle><DialogClose aria-label="Close">×</DialogClose></div>
-              <form className="nested-form" onSubmit={(event) => { event.preventDefault(); void run(async () => { await ernesteApi.webSearch.create({ name: searchName.trim(), kind: searchKind, endpoint: searchEndpoint.trim(), ...(searchKind !== 'searxng' && searchToken.trim() ? { token: searchToken.trim() } : {}) }); setSearchName(''); setSearchEndpoint(''); setSearchToken(''); setAddingSearch(false); }); }}>
+              <form className="nested-form" onSubmit={(event) => { event.preventDefault(); void run(async () => { await ernesteApi.webSearch.create({ name: searchName.trim(), kind: searchKind, ...(searchKind === 'searxng' ? { endpoint: searchEndpoint.trim() } : {}), ...(searchKind !== 'searxng' && searchToken.trim() ? { token: searchToken.trim() } : {}) }); setSearchName(''); setSearchEndpoint(''); setSearchToken(''); setAddingSearch(false); }); }}>
                 <label>Name<Input value={searchName} onChange={(event) => setSearchName(event.target.value)} required /></label>
                 <label>Provider type<select value={searchKind} onChange={(event) => setSearchKind(event.target.value)}><option value="searxng">SearXNG</option><option value="firecrawl">Firecrawl</option><option value="exa">Exa</option></select></label>
-                <label>Endpoint URL<Input type="url" value={searchEndpoint} onChange={(event) => setSearchEndpoint(event.target.value)} required /></label>
+                {searchKind === 'searxng' && <label>Endpoint URL<Input type="url" value={searchEndpoint} onChange={(event) => setSearchEndpoint(event.target.value)} required /></label>}
                 {searchKind !== 'searxng' && <label>API token (optional)<Input type="password" autoComplete="off" value={searchToken} onChange={(event) => setSearchToken(event.target.value)} /></label>}
                 <Button type="submit">Add provider</Button>
               </form>
