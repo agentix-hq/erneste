@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
-import { UserRound, Palette, MessageSquare, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal } from 'lucide-react';
-import { ernesteApi, rpc, type Agent, type Sandbox } from '../lib/api';
+import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal } from 'lucide-react';
+import {
+  ernesteApi,
+  rpc,
+  type Agent,
+  type DirectApiProvider,
+  type RouterConfig,
+  type Sandbox,
+} from '../lib/api';
 import {
   Dialog,
   DialogPortal,
@@ -18,6 +25,7 @@ import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/pop
 import { accountChangedEvent } from './Sidebar';
 import { ConnectHarnessModal } from './ConnectHarnessModal';
 import { OpenWebUiImportModal } from './OpenWebUiImportModal';
+import { RouterModal } from './RouterModal';
 import { applyTheme, parseTheme, saveThemes, selectTheme, selectedTheme, storedThemes } from '../lib/themes';
 
 type Item = {
@@ -73,6 +81,17 @@ export function SettingsModal({
   const [defaultGuardianReview, setDefaultGuardianReview] = useState(
     () => localStorage.getItem('erneste:default-guardian-review') !== '0',
   );
+  const [titleGenPrimary, setTitleGenPrimary] = useState('harness-default');
+  const [titleGenFallback, setTitleGenFallback] = useState('');
+  const [directProviders, setDirectProviders] = useState<DirectApiProvider[]>([]);
+  const [routersList, setRoutersList] = useState<RouterConfig[]>([]);
+  const [routerModal, setRouterModal] = useState<null | { router?: RouterConfig }>(null);
+  const [directModal, setDirectModal] = useState<null | { kind: 'openai' | 'jev'; provider?: DirectApiProvider }>(null);
+  const [directName, setDirectName] = useState('');
+  const [directBaseUrl, setDirectBaseUrl] = useState('');
+  const [directModelId, setDirectModelId] = useState('');
+  const [directApiKey, setDirectApiKey] = useState('');
+  const [directInsecureTls, setDirectInsecureTls] = useState(false);
   const [defaultHarness, setDefaultHarness] = useState(
     () => localStorage.getItem('erneste:default-harness') || '',
   );
@@ -186,7 +205,7 @@ export function SettingsModal({
         window.location.reload();
         return;
       }
-      const [t, m, p, w, l, r, px] = await Promise.all([
+      const [t, m, p, w, l, r, px, dapi, rts, tg] = await Promise.all([
         ernesteApi.bearerTokens.list(),
         ernesteApi.remoteMcps.list(),
         ernesteApi.plugins.list(),
@@ -194,6 +213,9 @@ export function SettingsModal({
         ernesteApi.auditLogs(),
         ernesteApi.registries.list(),
         ernesteApi.proxies.list(),
+        ernesteApi.directApi.list(),
+        ernesteApi.routers.list(),
+        ernesteApi.titleGeneration.get(),
       ]);
       setSigned(session?.user?.email || '');
       setAccountName(session.user.name);
@@ -213,6 +235,10 @@ export function SettingsModal({
           strategy: g.strategy === 'round-robin' ? 'round-robin' : 'failover',
         })),
       );
+      setDirectProviders(dapi.providers as DirectApiProvider[]);
+      setRoutersList(rts.routers as RouterConfig[]);
+      setTitleGenPrimary(tg.primary || 'harness-default');
+      setTitleGenFallback(tg.fallback || '');
     } catch (e) {
       onError(String(e));
     }
@@ -506,6 +532,7 @@ export function SettingsModal({
               <TabsList aria-label="Settings sections">
                 {([
                   ['Account', UserRound], ['Appearance', Palette], ['Sessions', MessageSquare],
+                  ['Routers', Route], ['Direct API', Cpu],
                   ['Harnesses', Boxes], ['Tools', Wrench], ['Connectors', Cable], ['More', Ellipsis],
                 ] as const).map(([label, Icon]) => (
                   <TabsTrigger key={label} value={label} className="settings-tab">
@@ -673,6 +700,66 @@ export function SettingsModal({
                     localStorage.setItem('erneste:default-guardian-review', enabled ? '1' : '0');
                   })}
                 </div>
+                <div className="space-y-2 pt-2">
+                  <label htmlFor="title-gen-primary" className="block text-sm font-medium">
+                    Title Generation model
+                  </label>
+                  <select
+                    id="title-gen-primary"
+                    value={titleGenPrimary}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setTitleGenPrimary(next);
+                      void run(() =>
+                        ernesteApi.titleGeneration.update({
+                          primary: next,
+                          fallback: titleGenFallback,
+                        }),
+                      );
+                    }}
+                  >
+                    <option value="harness-default">Harness Default</option>
+                    {directProviders
+                      .filter((dp) => dp.kind === 'openai' && dp.enabled)
+                      .flatMap((dp) =>
+                        dp.models.map((m) => (
+                          <option key={`${dp.id}:${m}`} value={`direct:${dp.id}:${m}`}>
+                            {dp.name} · {m}
+                          </option>
+                        )),
+                      )}
+                  </select>
+                </div>
+                <div className="space-y-2">
+                  <label htmlFor="title-gen-fallback" className="block text-sm font-medium">
+                    Title Generation Fallback model
+                  </label>
+                  <select
+                    id="title-gen-fallback"
+                    value={titleGenFallback}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setTitleGenFallback(next);
+                      void run(() =>
+                        ernesteApi.titleGeneration.update({
+                          primary: titleGenPrimary,
+                          fallback: next,
+                        }),
+                      );
+                    }}
+                  >
+                    <option value="">None (truncate first prompt)</option>
+                    {directProviders
+                      .filter((dp) => dp.kind === 'openai' && dp.enabled)
+                      .flatMap((dp) =>
+                        dp.models.map((m) => (
+                          <option key={`${dp.id}:${m}`} value={`direct:${dp.id}:${m}`}>
+                            {dp.name} · {m}
+                          </option>
+                        )),
+                      )}
+                  </select>
+                </div>
                 <div className="space-y-2">
                   <label htmlFor="default-session-agent" className="block text-sm font-medium">
                     Default agent
@@ -753,6 +840,320 @@ export function SettingsModal({
                       });
                     })()}
                   </select>
+                </div>
+              </TabsContent>
+              <TabsContent value="Routers" className="space-y-2">
+                <div className="tools-section-heading">
+                  <h3>Routers</h3>
+                  <button
+                    type="button"
+                    aria-label="Add router"
+                    onClick={() => setRouterModal({})}
+                  >
+                    <Plus size={18} />
+                  </button>
+                </div>
+                {routersList.length === 0 ? (
+                  <p className="text-xs text-[var(--muted-foreground)]">
+                    No routers configured. Add a router to automatically direct prompts to the best agent.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3">
+                    {routersList.map((rt) => (
+                      <div
+                        className="group col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
+                        key={rt.id}
+                      >
+                        {toggle(
+                          `Enable ${rt.name}`,
+                          !!rt.enabled,
+                          (enabled) =>
+                            void run(() => ernesteApi.routers.update(rt.id, { enabled })),
+                        )}
+                        <span className="min-w-0">
+                          <span className="flex items-center gap-2">
+                            <span className="truncate font-medium">{rt.name}</span>
+                            <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
+                              {rt.engineType === 'jev'
+                                ? 'Decision Model'
+                                : rt.engineType === 'direct-openai'
+                                  ? `Direct · ${rt.model}`
+                                  : `${rt.harness}${rt.model ? ` · ${rt.model}` : ''}`}
+                            </Badge>
+                          </span>
+                          <small className="block truncate text-[var(--muted-foreground)]">
+                            {rt.description || 'Routes requests to eligible agents'}
+                          </small>
+                        </span>
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label={`Actions for ${rt.name}`}
+                              className="m-0! flex size-8 items-center justify-center rounded-md border-0! bg-transparent! p-0! text-[var(--muted-foreground)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 hover:bg-white/5! hover:text-[var(--text)]!"
+                            >
+                              <MoreHorizontal size={16} />
+                            </button>
+                          </PopoverTrigger>
+                          <PopoverPortal>
+                            <PopoverContent
+                              className="session-action-menu z-[200]"
+                              side="bottom"
+                              align="end"
+                              sideOffset={4}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setRouterModal({ router: rt })}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void run(() =>
+                                    ernesteApi.routers.update(rt.id, { enabled: !rt.enabled }),
+                                  )
+                                }
+                              >
+                                {rt.enabled ? 'Disable' : 'Enable'}
+                              </button>
+                              <button
+                                type="button"
+                                className="session-action-delete"
+                                onClick={() =>
+                                  void run(() => ernesteApi.routers.delete(rt.id))
+                                }
+                              >
+                                Delete
+                              </button>
+                            </PopoverContent>
+                          </PopoverPortal>
+                        </Popover>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </TabsContent>
+              <TabsContent value="Direct API" className="space-y-4">
+                <div>
+                  <div className="tools-section-heading">
+                    <h3>OpenAI-Compatible Endpoints</h3>
+                    <button
+                      type="button"
+                      aria-label="Add OpenAI-compatible endpoint"
+                      onClick={() => {
+                        setDirectName('');
+                        setDirectBaseUrl('');
+                        setDirectModelId('');
+                        setDirectApiKey('');
+                        setDirectInsecureTls(false);
+                        setDirectModal({ kind: 'openai' });
+                      }}
+                    >
+                      <Plus size={18} />
+                    </button>
+                  </div>
+                  {directProviders.filter((dp) => dp.kind === 'openai').length === 0 ? (
+                    <p className="text-xs text-[var(--muted-foreground)]">
+                      No OpenAI-compatible endpoints configured.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3">
+                      {directProviders
+                        .filter((dp) => dp.kind === 'openai')
+                        .map((dp) => (
+                          <div
+                            className="group col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
+                            key={dp.id}
+                          >
+                            {toggle(
+                              `Enable ${dp.name}`,
+                              !!dp.enabled,
+                              (enabled) =>
+                                void run(() => ernesteApi.directApi.update(dp.id, { enabled })),
+                            )}
+                            <span className="min-w-0">
+                              <span className="flex items-center gap-2">
+                                <span className="truncate font-medium">{dp.name}</span>
+                                <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
+                                  {dp.models.length} models
+                                </Badge>
+                              </span>
+                              <small className="block truncate font-mono text-[var(--muted-foreground)]">
+                                {dp.baseUrl}
+                              </small>
+                            </span>
+                            <Popover>
+                              <PopoverTrigger asChild>
+                                <button
+                                  type="button"
+                                  aria-label={`Actions for ${dp.name}`}
+                                  className="m-0! flex size-8 items-center justify-center rounded-md border-0! bg-transparent! p-0! text-[var(--muted-foreground)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 hover:bg-white/5! hover:text-[var(--text)]!"
+                                >
+                                  <MoreHorizontal size={16} />
+                                </button>
+                              </PopoverTrigger>
+                              <PopoverPortal>
+                                <PopoverContent
+                                  className="session-action-menu z-[200]"
+                                  side="bottom"
+                                  align="end"
+                                  sideOffset={4}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void run(() => ernesteApi.directApi.discover(dp.id))
+                                    }
+                                  >
+                                    Discover models
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDirectName(dp.name);
+                                      setDirectBaseUrl(dp.baseUrl);
+                                      setDirectModelId(dp.modelId ?? '');
+                                      setDirectApiKey('');
+                                      setDirectInsecureTls(dp.allowInsecureTls);
+                                      setDirectModal({ kind: 'openai', provider: dp });
+                                    }}
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void run(() =>
+                                        ernesteApi.directApi.update(dp.id, { enabled: !dp.enabled }),
+                                      )
+                                    }
+                                  >
+                                    {dp.enabled ? 'Disable' : 'Enable'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="session-action-delete"
+                                    onClick={() =>
+                                      void run(() => ernesteApi.directApi.delete(dp.id))
+                                    }
+                                  >
+                                    Delete
+                                  </button>
+                                </PopoverContent>
+                              </PopoverPortal>
+                            </Popover>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <div className="tools-section-heading">
+                    <h3>Decision Models (Jev-Compatible)</h3>
+                    <button
+                      type="button"
+                      aria-label="Add Jev decision model"
+                      onClick={() => {
+                        setDirectName('');
+                        setDirectBaseUrl('');
+                        setDirectModelId('jev-latest');
+                        setDirectApiKey('');
+                        setDirectInsecureTls(false);
+                        setDirectModal({ kind: 'jev' });
+                      }}
+                    >
+                      <Plus size={18} />
+                    </button>
+                  </div>
+                  {directProviders.filter((dp) => dp.kind === 'jev').length === 0 ? (
+                    <p className="text-xs text-[var(--muted-foreground)]">
+                      No Jev-compatible Decision Models configured.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3">
+                      {directProviders
+                        .filter((dp) => dp.kind === 'jev')
+                        .map((dp) => (
+                          <div
+                            className="group col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
+                            key={dp.id}
+                          >
+                            {toggle(
+                              `Enable ${dp.name}`,
+                              !!dp.enabled,
+                              (enabled) =>
+                                void run(() => ernesteApi.directApi.update(dp.id, { enabled })),
+                            )}
+                            <span className="min-w-0">
+                              <span className="flex items-center gap-2">
+                                <span className="truncate font-medium">{dp.name}</span>
+                                <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
+                                  {dp.modelId || 'jev-latest'}
+                                </Badge>
+                              </span>
+                              <small className="block truncate font-mono text-[var(--muted-foreground)]">
+                                {dp.baseUrl}
+                              </small>
+                            </span>
+                            <Popover>
+                              <PopoverTrigger asChild>
+                                <button
+                                  type="button"
+                                  aria-label={`Actions for ${dp.name}`}
+                                  className="m-0! flex size-8 items-center justify-center rounded-md border-0! bg-transparent! p-0! text-[var(--muted-foreground)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 hover:bg-white/5! hover:text-[var(--text)]!"
+                                >
+                                  <MoreHorizontal size={16} />
+                                </button>
+                              </PopoverTrigger>
+                              <PopoverPortal>
+                                <PopoverContent
+                                  className="session-action-menu z-[200]"
+                                  side="bottom"
+                                  align="end"
+                                  sideOffset={4}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDirectName(dp.name);
+                                      setDirectBaseUrl(dp.baseUrl);
+                                      setDirectModelId(dp.modelId ?? 'jev-latest');
+                                      setDirectApiKey('');
+                                      setDirectInsecureTls(dp.allowInsecureTls);
+                                      setDirectModal({ kind: 'jev', provider: dp });
+                                    }}
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void run(() =>
+                                        ernesteApi.directApi.update(dp.id, { enabled: !dp.enabled }),
+                                      )
+                                    }
+                                  >
+                                    {dp.enabled ? 'Disable' : 'Enable'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="session-action-delete"
+                                    onClick={() =>
+                                      void run(() => ernesteApi.directApi.delete(dp.id))
+                                    }
+                                  >
+                                    Delete
+                                  </button>
+                                </PopoverContent>
+                              </PopoverPortal>
+                            </Popover>
+                          </div>
+                        ))}
+                    </div>
+                  )}
                 </div>
               </TabsContent>
               <TabsContent value="Harnesses" className="harness-settings">
@@ -2242,6 +2643,81 @@ export function SettingsModal({
                 <div className="flex justify-end gap-2">
                   <Button type="button" variant="secondary" onClick={() => setEditingPlugin(null)}>Cancel</Button>
                   <Button type="submit">Save changes</Button>
+                </div>
+              </form>
+            </DialogContent>
+          </DialogPortal>
+        </Dialog>
+        {routerModal && (
+          <RouterModal
+            router={routerModal.router}
+            agents={agents}
+            sandboxes={sandboxes}
+            directProviders={directProviders}
+            onClose={() => setRouterModal(null)}
+            onSaved={() => {
+              setRouterModal(null);
+              void load();
+              onRefresh();
+            }}
+            onError={onError}
+          />
+        )}
+        <Dialog open={Boolean(directModal)} onOpenChange={(next) => { if (!next) setDirectModal(null); }}>
+          <DialogPortal>
+            <DialogOverlay className="overlay nested-overlay" />
+            <DialogContent className="modal nested-dialog" aria-describedby={undefined}>
+              <div className="modalhead">
+                <DialogTitle>
+                  {directModal?.provider ? 'Edit' : 'Add'}{' '}
+                  {directModal?.kind === 'jev' ? 'Decision Model (Jev)' : 'OpenAI-Compatible Endpoint'}
+                </DialogTitle>
+                <DialogClose aria-label="Close">×</DialogClose>
+              </div>
+              <form
+                className="nested-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!directModal) return;
+                  void run(async () => {
+                    if (directModal.provider) {
+                      await ernesteApi.directApi.update(directModal.provider.id, {
+                        name: directName.trim(),
+                        baseUrl: directBaseUrl.trim(),
+                        ...(directModal.kind === 'jev' ? { modelId: directModelId.trim() || 'jev-latest' } : {}),
+                        ...(directApiKey.trim() ? { apiKey: directApiKey.trim() } : {}),
+                        allowInsecureTls: directInsecureTls,
+                      });
+                    } else {
+                      await ernesteApi.directApi.create({
+                        kind: directModal.kind,
+                        name: directName.trim(),
+                        baseUrl: directBaseUrl.trim(),
+                        ...(directModal.kind === 'jev' ? { modelId: directModelId.trim() || 'jev-latest' } : {}),
+                        ...(directApiKey.trim() ? { apiKey: directApiKey.trim() } : {}),
+                        allowInsecureTls: directInsecureTls,
+                      });
+                    }
+                    setDirectModal(null);
+                  });
+                }}
+              >
+                <label>Name<Input value={directName} onChange={(e) => setDirectName(e.target.value)} placeholder={directModal?.kind === 'jev' ? 'Jev Router' : 'Local Ollama / vLLM'} required /></label>
+                <label>
+                  {directModal?.kind === 'jev' ? 'Endpoint URL' : 'Base URL'}
+                  <Input type="url" value={directBaseUrl} onChange={(e) => setDirectBaseUrl(e.target.value)} placeholder={directModal?.kind === 'jev' ? 'https://api.jev.ai/v1/decide' : 'http://localhost:11434/v1'} required />
+                </label>
+                {directModal?.kind === 'jev' && (
+                  <label>Model ID<Input value={directModelId} onChange={(e) => setDirectModelId(e.target.value)} placeholder="jev-latest" /></label>
+                )}
+                <label>API Key (optional)<Input type="password" autoComplete="off" value={directApiKey} onChange={(e) => setDirectApiKey(e.target.value)} placeholder={directModal?.provider?.hasApiKey ? 'Leave blank to keep current key' : 'sk-...'} /></label>
+                <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--card)] px-3 py-2">
+                  <span className="text-xs">Skip SSL/TLS verification</span>
+                  <Switch checked={directInsecureTls} onCheckedChange={setDirectInsecureTls} />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="secondary" onClick={() => setDirectModal(null)}>Cancel</Button>
+                  <Button type="submit">{directModal?.provider ? 'Save changes' : 'Add'}</Button>
                 </div>
               </form>
             </DialogContent>

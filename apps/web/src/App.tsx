@@ -5,17 +5,20 @@ import {
   streamMessage,
   type Agent,
   type Approval,
+  type DirectApiProvider,
   type Message,
+  type RouterConfig,
   type Sandbox,
   type Session,
 } from './lib/api';
 import { Sidebar } from './components/Sidebar';
 import { HatIcon } from './components/HatIcon';
 import { applyTheme, selectedTheme } from './lib/themes';
-import { Pin } from 'lucide-react';
-import { ChatWorkspace } from './components/ChatWorkspace';
+import { Pin, Route } from 'lucide-react';
+import { ChatWorkspace, type RoutingStatus } from './components/ChatWorkspace';
 import { SettingsModal } from './components/SettingsModal';
 import { AgentProfileModal } from './components/AgentProfileModal';
+import { RouterModal } from './components/RouterModal';
 import { CommandPalette } from './components/CommandPalette';
 import { OnboardingWizard } from './components/OnboardingWizard';
 
@@ -47,6 +50,10 @@ export default function App() {
   );
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sandboxes, setSandboxes] = useState<Sandbox[]>([]);
+  const [routers, setRouters] = useState<RouterConfig[]>([]);
+  const [directProviders, setDirectProviders] = useState<DirectApiProvider[]>([]);
+  const [routerModal, setRouterModal] = useState<null | { router?: RouterConfig }>(null);
+  const [routingStates, setRoutingStates] = useState<Record<string, RoutingStatus>>({});
   const [agentId, setAgentId] = useState(
     () => localStorage.getItem('erneste:default-agent') || cachedDefaultAgent?.id || '',
   );
@@ -105,14 +112,18 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const [profiles, history, instances] = await Promise.all([
+      const [profiles, history, instances, rts, dapi] = await Promise.all([
         ernesteApi.agents.list(),
         ernesteApi.sessions.list(),
         ernesteApi.sandboxes.list(),
+        ernesteApi.routers.list().catch(() => ({ routers: [] })),
+        ernesteApi.directApi.list().catch(() => ({ providers: [] })),
       ]);
       setAgents(profiles.agents);
       setSessions(history.sessions);
       setSandboxes(instances.sandboxes);
+      setRouters(rts.routers as RouterConfig[]);
+      setDirectProviders(dapi.providers as DirectApiProvider[]);
       const savedDefault = localStorage.getItem('erneste:default-agent');
       const defaultAgent =
         (savedDefault ? profiles.agents.find((a) => a.id === savedDefault) : undefined) ??
@@ -343,6 +354,7 @@ export default function App() {
           thinkingLevel: draftSession.thinkingLevel,
           contextTier: draftSession.contextTier,
           guardianReview: draftSession.guardianReview,
+          routerId: draftSession.routerId ?? null,
         });
         id = result.session.id;
         setSessions((items) => [result.session, ...items]);
@@ -380,6 +392,26 @@ export default function App() {
     try {
       await streamMessage(id, content, (event, data) => {
         if (event === 'error') throw new Error(data.error);
+        if (event === 'routing_started') {
+          setRoutingStates((prev) => ({
+            ...prev,
+            [id]: { phase: 'routing', routerName: data.routerName },
+          }));
+          return;
+        }
+        if (event === 'routing_completed') {
+          setRoutingStates((prev) => ({
+            ...prev,
+            [id]: {
+              phase: 'routed',
+              routerName: data.routerName,
+              targetAgentName: data.targetAgentName,
+              fallback: data.fallback,
+            },
+          }));
+          void refresh();
+          return;
+        }
         if (event === 'text_delta') {
           assistant = { ...assistant, content: assistant.content + data.delta };
         } else if (event === 'thinking_delta') {
@@ -568,11 +600,59 @@ export default function App() {
             </div>
           ))}
           {agents.length === 0 && <p className="agent-directory-empty">No agents yet.</p>}
+          <div className="mt-8">
+            <header className="agent-directory-header">
+              <h1>Routers</h1>
+              <button type="button" onClick={() => setRouterModal({})}>+ New router</button>
+            </header>
+            {routers.length === 0 ? (
+              <p className="agent-directory-empty">No routers configured yet.</p>
+            ) : (
+              routers.map((rt) => (
+                <div className="agent-directory-row" key={rt.id}>
+                  <button
+                    type="button"
+                    className="agent-directory-profile"
+                    onClick={() => {
+                      setShowAgents(false);
+                      createSession(undefined, false);
+                      setDraftSession((d) => (d ? { ...d, routerId: rt.id } : d));
+                    }}
+                  >
+                    <span className="agent-directory-icon flex items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)]">
+                      <Route size={18} className="text-[#ed9871]" />
+                    </span>
+                    <span>
+                      <strong>{rt.name}</strong>
+                      {rt.description && <small>{rt.description}</small>}
+                    </span>
+                  </button>
+                  <span className="agent-directory-date">
+                    {rt.engineType === 'jev' ? 'Decision Model' : rt.harness}
+                  </span>
+                  <div className="agent-directory-actions">
+                    <button type="button" onClick={() => setRouterModal({ router: rt })}>Edit</button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!window.confirm(`Delete router ${rt.name}?`)) return;
+                        void ernesteApi.routers.delete(rt.id).then(() => refresh()).catch((err) => setNotice(String(err)));
+                      }}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </main>
       ) : <ChatWorkspace
         key={sessionId || `draft-${draftSession?.agentProfileId ?? ''}`}
         agent={agent}
         session={session}
+        routers={routers}
+        routingState={routingStates[sessionId]}
         messages={messages}
         approvals={currentDetail?.approvals ?? []}
         sandboxes={sandboxes}
@@ -621,6 +701,20 @@ export default function App() {
             </button>
           )}
         </div>
+      )}
+      {routerModal && (
+        <RouterModal
+          router={routerModal.router}
+          agents={agents}
+          sandboxes={sandboxes}
+          directProviders={directProviders}
+          onClose={() => setRouterModal(null)}
+          onSaved={() => {
+            setRouterModal(null);
+            void refresh();
+          }}
+          onError={setNotice}
+        />
       )}
       {modal === 'settings' && (
         <SettingsModal

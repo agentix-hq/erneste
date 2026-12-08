@@ -29,6 +29,36 @@ export interface Session {
   thinkingLevel: string;
   contextTier: string;
   guardianReview?: boolean;
+  routerId?: string | null;
+  routedToAgentId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface DirectApiProvider {
+  id: string;
+  kind: 'openai' | 'jev';
+  name: string;
+  baseUrl: string;
+  modelId: string | null;
+  hasApiKey: boolean;
+  allowInsecureTls: boolean;
+  models: string[];
+  enabled: boolean;
+  createdAt: string;
+}
+export interface RouterConfig {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  engineType: 'harness' | 'direct-openai' | 'jev';
+  harness: string;
+  model: string;
+  directProviderId: string | null;
+  whitelistAgentIds: string[];
+  blacklistAgentIds: string[];
+  fallbackAgentId: string | null;
+  enabled: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -110,7 +140,7 @@ type AuthSession = JsonDates<typeof Schema.session.$inferSelect>;
 type Credentials = { email: string; password: string };
 type AgentInput = Partial<Omit<Agent, 'id'>>;
 type SessionInput = Partial<
-  Pick<Session, 'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview'>
+  Pick<Session, 'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId'>
 >;
 type RemoteMcpInput = Partial<Pick<typeof Schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>>;
 type ApprovalDecision = 'approved_once' | 'approved_session' | 'denied';
@@ -301,6 +331,72 @@ export const ernesteApi = {
     addFxProvider: (json: { name: string; baseUrl: string; apiKey?: string }) =>
       readSuccess(rpc.api.sandboxes.fx.providers.$post({ json })),
   },
+  directApi: {
+    list: () => readSuccess(rpc.api['direct-api'].$get()),
+    create: (json: {
+      kind?: 'openai' | 'jev';
+      name: string;
+      baseUrl: string;
+      modelId?: string;
+      apiKey?: string;
+      allowInsecureTls?: boolean;
+      enabled?: boolean;
+    }) => readSuccess(rpc.api['direct-api'].$post({ json })),
+    update: (
+      id: string,
+      json: {
+        name?: string;
+        baseUrl?: string;
+        modelId?: string | null;
+        apiKey?: string | null;
+        allowInsecureTls?: boolean;
+        enabled?: boolean;
+      },
+    ) => readSuccess(rpc.api['direct-api'][':id'].$patch({ param: idParam(id), json })),
+    delete: (id: string) =>
+      readSuccess(rpc.api['direct-api'][':id'].$delete({ param: idParam(id) })),
+    discover: (id: string) =>
+      readSuccess(rpc.api['direct-api'][':id'].discover.$post({ param: idParam(id) })),
+  },
+  titleGeneration: {
+    get: () => readSuccess(rpc.api.settings['title-generation'].$get()),
+    update: (json: { primary?: string; fallback?: string }) =>
+      readSuccess(rpc.api.settings['title-generation'].$patch({ json })),
+  },
+  routers: {
+    list: () => readSuccess(rpc.api.routers.$get()),
+    create: (json: {
+      name: string;
+      description?: string;
+      instructions?: string;
+      engineType?: 'harness' | 'direct-openai' | 'jev';
+      harness?: string;
+      model?: string;
+      directProviderId?: string | null;
+      whitelistAgentIds?: string[];
+      blacklistAgentIds?: string[];
+      fallbackAgentId?: string | null;
+      enabled?: boolean;
+    }) => readSuccess(rpc.api.routers.$post({ json })),
+    update: (
+      id: string,
+      json: {
+        name?: string;
+        description?: string;
+        instructions?: string;
+        engineType?: 'harness' | 'direct-openai' | 'jev';
+        harness?: string;
+        model?: string;
+        directProviderId?: string | null;
+        whitelistAgentIds?: string[];
+        blacklistAgentIds?: string[];
+        fallbackAgentId?: string | null;
+        enabled?: boolean;
+      },
+    ) => readSuccess(rpc.api.routers[':id'].$patch({ param: idParam(id), json })),
+    delete: (id: string) =>
+      readSuccess(rpc.api.routers[':id'].$delete({ param: idParam(id) })),
+  },
   bearerTokens: {
     list: () => readSuccess(rpc.api.settings.tokens.$get()),
     create: (json: { agentProfileId: string; label: string }) =>
@@ -354,6 +450,15 @@ type MessageEvents = {
   approval_resolved: { type: 'approval_resolved'; id: string; data: unknown };
   handoff_started: { type: 'handoff_started'; data?: unknown };
   handoff_completed: { type: 'handoff_completed'; data?: unknown };
+  routing_started: { routerId: string; routerName: string };
+  routing_completed: {
+    routerId: string;
+    routerName: string;
+    targetAgentId: string;
+    targetAgentName: string;
+    fallback?: boolean;
+  };
+  session_title: { type: 'session_title'; title: string };
   done: { message: Message };
   error: { error: string };
 };

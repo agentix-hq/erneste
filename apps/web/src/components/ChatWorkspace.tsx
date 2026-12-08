@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Brain, ChevronDown, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Paperclip } from 'lucide-react';
-import { ernesteApi, type Agent, type Approval, type Message, type Sandbox, type Session } from '../lib/api';
+import { ernesteApi, type Agent, type Approval, type Message, type RouterConfig, type Sandbox, type Session } from '../lib/api';
 import { ScrollArea } from './ui/scroll-area';
 import { ApprovalCard } from './ApprovalCard';
 import { ComposerPicker } from './ComposerPicker';
@@ -51,6 +51,31 @@ function ThinkingBlock({ text, active }: { text: string; active: boolean }) {
     </details>
   );
 }
+export interface RoutingStatus {
+  phase: 'routing' | 'routed';
+  routerName: string;
+  targetAgentName?: string;
+  fallback?: boolean;
+}
+function RoutingMarker({ routing, hasResponse }: { routing: RoutingStatus; hasResponse: boolean }) {
+  const isWaiting = routing.phase === 'routing' || !hasResponse;
+  const label =
+    routing.phase === 'routing'
+      ? `Routing using ${routing.routerName}...`
+      : hasResponse
+        ? `Routed to ${routing.targetAgentName || 'Agent'}${routing.fallback ? ' (fallback)' : ''}`
+        : `Routing to Agent ${routing.targetAgentName || 'Agent'}${routing.fallback ? ' (fallback)' : ''}...`;
+  return (
+    <div className="tool-activity">
+      <div className="tool-activity-item">
+        <div className="flex items-center gap-2 py-1 text-sm text-[var(--muted-foreground)]">
+          <Marker status={isWaiting ? 'waiting' : 'idle'} compact />
+          <span>{label}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
 function WaitingMarker({ sending, startingSandbox }: { sending: boolean; startingSandbox?: boolean }) {
   return (
     <div className="tool-activity">
@@ -75,6 +100,8 @@ export function ChatWorkspace({
   messages,
   approvals,
   sandboxes,
+  routers,
+  routingState,
   busy,
   onChange,
   onSend,
@@ -90,6 +117,8 @@ export function ChatWorkspace({
   messages: Message[];
   approvals: Approval[];
   sandboxes: Sandbox[];
+  routers?: RouterConfig[];
+  routingState?: RoutingStatus;
   busy: boolean;
   onChange: (c: Partial<Session>) => void;
   onSend: (s: string) => Promise<void>;
@@ -196,7 +225,7 @@ export function ChatWorkspace({
           </button>
         </div>
         <div className="composer-actions">
-          <ComposerPicker session={session} sandboxes={sandboxes} onChange={onChange} />
+          <ComposerPicker session={session} sandboxes={sandboxes} routers={routers} onChange={onChange} />
           <button
             className="composer-send"
             aria-label="Send message"
@@ -264,6 +293,9 @@ export function ChatWorkspace({
                   <HatIcon size={22} color={agent?.hatColor} glyph={agent?.hatGlyph} />
                   <span>{agent?.name || 'Erneste'}</span>
                 </div>
+                {index === messages.length - 1 && routingState && (
+                  <RoutingMarker routing={routingState} hasResponse={Boolean(m.content.trim())} />
+                )}
                 {m.thinkingText && (
                   <ThinkingBlock
                     text={m.thinkingText}
