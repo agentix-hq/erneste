@@ -3,12 +3,15 @@ export interface WebSearchProvider {
   search(query: string): Promise<unknown>;
 }
 export class SearXNGProvider implements WebSearchProvider {
-  constructor(private url: string) {}
+  constructor(
+    private url: string,
+    private fetcher: (input: string | URL | Request, init?: RequestInit) => Promise<Response> = fetch,
+  ) {}
   async search(query: string) {
     const url = new URL('/search', this.url);
     url.searchParams.set('q', query);
     url.searchParams.set('format', 'json');
-    const response = await fetch(url);
+    const response = await this.fetcher(url);
     if (!response.ok) throw new Error(`Search HTTP ${response.status}`);
     return response.json();
   }

@@ -1,6 +1,7 @@
 export * from './permissions';
 export * from './secrets';
 export * from './plugins';
+export * from './proxy-fetch';
 export * from './starter-plugins/erneste-meta';
 export * from './remote-mcp';
 export * from './mcp-oauth';
