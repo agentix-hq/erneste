@@ -179,6 +179,34 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS direct_api_providers (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'openai',
+  name TEXT NOT NULL,
+  base_url TEXT NOT NULL,
+  model_id TEXT,
+  api_key_enc TEXT,
+  allow_insecure_tls INTEGER NOT NULL DEFAULT 0,
+  models_json TEXT NOT NULL DEFAULT '[]',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS routers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  instructions TEXT NOT NULL DEFAULT '',
+  engine_type TEXT NOT NULL DEFAULT 'harness',
+  harness TEXT NOT NULL DEFAULT 'codex',
+  model TEXT NOT NULL DEFAULT '',
+  direct_provider_id TEXT,
+  whitelist_agent_ids_json TEXT NOT NULL DEFAULT '[]',
+  blacklist_agent_ids_json TEXT NOT NULL DEFAULT '[]',
+  fallback_agent_id TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;
 
 export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite') {
@@ -197,6 +225,12 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   const sessCols = sqlite.query('PRAGMA table_info(chat_sessions)').all() as Array<{ name: string }>;
   if (!sessCols.some((c) => c.name === 'guardian_review')) {
     sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN guardian_review INTEGER NOT NULL DEFAULT 1');
+  }
+  if (!sessCols.some((c) => c.name === 'router_id')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN router_id TEXT');
+  }
+  if (!sessCols.some((c) => c.name === 'routed_to_agent_id')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN routed_to_agent_id TEXT');
   }
   const mcpCols = sqlite.query('PRAGMA table_info(remote_mcps)').all() as Array<{ name: string }>;
   const searchCols = sqlite.query('PRAGMA table_info(web_search_providers)').all() as Array<{ name: string }>;

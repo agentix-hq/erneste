@@ -28,6 +28,7 @@ const rpcInput = <Input extends { json?: object; query?: object }>() =>
 import { MetaCapabilitySchema, type MetaCapability } from '@erneste/shared';
 import {
   buildAuthorizationUrl,
+  decryptSecret,
   discoverMcpOAuth,
   encryptSecret,
   evaluatePolicy,
@@ -42,6 +43,14 @@ import {
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { InboundOAuthServer } from './inbound-oauth';
+import {
+  buildRouterPrompt,
+  discoverOpenAiModels,
+  filterEligibleAgents,
+  parseRoutedAgentId,
+  runJevChoice,
+  runOpenAiChatCompletion,
+} from './direct-api';
 import {
   getOAuthSecretKey,
   parseStoredOAuth,
@@ -67,7 +76,7 @@ function serializeAgent(row: typeof schema.agentProfiles.$inferSelect) {
   return { ...row, metaCapabilities: parseMetaCapabilities(row.metaCapabilitiesJson) };
 }
 type SessionInput = Partial<Pick<typeof schema.chatSessions.$inferSelect,
-  'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview'>>;
+  'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId'>>;
 type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>>;
 type Credentials = { email: string; password: string };
 
@@ -412,6 +421,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             : profile.guardianReview === 'off'
               ? false
               : true,
+        routerId: body.routerId ? String(body.routerId) : null,
+        routedToAgentId: null,
         createdAt: now,
         updatedAt: now,
       };
@@ -629,26 +640,168 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       };
       return streamSSE(c, async (stream) => {
         let replyText = '';
+        let emittedTitle = false;
+        let currentSession = session;
+        let currentProfile = profile;
         try {
-          const adapter = runtime.adapters.get(session.harness as Harness);
+          // Turn-1 Router execution (locks session to routed agent for follow-up turns)
+          if (currentSession.routerId && !currentSession.routedToAgentId) {
+            const routerRow = db
+              .select()
+              .from(schema.routers)
+              .where(eq(schema.routers.id, currentSession.routerId))
+              .get();
+            if (routerRow && routerRow.enabled) {
+              await stream.writeSSE({
+                event: 'routing_started',
+                data: JSON.stringify({ routerId: routerRow.id, routerName: routerRow.name }),
+              });
+              const allAgents = db.select().from(schema.agentProfiles).all();
+              let whitelist: string[] = [];
+              let blacklist: string[] = [];
+              try { whitelist = JSON.parse(routerRow.whitelistAgentIdsJson || '[]'); } catch {}
+              try { blacklist = JSON.parse(routerRow.blacklistAgentIdsJson || '[]'); } catch {}
+              const candidates = filterEligibleAgents(
+                allAgents.map((a) => ({ id: a.id, name: a.name, description: a.description })),
+                Array.isArray(whitelist) ? whitelist : [],
+                Array.isArray(blacklist) ? blacklist : [],
+              );
+              let chosenId: string | null = null;
+              let usedFallback = false;
+              if (candidates.length > 0) {
+                try {
+                  if (routerRow.engineType === 'jev' && routerRow.directProviderId) {
+                    const dp = db
+                      .select()
+                      .from(schema.directApiProviders)
+                      .where(eq(schema.directApiProviders.id, routerRow.directProviderId))
+                      .get();
+                    if (dp && dp.enabled) {
+                      const jevRes = await runJevChoice({
+                        baseUrl: dp.baseUrl,
+                        model: dp.modelId || 'jev-latest',
+                        apiKey: dp.apiKeyEnc ? decryptSecret(dp.apiKeyEnc, getOAuthSecretKey()) : undefined,
+                        allowInsecureTls: dp.allowInsecureTls,
+                        state: content,
+                        instructions:
+                          routerRow.instructions ||
+                          'Select the best agent to handle this user request.',
+                        options: candidates.map((a) => a.id),
+                      });
+                      chosenId = parseRoutedAgentId(jevRes.selected, candidates);
+                    }
+                  } else if (routerRow.engineType === 'direct-openai' && routerRow.directProviderId) {
+                    const dp = db
+                      .select()
+                      .from(schema.directApiProviders)
+                      .where(eq(schema.directApiProviders.id, routerRow.directProviderId))
+                      .get();
+                    if (dp && dp.enabled) {
+                      const rawOut = await runOpenAiChatCompletion({
+                        baseUrl: dp.baseUrl,
+                        model: routerRow.model,
+                        apiKey: dp.apiKeyEnc ? decryptSecret(dp.apiKeyEnc, getOAuthSecretKey()) : undefined,
+                        allowInsecureTls: dp.allowInsecureTls,
+                        prompt: buildRouterPrompt(content, candidates, routerRow.instructions),
+                      });
+                      chosenId = parseRoutedAgentId(rawOut, candidates);
+                    }
+                  } else {
+                    const routerAdapter = runtime.adapters.get(routerRow.harness as Harness);
+                    if (routerAdapter) {
+                      const rWorkspace = runtime.getAgentWorkspaceDir(currentSession.agentProfileId);
+                      const rSessId = await routerAdapter.startSession(rWorkspace, []);
+                      if (routerRow.model) await routerAdapter.setModel?.(rSessId, routerRow.model);
+                      let out = '';
+                      for await (const ev of routerAdapter.sendPrompt(
+                        rSessId,
+                        buildRouterPrompt(content, candidates, routerRow.instructions),
+                      )) {
+                        if (ev.type === 'text_delta') out += ev.text;
+                      }
+                      chosenId = parseRoutedAgentId(out, candidates);
+                    }
+                  }
+                } catch {
+                  chosenId = null;
+                }
+                if (!chosenId) {
+                  usedFallback = true;
+                  chosenId =
+                    (routerRow.fallbackAgentId &&
+                    candidates.some((a) => a.id === routerRow.fallbackAgentId)
+                      ? routerRow.fallbackAgentId
+                      : candidates[0].id);
+                }
+                const targetAgent = allAgents.find((a) => a.id === chosenId);
+                if (targetAgent) {
+                  const nextHarness =
+                    targetAgent.defaultHarness && targetAgent.defaultHarness !== 'default'
+                      ? targetAgent.defaultHarness
+                      : currentSession.harness;
+                  const nextModel =
+                    targetAgent.defaultModel && targetAgent.defaultModel !== 'default'
+                      ? targetAgent.defaultModel
+                      : currentSession.model;
+                  currentSession = {
+                    ...currentSession,
+                    agentProfileId: targetAgent.id,
+                    routedToAgentId: targetAgent.id,
+                    harness: nextHarness,
+                    model: nextModel,
+                    updatedAt: new Date().toISOString(),
+                  };
+                  currentProfile = targetAgent;
+                  db.update(schema.chatSessions)
+                    .set({
+                      agentProfileId: targetAgent.id,
+                      routedToAgentId: targetAgent.id,
+                      harness: nextHarness,
+                      model: nextModel,
+                      updatedAt: currentSession.updatedAt,
+                    })
+                    .where(eq(schema.chatSessions.id, id))
+                    .run();
+                  await stream.writeSSE({
+                    event: 'routing_completed',
+                    data: JSON.stringify({
+                      routerId: routerRow.id,
+                      routerName: routerRow.name,
+                      targetAgentId: targetAgent.id,
+                      targetAgentName: targetAgent.name,
+                      fallback: usedFallback,
+                    }),
+                  });
+                }
+              }
+            }
+          }
+
+          const effectiveIdentity = {
+            agentId: currentSession.agentProfileId,
+            root: runtime.agentWorkspaceRoot,
+            tier: currentSession.contextTier as ContextTier,
+            instructions: currentProfile?.instructions ?? '',
+          };
+          const adapter = runtime.adapters.get(currentSession.harness as Harness);
           if (!adapter) throw new Error('Unknown harness');
           let active = runtime.harnessSessions.get(id);
-          await generateIdentityLayer(identity);
-          const starting = !active || active.harness !== session.harness;
+          await generateIdentityLayer(effectiveIdentity);
+          const starting = !active || active.harness !== currentSession.harness;
           if (!active || starting) {
-            const workspace = runtime.getAgentWorkspaceDir(session.agentProfileId);
-            let mcpToken = runtime.sandboxMcpTokens.get(session.agentProfileId);
+            const workspace = runtime.getAgentWorkspaceDir(currentSession.agentProfileId);
+            let mcpToken = runtime.sandboxMcpTokens.get(currentSession.agentProfileId);
             if (!mcpToken) {
               mcpToken = `erneste_sandbox_${crypto.randomUUID().replace(/-/g, '')}`;
               db.insert(schema.bearerTokens).values({
                 id: `tok-${crypto.randomUUID().slice(0, 8)}`,
-                label: `sandbox-mcp:${session.agentProfileId}`,
+                label: `sandbox-mcp:${currentSession.agentProfileId}`,
                 tokenPrefix: mcpToken.slice(0, 12),
                 tokenHash: hashToken(mcpToken),
-                agentProfileId: session.agentProfileId,
+                agentProfileId: currentSession.agentProfileId,
                 createdAt: new Date().toISOString(),
               }).run();
-              runtime.sandboxMcpTokens.set(session.agentProfileId, mcpToken);
+              runtime.sandboxMcpTokens.set(currentSession.agentProfileId, mcpToken);
             }
             const mcpServers = [{
               name: 'erneste',
@@ -657,18 +810,18 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
             }];
             const harnessSessionId = await adapter.startSession(workspace, mcpServers);
-            active = { harness: session.harness, id: harnessSessionId };
+            active = { harness: currentSession.harness, id: harnessSessionId };
             runtime.harnessSessions.set(id, active);
           }
-          if (session.model && active.model !== session.model) {
-            await adapter.setModel?.(active.id, session.model);
-            active.model = session.model;
+          if (currentSession.model && active.model !== currentSession.model) {
+            await adapter.setModel?.(active.id, currentSession.model);
+            active.model = currentSession.model;
           }
-          if (session.harness === 'codex') {
+          if (currentSession.harness === 'codex') {
             await adapter.setConfigOption?.(
               active.id,
               'mode',
-              session.guardianReview === false ? 'agent-full-access' : 'agent',
+              currentSession.guardianReview === false ? 'agent-full-access' : 'agent',
             ).catch(() => {});
           }
           let availableToolsBlock = '';
@@ -741,6 +894,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             if (event.type === 'error') throw new Error(event.message);
             if (event.type === 'text_delta') replyText += event.text;
             if (event.type === 'session_title') {
+              emittedTitle = true;
               db.update(schema.chatSessions)
                 .set({ title: event.title, updatedAt: new Date().toISOString() })
                 .where(eq(schema.chatSessions.id, id))
@@ -750,6 +904,59 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           }
           const assistantMsg = { id: `msg-${crypto.randomUUID()}`, sessionId: id, role: 'assistant', content: replyText, createdAt: new Date().toISOString() };
           db.insert(schema.messages).values(assistantMsg).run();
+
+          // Direct API Title Generation fallback (only when Harness Default didn't emit session_title)
+          if (shouldAutoTitle && !emittedTitle) {
+            const titleCfgRow = db
+              .select()
+              .from(schema.appSettings)
+              .where(eq(schema.appSettings.key, 'title_generation'))
+              .get();
+            if (titleCfgRow) {
+              try {
+                const cfg = JSON.parse(titleCfgRow.value) as { primary?: string; fallback?: string };
+                const trySpecs = [cfg.primary, cfg.fallback].filter(
+                  (s): s is string => Boolean(s && s.startsWith('direct:')),
+                );
+                for (const spec of trySpecs) {
+                  const [, providerId, ...rest] = spec.split(':');
+                  const modelId = rest.join(':');
+                  const dp = db
+                    .select()
+                    .from(schema.directApiProviders)
+                    .where(eq(schema.directApiProviders.id, providerId))
+                    .get();
+                  if (!dp || !dp.enabled || !modelId) continue;
+                  try {
+                    const generated = await runOpenAiChatCompletion({
+                      baseUrl: dp.baseUrl,
+                      model: modelId,
+                      apiKey: dp.apiKeyEnc ? decryptSecret(dp.apiKeyEnc, getOAuthSecretKey()) : undefined,
+                      allowInsecureTls: dp.allowInsecureTls,
+                      timeoutMs: 8_000,
+                      prompt: `Generate a concise 3-6 word title (no quotes, no punctuation at end) for this chat:\nUser: ${content.slice(0, 400)}\nAssistant: ${replyText.slice(0, 400)}`,
+                    });
+                    const cleanTitle = generated.replace(/^["']|["']$/g, '').trim().slice(0, 60);
+                    if (cleanTitle) {
+                      db.update(schema.chatSessions)
+                        .set({ title: cleanTitle, updatedAt: new Date().toISOString() })
+                        .where(eq(schema.chatSessions.id, id))
+                        .run();
+                      await stream.writeSSE({
+                        event: 'session_title',
+                        data: JSON.stringify({ type: 'session_title', title: cleanTitle }),
+                      });
+                      break;
+                    }
+                  } catch {
+                    // try next fallback
+                  }
+                }
+              } catch {
+                // ignore invalid title_generation config
+              }
+            }
+          }
           await stream.writeSSE({ event: 'done', data: JSON.stringify({ message: assistantMsg }) });
         } catch (error) {
           await stream.writeSSE({ event: 'error', data: JSON.stringify({ error: String(error) }) });
@@ -1712,6 +1919,297 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         return c.json({ importedAgents, importedMcps });
       },
     )
+
+    // External MCP Gateway Bearer Tokens
+    // Direct API Providers (OpenAI-compatible & Jev Decision Models)
+    .get('/api/direct-api', (c) => {
+      const providers = db.select().from(schema.directApiProviders).all().map((p) => {
+        let models: string[] = [];
+        try {
+          const parsed = JSON.parse(p.modelsJson || '[]');
+          if (Array.isArray(parsed)) models = parsed.map(String);
+        } catch {}
+        return {
+          id: p.id,
+          kind: p.kind === 'jev' ? 'jev' : 'openai',
+          name: p.name,
+          baseUrl: p.baseUrl,
+          modelId: p.modelId ?? null,
+          hasApiKey: Boolean(p.apiKeyEnc),
+          allowInsecureTls: p.allowInsecureTls,
+          models,
+          enabled: p.enabled,
+          createdAt: p.createdAt,
+        };
+      });
+      return c.json({ providers });
+    })
+    .post(
+      '/api/direct-api',
+      rpcInput<{
+        json: {
+          kind?: 'openai' | 'jev';
+          name: string;
+          baseUrl: string;
+          modelId?: string;
+          apiKey?: string;
+          allowInsecureTls?: boolean;
+          enabled?: boolean;
+        };
+      }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const kind = body.kind === 'jev' ? 'jev' : 'openai';
+        const name = String(body.name ?? '').trim();
+        const baseUrl = String(body.baseUrl ?? '').trim();
+        if (!name || !baseUrl) return c.json({ error: 'Name and Base URL are required' }, 400);
+        const apiKey = String(body.apiKey ?? '').trim();
+        let models: string[] = [];
+        if (kind === 'openai') {
+          models = await discoverOpenAiModels({
+            baseUrl,
+            apiKey: apiKey || undefined,
+            allowInsecureTls: Boolean(body.allowInsecureTls),
+            timeoutMs: 6_000,
+          }).catch(() => []);
+        }
+        const record = {
+          id: `dapi-${crypto.randomUUID().slice(0, 8)}`,
+          kind,
+          name,
+          baseUrl,
+          modelId: body.modelId ? String(body.modelId).trim() : null,
+          apiKeyEnc: apiKey ? encryptSecret(apiKey, getOAuthSecretKey()) : null,
+          allowInsecureTls: Boolean(body.allowInsecureTls),
+          modelsJson: JSON.stringify(models),
+          enabled: body.enabled ?? true,
+          createdAt: new Date().toISOString(),
+        };
+        db.insert(schema.directApiProviders).values(record).run();
+        return c.json(
+          {
+            provider: {
+              id: record.id,
+              kind,
+              name: record.name,
+              baseUrl: record.baseUrl,
+              modelId: record.modelId,
+              hasApiKey: Boolean(record.apiKeyEnc),
+              allowInsecureTls: record.allowInsecureTls,
+              models,
+              enabled: record.enabled,
+              createdAt: record.createdAt,
+            },
+          },
+          201,
+        );
+      },
+    )
+    .patch(
+      '/api/direct-api/:id',
+      rpcInput<{
+        json: {
+          name?: string;
+          baseUrl?: string;
+          modelId?: string | null;
+          apiKey?: string | null;
+          allowInsecureTls?: boolean;
+          enabled?: boolean;
+        };
+      }>(),
+      async (c) => {
+        const id = c.req.param('id');
+        const body = await c.req.json();
+        const existing = db.select().from(schema.directApiProviders).where(eq(schema.directApiProviders.id, id)).get();
+        if (!existing) return c.json({ error: 'Direct API provider not found' }, 404);
+        const updated = {
+          ...existing,
+          ...(body.name !== undefined ? { name: String(body.name).trim() || existing.name } : {}),
+          ...(body.baseUrl !== undefined ? { baseUrl: String(body.baseUrl).trim() } : {}),
+          ...(body.modelId !== undefined ? { modelId: body.modelId ? String(body.modelId).trim() : null } : {}),
+          ...(body.apiKey !== undefined
+            ? { apiKeyEnc: body.apiKey ? encryptSecret(String(body.apiKey).trim(), getOAuthSecretKey()) : null }
+            : {}),
+          ...(body.allowInsecureTls !== undefined ? { allowInsecureTls: Boolean(body.allowInsecureTls) } : {}),
+          ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+        };
+        db.update(schema.directApiProviders).set(updated).where(eq(schema.directApiProviders.id, id)).run();
+        return c.json({ updated: true });
+      },
+    )
+    .delete('/api/direct-api/:id', (c) => {
+      db.delete(schema.directApiProviders).where(eq(schema.directApiProviders.id, c.req.param('id'))).run();
+      return c.json({ deleted: true });
+    })
+    .post('/api/direct-api/:id/discover', async (c) => {
+      const id = c.req.param('id');
+      const existing = db.select().from(schema.directApiProviders).where(eq(schema.directApiProviders.id, id)).get();
+      if (!existing) return c.json({ error: 'Direct API provider not found' }, 404);
+      try {
+        const models = await discoverOpenAiModels({
+          baseUrl: existing.baseUrl,
+          apiKey: existing.apiKeyEnc ? decryptSecret(existing.apiKeyEnc, getOAuthSecretKey()) : undefined,
+          allowInsecureTls: existing.allowInsecureTls,
+        });
+        db.update(schema.directApiProviders)
+          .set({ modelsJson: JSON.stringify(models) })
+          .where(eq(schema.directApiProviders.id, id))
+          .run();
+        return c.json({ models });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    })
+
+    // Title Generation Settings
+    .get('/api/settings/title-generation', (c) => {
+      const row = db.select().from(schema.appSettings).where(eq(schema.appSettings.key, 'title_generation')).get();
+      let primary = 'harness-default';
+      let fallback = '';
+      if (row) {
+        try {
+          const parsed = JSON.parse(row.value) as { primary?: string; fallback?: string };
+          if (parsed.primary) primary = parsed.primary;
+          if (parsed.fallback) fallback = parsed.fallback;
+        } catch {}
+      }
+      return c.json({ primary, fallback });
+    })
+    .patch(
+      '/api/settings/title-generation',
+      rpcInput<{ json: { primary?: string; fallback?: string } }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const value = JSON.stringify({
+          primary: String(body.primary ?? 'harness-default'),
+          fallback: String(body.fallback ?? ''),
+        });
+        const now = new Date().toISOString();
+        const existing = db.select().from(schema.appSettings).where(eq(schema.appSettings.key, 'title_generation')).get();
+        if (existing) {
+          db.update(schema.appSettings).set({ value, updatedAt: now }).where(eq(schema.appSettings.key, 'title_generation')).run();
+        } else {
+          db.insert(schema.appSettings).values({ key: 'title_generation', value, updatedAt: now }).run();
+        }
+        return c.json({ saved: true });
+      },
+    )
+
+    // Routers
+    .get('/api/routers', (c) => {
+      const list = db.select().from(schema.routers).all().map((r) => {
+        let whitelistAgentIds: string[] = [];
+        let blacklistAgentIds: string[] = [];
+        try { whitelistAgentIds = JSON.parse(r.whitelistAgentIdsJson || '[]'); } catch {}
+        try { blacklistAgentIds = JSON.parse(r.blacklistAgentIdsJson || '[]'); } catch {}
+        return {
+          id: r.id,
+          name: r.name,
+          description: r.description,
+          instructions: r.instructions,
+          engineType: (r.engineType as 'harness' | 'direct-openai' | 'jev') || 'harness',
+          harness: r.harness,
+          model: r.model,
+          directProviderId: r.directProviderId ?? null,
+          whitelistAgentIds,
+          blacklistAgentIds,
+          fallbackAgentId: r.fallbackAgentId ?? null,
+          enabled: r.enabled,
+          createdAt: r.createdAt,
+          updatedAt: r.updatedAt,
+        };
+      });
+      return c.json({ routers: list });
+    })
+    .post(
+      '/api/routers',
+      rpcInput<{
+        json: {
+          name: string;
+          description?: string;
+          instructions?: string;
+          engineType?: 'harness' | 'direct-openai' | 'jev';
+          harness?: string;
+          model?: string;
+          directProviderId?: string | null;
+          whitelistAgentIds?: string[];
+          blacklistAgentIds?: string[];
+          fallbackAgentId?: string | null;
+          enabled?: boolean;
+        };
+      }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const name = String(body.name ?? '').trim();
+        if (!name) return c.json({ error: 'Router name is required' }, 400);
+        const now = new Date().toISOString();
+        const record = {
+          id: `router-${crypto.randomUUID().slice(0, 8)}`,
+          name,
+          description: String(body.description ?? '').trim(),
+          instructions: String(body.instructions ?? '').trim(),
+          engineType: ['harness', 'direct-openai', 'jev'].includes(String(body.engineType))
+            ? String(body.engineType)
+            : 'harness',
+          harness: String(body.harness ?? 'codex'),
+          model: String(body.model ?? ''),
+          directProviderId: body.directProviderId ? String(body.directProviderId) : null,
+          whitelistAgentIdsJson: JSON.stringify(Array.isArray(body.whitelistAgentIds) ? body.whitelistAgentIds : []),
+          blacklistAgentIdsJson: JSON.stringify(Array.isArray(body.blacklistAgentIds) ? body.blacklistAgentIds : []),
+          fallbackAgentId: body.fallbackAgentId ? String(body.fallbackAgentId) : null,
+          enabled: body.enabled ?? true,
+          createdAt: now,
+          updatedAt: now,
+        };
+        db.insert(schema.routers).values(record).run();
+        return c.json({ router: record }, 201);
+      },
+    )
+    .patch(
+      '/api/routers/:id',
+      rpcInput<{
+        json: {
+          name?: string;
+          description?: string;
+          instructions?: string;
+          engineType?: 'harness' | 'direct-openai' | 'jev';
+          harness?: string;
+          model?: string;
+          directProviderId?: string | null;
+          whitelistAgentIds?: string[];
+          blacklistAgentIds?: string[];
+          fallbackAgentId?: string | null;
+          enabled?: boolean;
+        };
+      }>(),
+      async (c) => {
+        const id = c.req.param('id');
+        const body = await c.req.json();
+        const existing = db.select().from(schema.routers).where(eq(schema.routers.id, id)).get();
+        if (!existing) return c.json({ error: 'Router not found' }, 404);
+        const updated = {
+          ...existing,
+          ...(body.name !== undefined ? { name: String(body.name).trim() || existing.name } : {}),
+          ...(body.description !== undefined ? { description: String(body.description).trim() } : {}),
+          ...(body.instructions !== undefined ? { instructions: String(body.instructions).trim() } : {}),
+          ...(body.engineType !== undefined ? { engineType: String(body.engineType) } : {}),
+          ...(body.harness !== undefined ? { harness: String(body.harness) } : {}),
+          ...(body.model !== undefined ? { model: String(body.model) } : {}),
+          ...(body.directProviderId !== undefined ? { directProviderId: body.directProviderId ? String(body.directProviderId) : null } : {}),
+          ...(body.whitelistAgentIds !== undefined ? { whitelistAgentIdsJson: JSON.stringify(body.whitelistAgentIds) } : {}),
+          ...(body.blacklistAgentIds !== undefined ? { blacklistAgentIdsJson: JSON.stringify(body.blacklistAgentIds) } : {}),
+          ...(body.fallbackAgentId !== undefined ? { fallbackAgentId: body.fallbackAgentId ? String(body.fallbackAgentId) : null } : {}),
+          ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+          updatedAt: new Date().toISOString(),
+        };
+        db.update(schema.routers).set(updated).where(eq(schema.routers.id, id)).run();
+        return c.json({ router: updated });
+      },
+    )
+    .delete('/api/routers/:id', (c) => {
+      db.delete(schema.routers).where(eq(schema.routers.id, c.req.param('id'))).run();
+      return c.json({ deleted: true });
+    })
 
     // External MCP Gateway Bearer Tokens
     .get('/api/settings/tokens', (c) => {

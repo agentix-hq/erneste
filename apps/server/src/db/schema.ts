@@ -74,6 +74,8 @@ export const chatSessions = sqliteTable('chat_sessions', {
   thinkingLevel: text('thinking_level').notNull().default('Low'),
   contextTier: text('context_tier').notNull().default('full'),
   guardianReview: integer('guardian_review', { mode: 'boolean' }).notNull().default(true),
+  routerId: text('router_id'),
+  routedToAgentId: text('routed_to_agent_id'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
@@ -196,5 +198,35 @@ export const bearerTokens = sqliteTable('bearer_tokens', {
 export const appSettings = sqliteTable('app_settings', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const directApiProviders = sqliteTable('direct_api_providers', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull().default('openai'),
+  name: text('name').notNull(),
+  baseUrl: text('base_url').notNull(),
+  modelId: text('model_id'),
+  apiKeyEnc: text('api_key_enc'),
+  allowInsecureTls: integer('allow_insecure_tls', { mode: 'boolean' }).notNull().default(false),
+  modelsJson: text('models_json').notNull().default('[]'),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  createdAt: text('created_at').notNull(),
+});
+
+export const routers = sqliteTable('routers', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  instructions: text('instructions').notNull().default(''),
+  engineType: text('engine_type').notNull().default('harness'),
+  harness: text('harness').notNull().default('codex'),
+  model: text('model').notNull().default(''),
+  directProviderId: text('direct_provider_id'),
+  whitelistAgentIdsJson: text('whitelist_agent_ids_json').notNull().default('[]'),
+  blacklistAgentIdsJson: text('blacklist_agent_ids_json').notNull().default('[]'),
+  fallbackAgentId: text('fallback_agent_id'),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
