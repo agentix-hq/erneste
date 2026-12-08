@@ -9,6 +9,7 @@ import {
 } from './ui/dialog';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
+import { Switch } from './ui/switch';
 
 interface DiscoveredAgent {
   id: string;
@@ -23,6 +24,15 @@ interface DiscoveredMcp {
   name: string;
   url: string;
   description: string;
+  hasAuth?: boolean;
+  oauth?: {
+    accessToken?: string;
+    refreshToken?: string;
+    tokenEndpoint?: string;
+    clientId?: string;
+    clientSecret?: string;
+    expiresAt?: number;
+  };
 }
 
 export function OpenWebUiImportModal({
@@ -36,6 +46,7 @@ export function OpenWebUiImportModal({
 }) {
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [allowInsecureTls, setAllowInsecureTls] = useState(false);
   const [step, setStep] = useState<'connect' | 'select' | 'done'>('connect');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -45,6 +56,7 @@ export function OpenWebUiImportModal({
   const [selectedAgents, setSelectedAgents] = useState<Set<string>>(new Set());
   const [selectedMcps, setSelectedMcps] = useState<Set<string>>(new Set());
   const [replaceDefaults, setReplaceDefaults] = useState(false);
+  const [copyTokens, setCopyTokens] = useState(true);
   const [summary, setSummary] = useState<{ importedAgents: number; importedMcps: number } | null>(null);
 
   function reset() {
@@ -66,7 +78,11 @@ export function OpenWebUiImportModal({
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ baseUrl: baseUrl.trim(), apiKey: apiKey.trim() }),
+        body: JSON.stringify({
+          baseUrl: baseUrl.trim(),
+          apiKey: apiKey.trim(),
+          allowInsecureTls,
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -104,8 +120,9 @@ export function OpenWebUiImportModal({
             })),
           mcpServers: mcpServers
             .filter((m) => selectedMcps.has(m.id))
-            .map((m) => ({ name: m.name, url: m.url })),
+            .map((m) => ({ name: m.name, url: m.url, ...(m.oauth ? { oauth: m.oauth } : {}) })),
           replaceDefaults,
+          copyTokens,
         }),
       });
       const data = await res.json();
@@ -171,6 +188,16 @@ export function OpenWebUiImportModal({
                   onChange={(e) => setApiKey(e.target.value)}
                 />
               </div>
+              <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--card)] px-3 py-2">
+                <label htmlFor="owui-insecure-tls" className="m-0! cursor-pointer text-xs text-[var(--text)]">
+                  Skip SSL/TLS verification (allow self-signed certificates)
+                </label>
+                <Switch
+                  id="owui-insecure-tls"
+                  checked={allowInsecureTls}
+                  onCheckedChange={setAllowInsecureTls}
+                />
+              </div>
               {error && <p className="text-xs text-red-400">{error}</p>}
               <div className="flex justify-end gap-2 pt-2">
                 <Button variant="secondary" type="button" onClick={() => { reset(); onClose(); }}>
@@ -208,14 +235,15 @@ export function OpenWebUiImportModal({
                     <p className="text-xs text-[var(--muted-foreground)]">No agents discovered.</p>
                   ) : (
                     agents.map((a) => (
-                      <label key={a.id} className="flex items-start gap-2 rounded px-1.5 py-1 text-xs hover:bg-white/5">
+                      <label key={a.id} className="m-0! flex! cursor-pointer items-center! gap-2.5! rounded px-2 py-1.5 text-xs hover:bg-white/5">
                         <input
                           type="checkbox"
+                          className="m-0! size-4! shrink-0!"
                           checked={selectedAgents.has(a.id)}
                           onChange={() => toggleSet(setSelectedAgents, a.id)}
                         />
-                        <div className="min-w-0">
-                          <div className="truncate font-medium">{a.name}</div>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-medium text-[var(--text)]">{a.name}</div>
                           {a.description && <div className="truncate text-[var(--muted-foreground)]">{a.description}</div>}
                         </div>
                       </label>
@@ -237,14 +265,22 @@ export function OpenWebUiImportModal({
                     <p className="text-xs text-[var(--muted-foreground)]">No MCP servers discovered.</p>
                   ) : (
                     mcpServers.map((m) => (
-                      <label key={m.id} className="flex items-start gap-2 rounded px-1.5 py-1 text-xs hover:bg-white/5">
+                      <label key={m.id} className="m-0! flex! cursor-pointer items-center! gap-2.5! rounded px-2 py-1.5 text-xs hover:bg-white/5">
                         <input
                           type="checkbox"
+                          className="m-0! size-4! shrink-0!"
                           checked={selectedMcps.has(m.id)}
                           onChange={() => toggleSet(setSelectedMcps, m.id)}
                         />
-                        <div className="min-w-0">
-                          <div className="truncate font-medium">{m.name}</div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate font-medium text-[var(--text)]">{m.name}</span>
+                            {m.hasAuth && (
+                              <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">
+                                OAuth / Token
+                              </span>
+                            )}
+                          </div>
                           <div className="truncate font-mono text-[11px] text-[var(--muted-foreground)]">{m.url}</div>
                         </div>
                       </label>
@@ -253,9 +289,19 @@ export function OpenWebUiImportModal({
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 text-xs">
+              <label className="m-0! flex! cursor-pointer items-center! gap-2! text-xs">
                 <input
                   type="checkbox"
+                  className="m-0! size-4! shrink-0!"
+                  checked={copyTokens}
+                  onChange={(e) => setCopyTokens(e.target.checked)}
+                />
+                <span>Copy OAuth / Bearer tokens from Open WebUI</span>
+              </label>
+              <label className="m-0! flex! cursor-pointer items-center! gap-2! text-xs">
+                <input
+                  type="checkbox"
+                  className="m-0! size-4! shrink-0!"
                   checked={replaceDefaults}
                   onChange={(e) => setReplaceDefaults(e.target.checked)}
                 />

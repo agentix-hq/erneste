@@ -36,6 +36,7 @@ export interface Message {
   role: string;
   content: string;
   toolCallsJson?: string | null;
+  thinkingText?: string | null;
   createdAt: string;
 }
 export interface Approval {
@@ -228,8 +229,12 @@ export const ernesteApi = {
   },
   plugins: {
     list: () => readSuccess(rpc.api.tools.plugins.$get()),
+    create: (json: { name: string; configJson?: string; enabled?: boolean }) =>
+      readSuccess(rpc.api.tools.plugins.$post({ json })),
     update: (id: string, json: Partial<Pick<Plugin, 'enabled' | 'configJson'>>) =>
       readSuccess(rpc.api.tools.plugins[':id'].$patch({ param: idParam(id), json })),
+    delete: (id: string) =>
+      readSuccess(rpc.api.tools.plugins[':id'].$delete({ param: idParam(id) })),
   },
   registries: {
     list: () => readSuccess(rpc.api.tools.registries.$get()),
@@ -242,7 +247,7 @@ export const ernesteApi = {
   },
   webSearch: {
     list: () => readSuccess(rpc.api.tools['web-search'].$get()),
-    create: (json: { name: string; kind: string; endpoint: string; token?: string }) => readSuccess(rpc.api.tools['web-search'].$post({ json })),
+    create: (json: { name: string; kind: string; endpoint?: string; token?: string }) => readSuccess(rpc.api.tools['web-search'].$post({ json })),
     update: (id: string, json: Partial<Pick<WebSearchProvider, 'active' | 'endpoint'>> & { token?: string | null }) =>
       readSuccess(rpc.api.tools['web-search'][':id'].$patch({ param: idParam(id), json })),
   },

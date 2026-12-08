@@ -169,7 +169,11 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
 
     .post('/api/agents', rpcInput<{ json: AgentInput }>(), async (c) => {
       const body = await c.req.json();
-      if (body.defaultHarness !== undefined && !validHarness(body.defaultHarness)) {
+      if (
+        body.defaultHarness !== undefined &&
+        body.defaultHarness !== 'default' &&
+        !validHarness(body.defaultHarness)
+      ) {
         return c.json({ error: 'Invalid defaultHarness' }, 400);
       }
       if (body.contextTier !== undefined && !validTier(body.contextTier)) {
@@ -188,8 +192,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         name: String(body.name ?? 'New Agent'),
         hatColor: String(body.hatColor ?? '#d9622b'),
         hatGlyph: String(body.hatGlyph ?? 'search'),
-        defaultHarness: String(body.defaultHarness ?? 'antigravity'),
-        defaultModel: String(body.defaultModel ?? 'gemini-4-neon'),
+        defaultHarness: String(body.defaultHarness ?? 'default'),
+        defaultModel: String(body.defaultModel ?? 'default'),
         contextTier: String(body.contextTier ?? 'standard'),
         description: String(body.description ?? ''),
         instructions: String(body.instructions ?? ''),
@@ -205,7 +209,11 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     .patch('/api/agents/:id', rpcInput<{ json: AgentInput }>(), async (c) => {
       const id = c.req.param('id');
       const body = await c.req.json();
-      if (body.defaultHarness !== undefined && !validHarness(body.defaultHarness)) {
+      if (
+        body.defaultHarness !== undefined &&
+        body.defaultHarness !== 'default' &&
+        !validHarness(body.defaultHarness)
+      ) {
         return c.json({ error: 'Invalid defaultHarness' }, 400);
       }
       if (body.contextTier !== undefined && !validTier(body.contextTier)) {
@@ -372,12 +380,23 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const profile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, agentProfileId)).get();
       if (!profile) return c.json({ error: 'Agent profile not found' }, 404);
       const now = new Date().toISOString();
+      const resolvedHarness =
+        body.harness ??
+        (profile.defaultHarness === 'default'
+          ? (addedHarnesses()[0] ?? 'antigravity')
+          : profile.defaultHarness);
+      const resolvedModel =
+        body.model !== undefined
+          ? String(body.model)
+          : profile.defaultModel === 'default'
+            ? ''
+            : profile.defaultModel;
       const session = {
         id: `session-${crypto.randomUUID().slice(0, 8)}`,
         agentProfileId,
         title: String(body.title ?? 'New Session'),
-        harness: body.harness ?? profile.defaultHarness,
-        model: String(body.model ?? profile.defaultModel),
+        harness: resolvedHarness,
+        model: resolvedModel,
         thinkingLevel: String(body.thinkingLevel ?? 'Low'),
         contextTier: body.contextTier ?? profile.contextTier,
         createdAt: now,
@@ -859,7 +878,37 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       return c.json({ remoteMcp: serializeRemoteMcp({ ...existing, oauthJson: '{}' }) });
     })
 
-    .get('/api/tools/plugins', (c) => c.json({ plugins: db.select().from(schema.plugins).all() }))
+    .get('/api/tools/plugins', (c) => {
+      const plugins = db.select().from(schema.plugins).all();
+      const available = runtime.pluginHost.listRegistry();
+      return c.json({ plugins, available });
+    })
+    .post('/api/tools/plugins', rpcInput<{ json: { name: string; configJson?: string; enabled?: boolean } }>(), async (c) => {
+      const body = await c.req.json();
+      const name = String(body.name ?? '').trim();
+      if (!name) return c.json({ error: 'Plugin name is required' }, 400);
+      let configJson = '{}';
+      if (body.configJson !== undefined && String(body.configJson).trim()) {
+        try {
+          configJson = JSON.stringify(JSON.parse(String(body.configJson)));
+        } catch {
+          return c.json({ error: 'Invalid JSON in configJson' }, 400);
+        }
+      }
+      const record = {
+        id: `plugin-${crypto.randomUUID().slice(0, 8)}`,
+        name,
+        enabled: body.enabled ?? true,
+        configJson,
+        createdAt: new Date().toISOString(),
+      };
+      db.insert(schema.plugins).values(record).run();
+      return c.json({ plugin: record }, 201);
+    })
+    .delete('/api/tools/plugins/:id', (c) => {
+      db.delete(schema.plugins).where(eq(schema.plugins.id, c.req.param('id'))).run();
+      return c.json({ deleted: true });
+    })
     .get('/api/tools/registries', (c) =>
       c.json({ registries: db.select().from(schema.pluginRegistries).all() }),
     )
@@ -913,10 +962,15 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     .get('/api/tools/web-search', (c) =>
       c.json({ providers: db.select().from(schema.webSearchProviders).all().filter((provider) => !({ 'ws-searxng': 'http://searxng.home.lab', 'ws-firecrawl': 'https://mcp.firecrawl.dev', 'ws-exa': 'https://mcp.exa.ai' } as Record<string, string>)[provider.id] || ({ 'ws-searxng': 'http://searxng.home.lab', 'ws-firecrawl': 'https://mcp.firecrawl.dev', 'ws-exa': 'https://mcp.exa.ai' } as Record<string, string>)[provider.id] !== provider.endpoint).map(serializeSearchProvider) }),
     )
-    .post('/api/tools/web-search', rpcInput<{ json: { name: string; kind: string; endpoint: string; token?: string } }>(), async (c) => {
+    .post('/api/tools/web-search', rpcInput<{ json: { name: string; kind: string; endpoint?: string; token?: string } }>(), async (c) => {
       const body = await c.req.json();
       const name = String(body.name ?? '').trim();
-      const endpoint = String(body.endpoint ?? '').trim();
+      const defaultMcpEndpoints: Record<string, string> = {
+        firecrawl: 'https://mcp.firecrawl.dev',
+        exa: 'https://mcp.exa.ai',
+      };
+      const rawEndpoint = String(body.endpoint ?? '').trim();
+      const endpoint = rawEndpoint || defaultMcpEndpoints[String(body.kind ?? '')] || '';
       if (!name || !endpoint || !['searxng', 'firecrawl', 'exa'].includes(body.kind)) return c.json({ error: 'Name, provider type, and endpoint are required' }, 400);
       try { const url = new URL(endpoint); if (!['http:', 'https:'].includes(url.protocol)) throw new Error(); } catch { return c.json({ error: 'Enter a valid HTTP or HTTPS URL' }, 400); }
       const provider = { id: `search-${crypto.randomUUID()}`, name, kind: body.kind, endpoint, active: false, tokenEnc: body.token?.trim() && body.kind !== 'searxng' ? encryptSecret(body.token.trim(), getOAuthSecretKey()) : null, createdAt: new Date().toISOString() };
@@ -1031,10 +1085,11 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     })
 
     // Interactive Open WebUI API Import
-    .post('/api/import/open-webui/discover', rpcInput<{ json: { baseUrl: string; apiKey: string } }>(), async (c) => {
+    .post('/api/import/open-webui/discover', rpcInput<{ json: { baseUrl: string; apiKey: string; allowInsecureTls?: boolean } }>(), async (c) => {
       const body = await c.req.json();
       const rawBase = String(body.baseUrl ?? '').trim().replace(/\/+$/, '');
       const apiKey = String(body.apiKey ?? '').trim();
+      const allowInsecureTls = Boolean(body.allowInsecureTls);
       if (!rawBase || !apiKey) return c.json({ error: 'Base URL and API token are required' }, 400);
       let baseUrl: URL;
       try {
@@ -1046,10 +1101,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const warnings: string[] = [];
 
       async function fetchJson(pathname: string) {
-        const res = await fetch(new URL(pathname, baseUrl.origin + baseUrl.pathname.replace(/\/$/, '') + '/'), {
+        const init: RequestInit & { tls?: { rejectUnauthorized: boolean } } = {
           headers,
           signal: AbortSignal.timeout(10_000),
-        });
+          ...(allowInsecureTls ? { tls: { rejectUnauthorized: false } } : {}),
+        };
+        const res = await fetch(new URL(pathname, baseUrl.origin + baseUrl.pathname.replace(/\/$/, '') + '/'), init);
         if (!res.ok) throw new Error(`${pathname}: HTTP ${res.status}`);
         return res.json();
       }
@@ -1077,7 +1134,21 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         warnings.push(`Could not fetch Open WebUI models/agents (${String(err)})`);
       }
 
-      const mcpServers: Array<{ id: string; name: string; url: string; description: string }> = [];
+      const mcpServers: Array<{
+        id: string;
+        name: string;
+        url: string;
+        description: string;
+        hasAuth: boolean;
+        oauth?: {
+          accessToken?: string;
+          refreshToken?: string;
+          tokenEndpoint?: string;
+          clientId?: string;
+          clientSecret?: string;
+          expiresAt?: number;
+        };
+      }> = [];
       try {
         const data = await fetchJson('api/v1/configs/tool_servers').catch(() => fetchJson('api/v1/tools/'));
         const list = Array.isArray(data)
@@ -1092,11 +1163,42 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           if (!url) continue;
           const info = (item.info && typeof item.info === 'object' ? item.info : {}) as Record<string, unknown>;
           const name = String(info.name ?? item.name ?? new URL(url).hostname).trim();
+          const rawOauth = (item.oauth && typeof item.oauth === 'object' ? item.oauth : {}) as Record<string, unknown>;
+          const rawHeaders = (item.headers && typeof item.headers === 'object' ? item.headers : {}) as Record<string, unknown>;
+          const authHeader = String(rawHeaders.Authorization ?? rawHeaders.authorization ?? '');
+          const bearerFromHeader = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+          const accessToken = String(
+            rawOauth.access_token ??
+              rawOauth.accessToken ??
+              item.access_token ??
+              item.token ??
+              (item.auth_type !== 'none' ? item.key : '') ??
+              bearerFromHeader ??
+              '',
+          ).trim();
+          const refreshToken = String(rawOauth.refresh_token ?? rawOauth.refreshToken ?? item.refresh_token ?? '').trim();
+          const tokenEndpoint = String(rawOauth.token_endpoint ?? rawOauth.tokenEndpoint ?? item.token_endpoint ?? '').trim();
+          const clientId = String(rawOauth.client_id ?? rawOauth.clientId ?? item.client_id ?? '').trim();
+          const clientSecret = String(rawOauth.client_secret ?? rawOauth.clientSecret ?? item.client_secret ?? '').trim();
+          const rawExpires = Number(rawOauth.expires_at ?? rawOauth.expiresAt ?? item.expires_at ?? 0);
           mcpServers.push({
             id: String(info.id ?? item.id ?? `owui-mcp-${i}`),
             name,
             url,
             description: String(info.description ?? item.description ?? '').trim(),
+            hasAuth: Boolean(accessToken),
+            ...(accessToken
+              ? {
+                  oauth: {
+                    accessToken,
+                    ...(refreshToken ? { refreshToken } : {}),
+                    ...(tokenEndpoint ? { tokenEndpoint } : {}),
+                    ...(clientId ? { clientId } : {}),
+                    ...(clientSecret ? { clientSecret } : {}),
+                    ...(Number.isFinite(rawExpires) && rawExpires > 0 ? { expiresAt: rawExpires } : {}),
+                  },
+                }
+              : {}),
           });
         }
       } catch (err) {
@@ -1110,14 +1212,28 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       rpcInput<{
         json: {
           agents?: Array<{ name: string; description?: string; instructions?: string; defaultModel?: string }>;
-          mcpServers?: Array<{ name: string; url: string }>;
+          mcpServers?: Array<{
+            name: string;
+            url: string;
+            oauth?: {
+              accessToken?: string;
+              refreshToken?: string;
+              tokenEndpoint?: string;
+              clientId?: string;
+              clientSecret?: string;
+              expiresAt?: number;
+            };
+          }>;
           replaceDefaults?: boolean;
+          copyTokens?: boolean;
         };
       }>(),
       async (c) => {
         const body = await c.req.json();
         const selectedAgents = Array.isArray(body.agents) ? body.agents : [];
         const selectedMcps = Array.isArray(body.mcpServers) ? body.mcpServers : [];
+        const copyTokens = body.copyTokens !== false;
+        const secretKey = getOAuthSecretKey();
         const now = new Date().toISOString();
         const defaultHarness = addedHarnesses()[0] ?? 'codex';
         let importedAgents = 0;
@@ -1152,11 +1268,29 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             const name = String(mcp.name ?? '').trim();
             const url = String(mcp.url ?? '').trim();
             if (!name || !url) continue;
+            const accessToken = copyTokens ? String(mcp.oauth?.accessToken ?? '').trim() : '';
+            const oauthPayload: StoredRemoteMcpOAuth = accessToken
+              ? {
+                  status: 'connected',
+                  resource: url,
+                  accessTokenEnc: encryptSecret(accessToken, secretKey),
+                  ...(mcp.oauth?.refreshToken
+                    ? { refreshTokenEnc: encryptSecret(mcp.oauth.refreshToken, secretKey) }
+                    : {}),
+                  ...(mcp.oauth?.tokenEndpoint ? { tokenEndpoint: mcp.oauth.tokenEndpoint } : {}),
+                  ...(mcp.oauth?.clientId ? { clientId: mcp.oauth.clientId } : {}),
+                  ...(mcp.oauth?.clientSecret
+                    ? { clientSecretEnc: encryptSecret(mcp.oauth.clientSecret, secretKey) }
+                    : {}),
+                  ...(mcp.oauth?.expiresAt ? { expiresAt: mcp.oauth.expiresAt } : {}),
+                }
+              : {};
             tx.insert(schema.remoteMcps).values({
               id: `rmcp-${crypto.randomUUID().slice(0, 8)}`,
               name,
               url,
               enabled: true,
+              oauthJson: JSON.stringify(oauthPayload),
               createdAt: now,
             }).run();
             importedMcps++;
