@@ -257,6 +257,28 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
       .where(eq(schema.remoteMcps.enabled, true)).all();
     const providers = db.select().from(schema.webSearchProviders)
       .where(eq(schema.webSearchProviders.active, true)).all();
+    const registries = db.select().from(schema.pluginRegistries).all();
+    const enabledPlugins = db.select().from(schema.plugins)
+      .where(eq(schema.plugins.enabled, true)).all();
+
+    void (async () => {
+      for (const reg of registries) {
+        await pluginHost.loadRegistry(reg.source).catch(() => []);
+      }
+      for (const pl of enabledPlugins) {
+        if (['obsidian', 'smart-home', 'erneste-meta'].includes(pl.name)) continue;
+        let cfg: Record<string, string> = {};
+        try {
+          const parsed = JSON.parse(pl.configJson || '{}');
+          if (parsed && typeof parsed === 'object') cfg = parsed;
+        } catch {
+          cfg = {};
+        }
+        await pluginHost
+          .configure(pl.name, cfg, getOAuthSecretKey(), undefined, getProxiedFetch(pl.proxyRef))
+          .catch(() => {});
+      }
+    })();
 
     remoteMcpRegistry.servers.clear();
     for (const remote of remotes) {

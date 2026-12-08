@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -19,15 +20,17 @@ export interface PluginFieldSpec {
 }
 export interface PluginManifest {
   id: string;
-  name: string;
+  name?: string;
   description?: string;
   version?: string;
   entrypoint?: string;
+  artifact?: string;
+  enabled?: boolean;
   config?: string[];
   secrets?: string[];
   configFields?: PluginFieldSpec[];
   secretFields?: PluginFieldSpec[];
-  tools: ToolDefinition[];
+  tools?: ToolDefinition[];
 }
 export interface SubpolarRegistryDocument {
   version?: string | number;
@@ -36,6 +39,30 @@ export interface SubpolarRegistryDocument {
 export interface Plugin {
   manifest: PluginManifest;
   execute(name: string, args: Record<string, unknown>): Promise<unknown>;
+}
+
+let sdkShimRegistered = false;
+function ensureSubpolarSdkShim() {
+  if (sdkShimRegistered || typeof Bun === 'undefined' || typeof Bun.plugin !== 'function') return;
+  sdkShimRegistered = true;
+  Bun.plugin({
+    name: 'erneste-subpolar-plugin-sdk',
+    setup(build) {
+      build.module('@subpolar/plugin-sdk', () => ({
+        exports: {
+          definePlugin: <T,>(plugin: T): T => plugin,
+          PluginError: class PluginError extends Error {
+            code: string;
+            constructor(code: string, message: string) {
+              super(message);
+              this.code = code;
+            }
+          },
+        },
+        loader: 'object',
+      }));
+    },
+  });
 }
 
 function normalizeFields(
@@ -108,7 +135,8 @@ export class PluginHost implements ConnectorToolTransport {
     id: string,
     values: Record<string, string>,
     key: Uint8Array,
-    catalogPath = new URL('./starter-plugins/catalog.json', import.meta.url),
+    catalogPath: string | URL = new URL('./starter-plugins/catalog.json', import.meta.url),
+    fetcher: typeof fetch = fetch,
   ): Promise<void> {
     if (!this.registry.has(id)) {
       await this.loadRegistry(catalogPath);
@@ -135,7 +163,7 @@ export class PluginHost implements ConnectorToolTransport {
       } else if (configByName.has(name)) {
         config[name] = value;
       } else {
-        throw new Error(`Unknown configuration field: ${name}`);
+        config[name] = value;
       }
     }
     for (const field of configSpecs) {
@@ -154,14 +182,36 @@ export class PluginHost implements ConnectorToolTransport {
       }
     }
 
+    const resolveEntrypoint = (): string | undefined => {
+      const candidates: string[] = [];
+      if (manifest.entrypoint) {
+        candidates.push(
+          isAbsolute(manifest.entrypoint)
+            ? manifest.entrypoint
+            : baseDir
+              ? resolve(baseDir, manifest.entrypoint)
+              : manifest.entrypoint,
+        );
+      }
+      if (manifest.artifact && baseDir) {
+        candidates.push(resolve(baseDir, manifest.artifact, 'index.js'));
+        candidates.push(resolve(baseDir, manifest.artifact));
+      }
+      if (baseDir) {
+        candidates.push(resolve(baseDir, id, 'index.js'));
+      }
+      return candidates.find((c) => existsSync(c));
+    };
+    const resolvedEntrypoint = resolveEntrypoint();
+
     let plugin: Plugin;
-    if (id === 'obsidian') plugin = obsidianPlugin(config.vaultPath!);
-    else if (id === 'smart-home') {
+    if (id === 'obsidian' && !resolvedEntrypoint) plugin = obsidianPlugin(config.vaultPath!);
+    else if (id === 'smart-home' && !resolvedEntrypoint) {
       const endpoint = new URL(config.endpoint!);
       if (!['http:', 'https:'].includes(endpoint.protocol))
         throw new Error('Invalid endpoint');
       const request = async (path: string, init?: RequestInit) => {
-        const response = await fetch(new URL(path, endpoint), {
+        const response = await fetcher(new URL(path, endpoint), {
           ...init,
           headers: {
             authorization: `Bearer ${decryptSecret(secrets.token!, key)}`,
@@ -179,18 +229,93 @@ export class PluginHost implements ConnectorToolTransport {
             body: JSON.stringify({ state }),
           }),
       });
-    } else if (manifest.entrypoint) {
-      const resolved = isAbsolute(manifest.entrypoint)
-        ? manifest.entrypoint
-        : baseDir
-          ? resolve(baseDir, manifest.entrypoint)
-          : manifest.entrypoint;
-      const mod = await import(pathToFileURL(resolved).href);
+    } else if (resolvedEntrypoint) {
+      ensureSubpolarSdkShim();
+      const mod = await import(pathToFileURL(resolvedEntrypoint).href);
       const factory = mod.createPlugin ?? mod.default;
       if (typeof factory === 'function') {
         plugin = await factory(config, decryptedSecrets);
       } else if (factory && typeof factory.execute === 'function') {
         plugin = factory as Plugin;
+      } else if (factory && Array.isArray(factory.tools)) {
+        const sdkPlugin = factory as {
+          id?: string;
+          version?: string;
+          description?: string;
+          tools: Array<{
+            name: string;
+            description?: string;
+            inputSchema: Record<string, unknown>;
+            execute: (args: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<unknown> | unknown;
+          }>;
+          initialize?: (ctx: Record<string, unknown>) => Promise<unknown> | unknown;
+        };
+        const buildContext = (timeoutMs = 30_000) => ({
+          config,
+          secrets: decryptedSecrets,
+          signal: AbortSignal.timeout(timeoutMs),
+          async http(
+            url: string,
+            options: {
+              method?: string;
+              headers?: Record<string, string>;
+              body?: string;
+              timeoutMs?: number;
+              responseType?: 'text' | 'base64';
+            } = {},
+          ) {
+            const res = await fetcher(url, {
+              method: options.method ?? 'GET',
+              headers: options.headers,
+              body: options.body,
+              signal: AbortSignal.timeout(options.timeoutMs ?? 20_000),
+            });
+            const hdrs: Record<string, string> = {};
+            res.headers.forEach((v, k) => {
+              hdrs[k.toLowerCase()] = v;
+            });
+            if (options.responseType === 'base64') {
+              const buf = Buffer.from(await res.arrayBuffer());
+              return { status: res.status, headers: hdrs, bodyBase64: buf.toString('base64') };
+            }
+            return { status: res.status, headers: hdrs, body: await res.text() };
+          },
+          async exec(executable: string, args: string[], options: { timeoutMs?: number; cwd?: string; env?: Record<string, string> } = {}) {
+            const proc = Bun.spawn([executable, ...args], {
+              cwd: options.cwd,
+              env: options.env ? { ...process.env, ...options.env } : undefined,
+              stdout: 'pipe',
+              stderr: 'pipe',
+            });
+            const [stdout, stderr, code] = await Promise.all([
+              new Response(proc.stdout).text(),
+              new Response(proc.stderr).text(),
+              proc.exited,
+            ]);
+            return { stdout, stderr, code };
+          },
+        });
+        if (typeof sdkPlugin.initialize === 'function') {
+          await sdkPlugin.initialize(buildContext());
+        }
+        plugin = {
+          manifest: {
+            id: sdkPlugin.id || id,
+            name: manifest.name || sdkPlugin.id || id,
+            description: sdkPlugin.description ?? manifest.description,
+            version: sdkPlugin.version ?? manifest.version,
+            tools: sdkPlugin.tools.map((t) => ({
+              name: t.name,
+              description: t.description,
+              inputSchema: t.inputSchema,
+            })),
+          },
+          async execute(toolName: string, args: Record<string, unknown>) {
+            const tool = sdkPlugin.tools.find((t) => t.name === toolName);
+            if (!tool) throw new Error(`Unknown plugin tool: ${toolName}`);
+            return tool.execute(args, buildContext());
+          },
+        };
       } else {
         throw new Error(`Invalid plugin entrypoint for ${id}`);
       }
@@ -210,7 +335,7 @@ export class PluginHost implements ConnectorToolTransport {
   }
   tools(): ToolDefinition[] {
     return [...this.plugins.values()].flatMap((p) =>
-      p.manifest.tools.map((t) => ({
+      (p.manifest.tools ?? []).map((t) => ({
         ...t,
         name: `${p.manifest.id}.${t.name}`,
       })),
@@ -221,7 +346,7 @@ export class PluginHost implements ConnectorToolTransport {
     const plugin = this.plugins.get(name.slice(0, dot));
     if (
       !plugin ||
-      !plugin.manifest.tools.some((t) => t.name === name.slice(dot + 1))
+      !(plugin.manifest.tools ?? []).some((t) => t.name === name.slice(dot + 1))
     )
       throw new Error('Unknown plugin tool');
     return plugin.execute(name.slice(dot + 1), args);

@@ -82,17 +82,38 @@ export class McpGateway {
     ctx: GatewayContext,
     query = '',
   ): Promise<ToolDefinition[]> {
-    const tools = (
-      await Promise.all(this.sources.map((s) => s.tools()))
-    ).flat();
-    return tools
-      .filter(
-        (t) =>
-          evaluatePolicy(ctx.policy, t.name) !== 'deny' &&
-          `${t.name} ${t.description ?? ''}`
-            .toLowerCase()
-            .includes(query.toLowerCase()),
-      )
+    const settled = await Promise.allSettled(
+      this.sources.map((s) =>
+        Promise.race([
+          Promise.resolve(s.tools()),
+          new Promise<ToolDefinition[]>((_, reject) =>
+            setTimeout(() => reject(new Error('Tool source timed out')), 5_000),
+          ),
+        ]),
+      ),
+    );
+    const tools = settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+    const allowed = tools.filter((t) => evaluatePolicy(ctx.policy, t.name) !== 'deny');
+    const q = query.trim().toLowerCase();
+    const tokens = q ? q.split(/\s+/).filter((tok) => tok.length >= 2) : [];
+    const matched = !q
+      ? allowed
+      : (() => {
+          const exact = allowed.filter((t) =>
+            `${t.name} ${t.description ?? ''}`.toLowerCase().includes(q),
+          );
+          if (exact.length > 0 || tokens.length <= 1) return exact;
+          return allowed
+            .map((t) => {
+              const hay = `${t.name} ${t.description ?? ''}`.toLowerCase();
+              const score = tokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0);
+              return { t, score };
+            })
+            .filter((entry) => entry.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .map((entry) => entry.t);
+        })();
+    return matched
       .map((t) => ({
         ...t,
         ...(ctx.tier === 'compact' ? { description: undefined } : {}),
