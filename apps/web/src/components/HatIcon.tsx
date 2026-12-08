@@ -3,18 +3,25 @@ import {
   BookOpen,
   Code2,
   Home,
+  icons,
   Search,
   Sparkles,
   Terminal,
+  type LucideIcon,
 } from 'lucide-react';
-const glyphs = {
+
+const legacyGlyphs: Record<string, LucideIcon> = {
   search: Search,
   home: Home,
   book: BookOpen,
   code: Code2,
   terminal: Terminal,
   sparkles: Sparkles,
+  spark: Sparkles,
 };
+
+export const allHatIconNames = Object.keys(icons) as Array<keyof typeof icons>;
+
 export function HatIcon({
   color = '#d9622b',
   glyph = 'mustache',
@@ -25,9 +32,13 @@ export function HatIcon({
   size?: number;
 }) {
   const shadingId = useId();
-  const Glyph = Object.hasOwn(glyphs, glyph)
-    ? glyphs[glyph as keyof typeof glyphs]
-    : undefined;
+  const Glyph =
+    glyph === 'mustache'
+      ? undefined
+      : (legacyGlyphs[glyph] ??
+        (Object.hasOwn(icons, glyph)
+          ? icons[glyph as keyof typeof icons]
+          : undefined));
 
   return (
     <span

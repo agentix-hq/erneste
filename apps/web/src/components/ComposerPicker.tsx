@@ -28,15 +28,20 @@ export function ComposerPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const sandbox = sandboxes.find((s) => s.harness === session.harness);
+  const isDefaultProfile = profileMode && session.harness === 'default';
+  const sandbox = isDefaultProfile
+    ? undefined
+    : sandboxes.find((s) => s.harness === session.harness);
   const models = (sandbox?.models ?? []).map((model) =>
     typeof model === 'string' ? { id: model, name: model } : model,
   );
-  const modelName =
-    models.find((model) => model.id === session.model)?.name || session.model;
-  const harnessLabel =
-    harnesses.find((harness) => harness.id === session.harness)?.label ||
-    session.harness;
+  const modelName = isDefaultProfile
+    ? 'Default'
+    : models.find((model) => model.id === session.model)?.name || session.model;
+  const harnessLabel = isDefaultProfile
+    ? 'Default'
+    : harnesses.find((harness) => harness.id === session.harness)?.label ||
+      session.harness;
   const running = sandbox?.status === 'running';
   const enabledHarnesses = harnesses.filter(
     (harness) => sandboxes.find((item) => item.harness === harness.id)?.added,
@@ -86,8 +91,21 @@ export function ComposerPicker({
           <div className={profileMode ? "grid min-h-[280px] grid-cols-[6rem_minmax(0,1fr)]" : "grid min-h-[280px] grid-cols-[auto_minmax(0,1fr)] sm:grid-cols-[6rem_minmax(0,1fr)_11rem]"}>
             <div className="w-24 shrink-0 border-r border-[var(--border)] p-2">
               <div className="px-2 py-2 text-[10px] font-medium uppercase tracking-wide text-[#8e8980]">
-                Sandboxes
+                {profileMode ? 'Runtime' : 'Sandboxes'}
               </div>
+              {profileMode && (
+                <button
+                  type="button"
+                  aria-pressed={isDefaultProfile}
+                  onClick={() => {
+                    onChange({ harness: 'default', model: 'default' });
+                    setQuery('');
+                  }}
+                  className={`mb-1 flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-xs ${isDefaultProfile ? 'bg-[#d9622b]/15 text-[#ec956c]' : 'text-[var(--muted)] hover:bg-[var(--card)]'}`}
+                >
+                  <span>Default</span>
+                </button>
+              )}
               {enabledHarnesses.length ? enabledHarnesses.map((harness) => {
                 const active = harness.id === session.harness;
                 return (
@@ -118,39 +136,50 @@ export function ComposerPicker({
               )}
             </div>
             <div className="min-w-0 flex-1 border-r border-[var(--border)] p-3">
-              <input
-                aria-label="Search models"
-                className="mb-2 w-full rounded-md border border-[#393630] bg-[var(--card)] px-3 py-2 text-xs text-[var(--text)] outline-none placeholder:text-[#77736c] focus:border-[#d9622b]"
-                placeholder={`Search models in ${harnessLabel} sandbox...`}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-              <div className="max-h-64 overflow-y-auto">
-                {!filteredModels.length && (
-                  <p className="px-3 py-2 text-xs text-[var(--muted)]">
-                    No models found
+              {isDefaultProfile ? (
+                <div className="flex h-full min-h-[220px] flex-col items-center justify-center px-4 text-center">
+                  <p className="text-sm font-medium text-[var(--text)]">Default</p>
+                  <p className="mt-1 text-xs text-[var(--muted-foreground)]">
+                    Uses your workspace default harness and model without pinning a specific runtime.
                   </p>
-                )}
-                {filteredModels.map((model, index) => (
-                  <button
-                    type="button"
-                    key={model.id}
-                    aria-pressed={session.model === model.id}
-                    onClick={() => onChange({ model: model.id })}
-                    className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs hover:bg-[var(--card)] ${session.model === model.id ? 'text-[#ed9871]' : 'text-[var(--text)]'}`}
-                  >
-                    <span className="min-w-0 flex-1 truncate">
-                      {model.name || model.id}
-                    </span>
-                    {session.model === model.id && (
-                      <span aria-label="Selected">✓</span>
+                </div>
+              ) : (
+                <>
+                  <input
+                    aria-label="Search models"
+                    className="mb-2 w-full rounded-md border border-[#393630] bg-[var(--card)] px-3 py-2 text-xs text-[var(--text)] outline-none placeholder:text-[#77736c] focus:border-[#d9622b]"
+                    placeholder={`Search models in ${harnessLabel} sandbox...`}
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                  <div className="max-h-64 overflow-y-auto">
+                    {!filteredModels.length && (
+                      <p className="px-3 py-2 text-xs text-[var(--muted)]">
+                        No models found
+                      </p>
                     )}
-                    {index < 5 && (
-                      <span className="text-[#77736c]">⌘{index + 1}</span>
-                    )}
-                  </button>
-                ))}
-              </div>
+                    {filteredModels.map((model, index) => (
+                      <button
+                        type="button"
+                        key={model.id}
+                        aria-pressed={session.model === model.id}
+                        onClick={() => onChange({ model: model.id })}
+                        className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs hover:bg-[var(--card)] ${session.model === model.id ? 'text-[#ed9871]' : 'text-[var(--text)]'}`}
+                      >
+                        <span className="min-w-0 flex-1 truncate">
+                          {model.name || model.id}
+                        </span>
+                        {session.model === model.id && (
+                          <span aria-label="Selected">✓</span>
+                        )}
+                        {index < 5 && (
+                          <span className="text-[#77736c]">⌘{index + 1}</span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
             {!profileMode && <div className="col-span-2 border-t border-[var(--border)] p-3 sm:col-span-1 sm:border-t-0">
               <div className="mb-2 text-[10px] font-medium uppercase tracking-wide text-[#8e8980]">
