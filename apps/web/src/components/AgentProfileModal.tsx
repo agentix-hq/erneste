@@ -12,6 +12,7 @@ import {
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Badge } from './ui/badge';
+import { MultiSelect, type MultiSelectGroup } from './ui/multi-select';
 import { allHatIconNames, HatIcon } from './HatIcon';
 import { ComposerPicker } from './ComposerPicker';
 import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
@@ -35,6 +36,13 @@ const readOnlyMetaCapabilities: readonly MetaCapability[] = [
 ];
 type PermissionAction = (typeof permissionActions)[number];
 type Rule = { key: string; id?: string; toolPattern: string; action: string };
+type ToolCatalogSource = {
+  id: string;
+  kind: 'mcp' | 'plugin' | 'connector' | 'web-search';
+  name: string;
+  wildcard: string;
+  tools: string[];
+};
 
 export function AgentProfileModal({
   agent,
@@ -65,7 +73,29 @@ export function AgentProfileModal({
     agent?.metaCapabilities ?? [],
   );
   const [rules, setRules] = useState<Rule[]>([]);
+  const [catalogSources, setCatalogSources] = useState<ToolCatalogSource[]>([]);
+  const [pickerAction, setPickerAction] = useState<PermissionAction>('allow');
+  const [selectedPatterns, setSelectedPatterns] = useState<string[]>([]);
   const [savedAgentId, setSavedAgentId] = useState(agent?.id);
+
+  const permissionSelectGroups = useMemo<MultiSelectGroup[]>(
+    () =>
+      catalogSources.map((src) => ({
+        heading: src.name,
+        badge: src.kind,
+        options: [
+          {
+            label: src.wildcard === src.name ? src.name : `All ${src.name} tools`,
+            value: src.wildcard,
+            hint: src.wildcard,
+          },
+          ...src.tools
+            .filter((t) => t !== src.wildcard)
+            .map((toolName) => ({ label: toolName, value: toolName })),
+        ],
+      })),
+    [catalogSources],
+  );
   const [busy, setBusy] = useState(false);
   const [loadingRules, setLoadingRules] = useState(Boolean(agent));
   const [iconQuery, setIconQuery] = useState('');
@@ -105,6 +135,21 @@ export function AgentProfileModal({
     }
     return matches;
   }, [iconQuery]);
+
+  useEffect(() => {
+    let active = true;
+    ernesteApi
+      .toolCatalog()
+      .then(({ sources }) => {
+        if (active) setCatalogSources(sources as ToolCatalogSource[]);
+      })
+      .catch(() => {
+        // ignore catalog load failure
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!agentId) return;
@@ -450,21 +495,91 @@ export function AgentProfileModal({
                   </Button>
                 </div>
               ))}
-              <div className="mt-4 flex justify-between gap-3">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={loadingRules}
-                  onClick={() => {
-                    const key = crypto.randomUUID();
-                    setRules((current) => [
-                      ...current,
-                      { key, toolPattern: '', action: 'ask' },
-                    ]);
-                  }}
-                >
-                  Add rule
-                </Button>
+              <div className="mt-3 space-y-2">
+                <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <MultiSelect
+                      groups={permissionSelectGroups}
+                      value={selectedPatterns}
+                      onValueChange={(next) => {
+                        const added = next.find((v) => !selectedPatterns.includes(v));
+                        if (!added) {
+                          setSelectedPatterns(next);
+                          return;
+                        }
+                        const srcForWildcard = catalogSources.find((s) => s.wildcard === added);
+                        if (srcForWildcard) {
+                          const toolSet = new Set(srcForWildcard.tools);
+                          setSelectedPatterns(next.filter((v) => v === added || !toolSet.has(v)));
+                          return;
+                        }
+                        const srcForTool = catalogSources.find((s) => s.tools.includes(added));
+                        if (srcForTool) {
+                          setSelectedPatterns(next.filter((v) => v !== srcForTool.wildcard));
+                          return;
+                        }
+                        setSelectedPatterns(next);
+                      }}
+                      placeholder="Select MCP servers, plugins, or specific tools..."
+                    />
+                  </div>
+                  <select
+                    aria-label="New rule action"
+                    className="mt-0! h-10 w-auto! text-xs"
+                    value={pickerAction}
+                    onChange={(e) => setPickerAction(e.target.value as PermissionAction)}
+                  >
+                    {permissionActions.map((action) => (
+                      <option key={action} value={action}>
+                        {action}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={loadingRules}
+                    onClick={() => {
+                      const key = crypto.randomUUID();
+                      setRules((current) => [
+                        ...current,
+                        { key, toolPattern: '', action: pickerAction },
+                      ]);
+                    }}
+                  >
+                    + Custom pattern
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={loadingRules || selectedPatterns.length === 0}
+                    onClick={() => {
+                      setRules((current) => {
+                        const existing = new Set(current.map((r) => `${r.toolPattern}::${r.action}`));
+                        const added: Rule[] = [];
+                        for (const pattern of selectedPatterns) {
+                          if (!existing.has(`${pattern}::${pickerAction}`)) {
+                            added.push({
+                              key: crypto.randomUUID(),
+                              toolPattern: pattern,
+                              action: pickerAction,
+                            });
+                          }
+                        }
+                        return [...current, ...added];
+                      });
+                      setSelectedPatterns([]);
+                    }}
+                  >
+                    Add selected ({selectedPatterns.length})
+                  </Button>
+                </div>
+              </div>
+              <div className="mt-4 flex justify-end gap-3">
                 <Button
                   type="submit"
                   disabled={!name.trim() || busy || loadingRules}
