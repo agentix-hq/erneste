@@ -1,5 +1,5 @@
 import { AcpClient, StdioTransport, type Transport } from "../acp-client";
-import type { HarnessAdapter, HarnessModel, HarnessType } from "../types";
+import type { HarnessAdapter, HarnessModel, HarnessType, McpServerConfig } from "../types";
 export class AcpAdapter implements HarnessAdapter {
   private client?: AcpClient;
   private initialized?: Promise<unknown>;
@@ -8,17 +8,38 @@ export class AcpAdapter implements HarnessAdapter {
     public readonly id: string,
     public readonly harness: HarnessType,
     private command: string[],
-    private transport?: Transport,
+    private transport?: Transport | (() => Transport),
+    private defaultCwd?: string,
   ) {}
   private getClient() {
-    return (this.client ??= new AcpClient(
-      this.transport ?? new StdioTransport(this.command),
-    ));
+    if (!this.client) {
+      const transport =
+        typeof this.transport === "function"
+          ? this.transport()
+          : (this.transport ?? new StdioTransport(this.command));
+      transport.onExit?.(() => {
+        this.client = undefined;
+        this.initialized = undefined;
+        this.discoveredModels = undefined;
+      });
+      this.client = new AcpClient(transport);
+    }
+    return this.client;
   }
-  async startSession(cwd: string) {
+  async startSession(cwd: string, mcpServers: McpServerConfig[] = []) {
     const client = this.getClient();
     await (this.initialized ??= client.initialize());
-    return client.startSession(cwd);
+    return client.startSession(this.defaultCwd ?? cwd, mcpServers);
+  }
+  async setModel(sessionId: string, modelId: string) {
+    if (!modelId) return;
+    const client = this.getClient();
+    await (this.initialized ??= client.initialize());
+    try {
+      await client.setConfigOption(sessionId, "model", modelId);
+    } catch {
+      // Some harnesses don't support session/set_config_option for model
+    }
   }
   sendPrompt(sessionId: string, prompt: string) {
     return this.getClient().prompt(sessionId, prompt);
@@ -45,7 +66,7 @@ export class AcpAdapter implements HarnessAdapter {
     const client = this.getClient();
     await (this.initialized ??= client.initialize());
     const session = await client.request('session/new', {
-      cwd: process.cwd(),
+      cwd: this.defaultCwd ?? process.cwd(),
       mcpServers: [],
     });
     const options = Array.isArray(session?.configOptions)

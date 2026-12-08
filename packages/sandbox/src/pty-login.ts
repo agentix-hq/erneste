@@ -62,6 +62,7 @@ export function startInteractiveLogin(
     antigravity: ["agy", "auth", "login", "--no-browser"],
     codex: ["codex", "login"],
     opencode: ["opencode", "auth", "login"],
+    pi: ["pi", "login"],
     fx: [],
   };
   if (!commands[harness].length)

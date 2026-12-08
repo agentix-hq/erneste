@@ -1,0 +1,5 @@
+FROM erneste-base:latest
+RUN npm install -g @mariozechner/pi-coding-agent pi-durable pi-acp
+ENV PI_DURABLE_DB=/home/agent/.pi/durable.sqlite
+ENV PI_NO_BUILTIN_TOOLS=1
+ENTRYPOINT ["pi-acp", "--no-builtin-tools"]

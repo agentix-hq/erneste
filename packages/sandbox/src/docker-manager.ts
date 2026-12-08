@@ -1,4 +1,8 @@
-export type Harness = "opencode" | "antigravity" | "codex" | "fx";
+import { existsSync } from "node:fs";
+import os from "node:os";
+import { join } from "node:path";
+
+export type Harness = "opencode" | "antigravity" | "codex" | "fx" | "pi";
 export interface CommandResult {
   exitCode: number;
   stdout: string;
@@ -27,6 +31,7 @@ export class DockerHarnessManager {
       proxyUrl: string;
       proxyHost?: string;
       addHostGateway?: boolean;
+      internalNetwork?: boolean;
       mcpUrl: string;
       images: Record<Harness, string>;
       idleTimeoutMs?: number;
@@ -41,19 +46,27 @@ export class DockerHarnessManager {
     return r.stdout.trim();
   }
   async ensureNetwork() {
+    const internal = this.options.internalNetwork ?? true;
+    const netName = internal ? "erneste-internal" : "erneste-sandbox";
     const r = await this.runner.run([
       "docker",
       "network",
       "inspect",
-      "erneste-internal",
+      netName,
     ]);
     if (r.exitCode)
-      await this.docker("network", "create", "--internal", "erneste-internal");
-    else {
+      await this.docker(
+        "network",
+        "create",
+        ...(internal ? ["--internal"] : []),
+        netName,
+      );
+    else if (internal) {
       const info = JSON.parse(r.stdout);
       if (!info[0]?.Internal)
         throw new Error("erneste-internal is not internal");
     }
+    return netName;
   }
   async startInstance(options: {
     harness: Harness;
@@ -75,7 +88,7 @@ export class DockerHarnessManager {
         ? { harness: first, agentId: id!, workspace: path! }
         : first;
     if (!/^[a-zA-Z0-9_-]+$/.test(agentId)) throw new Error("Invalid agent ID");
-    await this.ensureNetwork();
+    const netName = await this.ensureNetwork();
     const name = `erneste-${harness}`;
     const proxyHost = this.options.proxyHost ?? "host.docker.internal";
     const proxyUrl = new URL(this.options.proxyUrl);
@@ -86,7 +99,7 @@ export class DockerHarnessManager {
       "--name",
       name,
       "--network",
-      "erneste-internal",
+      netName,
       ...(this.options.addHostGateway ?? true
         ? [`--add-host=${proxyHost}:host-gateway`]
         : []),
@@ -107,10 +120,23 @@ export class DockerHarnessManager {
       "-e",
       `HTTPS_PROXY=${proxyUrl.toString().replace(/\/$/, "")}`,
       "-e",
+      `NO_PROXY=${proxyHost},localhost,127.0.0.1`,
+      "-e",
       `ERNESTE_MCP_URL=${this.options.mcpUrl}`,
       this.options.images[harness],
     );
     this.touch(harness);
+    if (harness === "codex" && !this.options.runner) {
+      const localCodexAuth = join(os.homedir(), ".codex", "auth.json");
+      if (existsSync(localCodexAuth)) {
+        try {
+          await this.docker("exec", name, "mkdir", "-p", "/home/agent/.codex");
+          await this.docker("cp", localCodexAuth, `${name}:/home/agent/.codex/auth.json`);
+        } catch {
+          // Best-effort auto-sync of local Codex auth token
+        }
+      }
+    }
     return name;
   }
   async stopInstance(harness: Harness) {

@@ -1,4 +1,4 @@
-import type { StreamEvent } from "./types";
+import type { McpServerConfig, StreamEvent } from "./types";
 export interface AcpTransport {
   write(line: string): void;
   onLine(callback: (line: string) => void): void;
@@ -22,7 +22,7 @@ export class MockAcpTransport implements AcpTransport {
 export class SubprocessAcpTransport implements AcpTransport {
   private listener: (line: string) => void = () => {};
   private process: ReturnType<typeof Bun.spawn>;
-  private exitListener?: (error: Error) => void;
+  private exitListeners: Array<(error: Error) => void> = [];
   private exitError?: Error;
   constructor(command: string[]) {
     this.process = Bun.spawn(command, {
@@ -33,7 +33,7 @@ export class SubprocessAcpTransport implements AcpTransport {
     void this.read().catch(() => {});
     void this.process.exited.then((code) => {
       this.exitError = new Error(`ACP subprocess exited with code ${code}`);
-      this.exitListener?.(this.exitError);
+      for (const listener of this.exitListeners) listener(this.exitError);
     });
   }
   private async read() {
@@ -55,7 +55,7 @@ export class SubprocessAcpTransport implements AcpTransport {
     }
   }
   onExit(callback: (error: Error) => void) {
-    this.exitListener = callback;
+    this.exitListeners.push(callback);
     if (this.exitError) callback(this.exitError);
   }
   write(line: string) {
@@ -124,6 +124,11 @@ export class AcpClient {
       case "tool_call_update":
         emit({ type: "tool_call_result", id: update.toolCallId, data: update });
         break;
+      case "session_info_update":
+        if (typeof update.title === "string" && update.title.trim()) {
+          emit({ type: "session_title", title: update.title.trim() });
+        }
+        break;
     }
   }
   request(method: string, params: unknown): Promise<any> {
@@ -155,9 +160,16 @@ export class AcpClient {
       clientCapabilities: {},
     });
   }
-  async startSession(cwd: string) {
-    const result = await this.request("session/new", { cwd, mcpServers: [] });
+  async startSession(cwd: string, mcpServers: McpServerConfig[] = []) {
+    const result = await this.request("session/new", { cwd, mcpServers });
     return result.sessionId as string;
+  }
+  async setConfigOption(sessionId: string, configId: string, value: string) {
+    return this.request("session/set_config_option", {
+      sessionId,
+      configId,
+      value,
+    });
   }
   async cancel(sessionId: string) {
     this.transport.write(

@@ -7,3 +7,4 @@ export * from "./adapters/opencode";
 export * from "./adapters/antigravity";
 export * from "./adapters/codex";
 export * from "./adapters/fx";
+export * from "./adapters/pi";

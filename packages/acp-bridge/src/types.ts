@@ -11,7 +11,7 @@ export interface HandoffMessage {
   toolCalls?: unknown[];
 }
 
-export type HarnessType = "opencode" | "antigravity" | "codex" | "fx";
+export type HarnessType = "opencode" | "antigravity" | "codex" | "fx" | "pi";
 export interface HarnessModel {
   id: string;
   name: string;
@@ -25,12 +25,20 @@ export type StreamEvent =
       data: unknown;
     }
   | { type: "handoff_started" | "handoff_completed"; data?: unknown }
+  | { type: "session_title"; title: string }
   | { type: "done"; reason?: string }
   | { type: "error"; message: string };
+export interface McpServerConfig {
+  name: string;
+  type: "http";
+  url: string;
+  headers?: Array<{ name: string; value: string }>;
+}
 export interface HarnessAdapter {
   readonly id: string;
   readonly harness: HarnessType;
-  startSession(cwd: string): Promise<string>;
+  startSession(cwd: string, mcpServers?: McpServerConfig[]): Promise<string>;
+  setModel?(sessionId: string, modelId: string): Promise<void>;
   sendPrompt(sessionId: string, prompt: string): AsyncIterable<StreamEvent>;
   cancel(sessionId: string): Promise<void>;
   healthCheck(): Promise<boolean>;
