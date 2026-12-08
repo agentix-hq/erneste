@@ -39,6 +39,7 @@ export interface HarnessAdapter {
   readonly harness: HarnessType;
   startSession(cwd: string, mcpServers?: McpServerConfig[]): Promise<string>;
   setModel?(sessionId: string, modelId: string): Promise<void>;
+  setConfigOption?(sessionId: string, configId: string, value: string): Promise<void>;
   sendPrompt(sessionId: string, prompt: string): AsyncIterable<StreamEvent>;
   cancel(sessionId: string): Promise<void>;
   healthCheck(): Promise<boolean>;

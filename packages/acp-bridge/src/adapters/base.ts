@@ -47,6 +47,12 @@ export class AcpAdapter implements HarnessAdapter {
   cancel(sessionId: string) {
     return this.getClient().cancel(sessionId);
   }
+  async setConfigOption(sessionId: string, configId: string, value: string): Promise<void> {
+    if (!configId || !value) return;
+    const client = this.getClient();
+    await (this.initialized ??= client.initialize());
+    await client.setConfigOption(sessionId, configId, value);
+  }
   async healthCheck() {
     try {
       await (this.initialized ??= this.getClient().initialize());

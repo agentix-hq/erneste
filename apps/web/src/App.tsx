@@ -73,6 +73,12 @@ export default function App() {
       model: profileModel || savedModel || '',
       thinkingLevel: 'Low',
       contextTier: cachedDefaultAgent?.contextTier || 'standard',
+      guardianReview:
+        cachedDefaultAgent?.guardianReview === 'on'
+          ? true
+          : cachedDefaultAgent?.guardianReview === 'off'
+            ? false
+            : localStorage.getItem('erneste:default-guardian-review') !== '0',
       createdAt: '',
       updatedAt: '',
     };
@@ -255,6 +261,13 @@ export default function App() {
       profileModel ||
       (!profileHarness || resolvedHarness === savedHarness ? savedModel : '') ||
       fallbackModelId;
+    const globalGuardianReview = localStorage.getItem('erneste:default-guardian-review') !== '0';
+    const resolvedGuardianReview =
+      resolvedProfile.guardianReview === 'on'
+        ? true
+        : resolvedProfile.guardianReview === 'off'
+          ? false
+          : globalGuardianReview;
     selectSession('');
     setAgentId(resolvedProfile.id);
     setDraftSession({
@@ -262,6 +275,7 @@ export default function App() {
       harness: resolvedHarness,
       model: resolvedModel,
       thinkingLevel: 'Low', contextTier: resolvedProfile.contextTier,
+      guardianReview: resolvedGuardianReview,
       createdAt: '', updatedAt: '',
     });
     if (updateUrl) window.history.pushState(null, '', `/new?agent=${encodeURIComponent(resolvedProfile.name)}`);
@@ -328,6 +342,7 @@ export default function App() {
           model: draftSession.model,
           thinkingLevel: draftSession.thinkingLevel,
           contextTier: draftSession.contextTier,
+          guardianReview: draftSession.guardianReview,
         });
         id = result.session.id;
         setSessions((items) => [result.session, ...items]);

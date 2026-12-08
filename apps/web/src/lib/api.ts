@@ -15,6 +15,7 @@ export interface Agent {
   defaultHarness: string;
   defaultModel: string;
   contextTier: string;
+  guardianReview?: string;
   instructions: string;
   metaCapabilities?: MetaCapability[];
   pinned: boolean;
@@ -27,6 +28,7 @@ export interface Session {
   model: string;
   thinkingLevel: string;
   contextTier: string;
+  guardianReview?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -108,7 +110,7 @@ type AuthSession = JsonDates<typeof Schema.session.$inferSelect>;
 type Credentials = { email: string; password: string };
 type AgentInput = Partial<Omit<Agent, 'id'>>;
 type SessionInput = Partial<
-  Pick<Session, 'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier'>
+  Pick<Session, 'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview'>
 >;
 type RemoteMcpInput = Partial<Pick<typeof Schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>>;
 type ApprovalDecision = 'approved_once' | 'approved_session' | 'denied';

@@ -57,6 +57,7 @@ export const agentProfiles = sqliteTable('agent_profiles', {
   defaultHarness: text('default_harness').notNull().default('antigravity'),
   defaultModel: text('default_model').notNull().default('gemini-4-neon'),
   contextTier: text('context_tier').notNull().default('full'),
+  guardianReview: text('guardian_review').notNull().default('default'),
   instructions: text('instructions').notNull().default(''),
   metaCapabilitiesJson: text('meta_capabilities_json').notNull().default('[]'),
   pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
@@ -72,6 +73,7 @@ export const chatSessions = sqliteTable('chat_sessions', {
   model: text('model').notNull().default('gemini-4-neon'),
   thinkingLevel: text('thinking_level').notNull().default('Low'),
   contextTier: text('context_tier').notNull().default('full'),
+  guardianReview: integer('guardian_review', { mode: 'boolean' }).notNull().default(true),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });

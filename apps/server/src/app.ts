@@ -49,7 +49,7 @@ import {
   type StoredRemoteMcpOAuth,
 } from './oauth-store';
 type AgentInput = Partial<Pick<typeof schema.agentProfiles.$inferSelect,
-  'name' | 'description' | 'hatColor' | 'hatGlyph' | 'defaultHarness' | 'defaultModel' | 'contextTier' | 'instructions' | 'pinned'>> & {
+  'name' | 'description' | 'hatColor' | 'hatGlyph' | 'defaultHarness' | 'defaultModel' | 'contextTier' | 'guardianReview' | 'instructions' | 'pinned'>> & {
   metaCapabilities?: MetaCapability[];
 };
 
@@ -67,7 +67,7 @@ function serializeAgent(row: typeof schema.agentProfiles.$inferSelect) {
   return { ...row, metaCapabilities: parseMetaCapabilities(row.metaCapabilitiesJson) };
 }
 type SessionInput = Partial<Pick<typeof schema.chatSessions.$inferSelect,
-  'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier'>>;
+  'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview'>>;
 type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>>;
 type Credentials = { email: string; password: string };
 
@@ -199,6 +199,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         defaultHarness: String(body.defaultHarness ?? 'default'),
         defaultModel: String(body.defaultModel ?? 'default'),
         contextTier: String(body.contextTier ?? 'standard'),
+        guardianReview: ['default', 'on', 'off'].includes(String(body.guardianReview ?? '')) ? String(body.guardianReview) : 'default',
         description: String(body.description ?? ''),
         instructions: String(body.instructions ?? ''),
         metaCapabilitiesJson: JSON.stringify(metaCapabilities),
@@ -239,6 +240,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         ...(body.defaultHarness !== undefined ? { defaultHarness: String(body.defaultHarness) } : {}),
         ...(body.defaultModel !== undefined ? { defaultModel: String(body.defaultModel) } : {}),
         ...(body.contextTier !== undefined ? { contextTier: String(body.contextTier) } : {}),
+        ...(body.guardianReview !== undefined && ['default', 'on', 'off'].includes(String(body.guardianReview)) ? { guardianReview: String(body.guardianReview) } : {}),
         ...(body.description !== undefined ? { description: String(body.description) } : {}),
         ...(body.instructions !== undefined ? { instructions: String(body.instructions) } : {}),
         ...(metaCapabilitiesJson !== undefined ? { metaCapabilitiesJson } : {}),
@@ -305,6 +307,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           defaultHarness: 'antigravity',
           defaultModel: String(m?.base_model_id || 'gemini-4-neon'),
           contextTier: 'standard',
+          guardianReview: 'default',
           description: String(m?.meta?.description ?? ''),
           instructions,
           metaCapabilitiesJson: JSON.stringify(metaCapabilities),
@@ -403,6 +406,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         model: resolvedModel,
         thinkingLevel: String(body.thinkingLevel ?? 'Low'),
         contextTier: body.contextTier ?? profile.contextTier,
+        guardianReview:
+          body.guardianReview !== undefined
+            ? Boolean(body.guardianReview)
+            : profile.guardianReview === 'off'
+              ? false
+              : true,
         createdAt: now,
         updatedAt: now,
       };
@@ -443,6 +452,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         ...(body.model !== undefined ? { model: String(body.model) } : {}),
         ...(body.thinkingLevel !== undefined ? { thinkingLevel: String(body.thinkingLevel) } : {}),
         contextTier: nextTier,
+        ...(body.guardianReview !== undefined ? { guardianReview: Boolean(body.guardianReview) } : {}),
         updatedAt: new Date().toISOString(),
       };
       db.update(schema.chatSessions).set(updated).where(eq(schema.chatSessions.id, id)).run();
@@ -653,6 +663,13 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           if (session.model && active.model !== session.model) {
             await adapter.setModel?.(active.id, session.model);
             active.model = session.model;
+          }
+          if (session.harness === 'codex') {
+            await adapter.setConfigOption?.(
+              active.id,
+              'mode',
+              session.guardianReview === false ? 'agent-full-access' : 'agent',
+            ).catch(() => {});
           }
           let availableToolsBlock = '';
           if (starting || handoff) {

@@ -67,6 +67,7 @@ export function AgentProfileModal({
     agent?.defaultModel ?? 'default',
   );
   const [contextTier, setTier] = useState(agent?.contextTier ?? 'standard');
+  const [guardianReview, setGuardianReview] = useState(agent?.guardianReview ?? 'default');
   const [description, setDescription] = useState(agent?.description ?? '');
   const [instructions, setInstructions] = useState(agent?.instructions ?? '');
   const [metaCapabilities, setMetaCapabilities] = useState<MetaCapability[]>(
@@ -204,6 +205,7 @@ export function AgentProfileModal({
         defaultHarness,
         defaultModel,
         contextTier,
+        guardianReview,
         description,
         instructions,
         metaCapabilities,
@@ -384,6 +386,21 @@ export function AgentProfileModal({
                   {['compact', 'standard', 'full'].map((x) => (
                     <option key={x}>{x}</option>
                   ))}
+                </select>
+              </div>
+              <div className="my-4 flex items-center justify-between gap-4 text-[var(--muted)]">
+                <label htmlFor="agent-guardian-review" className="m-0! text-sm">
+                  Guardian Review
+                </label>
+                <select
+                  id="agent-guardian-review"
+                  className="mt-0! w-auto!"
+                  value={guardianReview}
+                  onChange={(e) => setGuardianReview(e.target.value)}
+                >
+                  <option value="default">Default (Global)</option>
+                  <option value="on">On</option>
+                  <option value="off">Off</option>
                 </select>
               </div>
               <label>

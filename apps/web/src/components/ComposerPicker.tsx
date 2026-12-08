@@ -21,7 +21,7 @@ export function ComposerPicker({
   onChange,
   profileMode = false,
 }: {
-  session: Pick<Session, 'harness' | 'model' | 'thinkingLevel' | 'contextTier'>;
+  session: Pick<Session, 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview'>;
   sandboxes: Sandbox[];
   onChange: (changes: Partial<Session>) => void;
   profileMode?: boolean;
@@ -215,6 +215,28 @@ export function ComposerPicker({
                     {tier === 'standard' ? 'std' : tier}
                   </button>
                 ))}
+              </div>
+              <div className="mb-2 mt-5 text-[10px] font-medium uppercase tracking-wide text-[#8e8980]">
+                Guardian Review
+              </div>
+              <div className="flex rounded-md bg-[var(--card)] p-0.5">
+                {([
+                  [true, 'On'],
+                  [false, 'Off'],
+                ] as const).map(([val, label]) => {
+                  const active = (session.guardianReview ?? true) === val;
+                  return (
+                    <button
+                      type="button"
+                      key={label}
+                      aria-pressed={active}
+                      onClick={() => onChange({ guardianReview: val })}
+                      className={`flex-1 rounded px-1 py-1.5 text-[10px] ${active ? 'bg-[#d9622b] text-white' : 'text-[#aaa49b] hover:text-white'}`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
             </div>}
           </div>

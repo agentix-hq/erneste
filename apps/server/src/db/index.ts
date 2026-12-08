@@ -191,6 +191,13 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   if (!cols.some((c) => c.name === 'meta_capabilities_json')) {
     sqlite.exec("ALTER TABLE agent_profiles ADD COLUMN meta_capabilities_json TEXT NOT NULL DEFAULT '[]'");
   }
+  if (!cols.some((c) => c.name === 'guardian_review')) {
+    sqlite.exec("ALTER TABLE agent_profiles ADD COLUMN guardian_review TEXT NOT NULL DEFAULT 'default'");
+  }
+  const sessCols = sqlite.query('PRAGMA table_info(chat_sessions)').all() as Array<{ name: string }>;
+  if (!sessCols.some((c) => c.name === 'guardian_review')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN guardian_review INTEGER NOT NULL DEFAULT 1');
+  }
   const mcpCols = sqlite.query('PRAGMA table_info(remote_mcps)').all() as Array<{ name: string }>;
   const searchCols = sqlite.query('PRAGMA table_info(web_search_providers)').all() as Array<{ name: string }>;
   const pluginCols = sqlite.query('PRAGMA table_info(plugins)').all() as Array<{ name: string }>;
