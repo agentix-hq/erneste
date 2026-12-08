@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS remote_mcps (
   url TEXT NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 1,
   oauth_json TEXT NOT NULL DEFAULT '{}',
+  proxy_ref TEXT,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS plugins (
@@ -118,6 +119,7 @@ CREATE TABLE IF NOT EXISTS plugins (
   name TEXT NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 1,
   config_json TEXT NOT NULL DEFAULT '{}',
+  proxy_ref TEXT,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS plugin_registries (
@@ -135,6 +137,24 @@ CREATE TABLE IF NOT EXISTS web_search_providers (
   endpoint TEXT NOT NULL DEFAULT '',
   token_enc TEXT,
   active INTEGER NOT NULL DEFAULT 0,
+  proxy_ref TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tool_proxies (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  url TEXT NOT NULL,
+  username_enc TEXT,
+  password_enc TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tool_proxy_groups (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  strategy TEXT NOT NULL DEFAULT 'failover',
+  proxy_ids_json TEXT NOT NULL DEFAULT '[]',
+  enabled INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS connectors (
@@ -173,9 +193,17 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   }
   const mcpCols = sqlite.query('PRAGMA table_info(remote_mcps)').all() as Array<{ name: string }>;
   const searchCols = sqlite.query('PRAGMA table_info(web_search_providers)').all() as Array<{ name: string }>;
+  const pluginCols = sqlite.query('PRAGMA table_info(plugins)').all() as Array<{ name: string }>;
   if (!searchCols.some((c) => c.name === 'token_enc')) sqlite.exec('ALTER TABLE web_search_providers ADD COLUMN token_enc TEXT');
+  if (!searchCols.some((c) => c.name === 'proxy_ref')) sqlite.exec('ALTER TABLE web_search_providers ADD COLUMN proxy_ref TEXT');
   if (!mcpCols.some((c) => c.name === 'oauth_json')) {
     sqlite.exec("ALTER TABLE remote_mcps ADD COLUMN oauth_json TEXT NOT NULL DEFAULT '{}'");
+  }
+  if (!mcpCols.some((c) => c.name === 'proxy_ref')) {
+    sqlite.exec('ALTER TABLE remote_mcps ADD COLUMN proxy_ref TEXT');
+  }
+  if (!pluginCols.some((c) => c.name === 'proxy_ref')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN proxy_ref TEXT');
   }
   const db = drizzle(sqlite, { schema });
   seedDefaults(db);

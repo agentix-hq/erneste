@@ -47,6 +47,7 @@ export function serializeRemoteMcp(row: typeof schema.remoteMcps.$inferSelect) {
     name: row.name,
     url: row.url,
     enabled: row.enabled,
+    proxyRef: row.proxyRef ?? null,
     createdAt: row.createdAt,
     oauthStatus: (oauth.status ?? 'none') as RemoteMcpOAuthStatus,
     oauthError: oauth.error ?? null,

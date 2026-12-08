@@ -31,8 +31,10 @@ import {
   discoverMcpOAuth,
   encryptSecret,
   exchangeAuthorizationCode,
+  fetchViaSingleProxy,
   generateOAuthState,
   generatePkce,
+  validateProxyUrl,
   registerOAuthClient,
 } from '../../../packages/mcp-gateway/src/index';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -64,7 +66,7 @@ function serializeAgent(row: typeof schema.agentProfiles.$inferSelect) {
 }
 type SessionInput = Partial<Pick<typeof schema.chatSessions.$inferSelect,
   'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier'>>;
-type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled'>>;
+type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>>;
 type Credentials = { email: string; password: string };
 
 export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime } = {}) {
@@ -737,6 +739,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         url: String(body.url ?? ''),
         enabled: Boolean(body.enabled ?? true),
         oauthJson: '{}',
+        proxyRef: body.proxyRef ? String(body.proxyRef) : null,
         createdAt: new Date().toISOString(),
       };
       db.insert(schema.remoteMcps).values(record).run();
@@ -753,6 +756,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         ...(body.name !== undefined ? { name: String(body.name) } : {}),
         ...(body.url !== undefined ? { url: String(body.url) } : {}),
         ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+        ...(body.proxyRef !== undefined ? { proxyRef: body.proxyRef ? String(body.proxyRef) : null } : {}),
       };
       db.update(schema.remoteMcps).set(updated).where(eq(schema.remoteMcps.id, id)).run();
       runtime.syncToolsFromDb();
@@ -883,7 +887,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const available = runtime.pluginHost.listRegistry();
       return c.json({ plugins, available });
     })
-    .post('/api/tools/plugins', rpcInput<{ json: { name: string; configJson?: string; enabled?: boolean } }>(), async (c) => {
+    .post('/api/tools/plugins', rpcInput<{ json: { name: string; configJson?: string; enabled?: boolean; proxyRef?: string | null } }>(), async (c) => {
       const body = await c.req.json();
       const name = String(body.name ?? '').trim();
       if (!name) return c.json({ error: 'Plugin name is required' }, 400);
@@ -900,6 +904,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         name,
         enabled: body.enabled ?? true,
         configJson,
+        proxyRef: body.proxyRef ? String(body.proxyRef) : null,
         createdAt: new Date().toISOString(),
       };
       db.insert(schema.plugins).values(record).run();
@@ -945,7 +950,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       db.delete(schema.pluginRegistries).where(eq(schema.pluginRegistries.id, c.req.param('id'))).run();
       return c.json({ deleted: true });
     })
-    .patch('/api/tools/plugins/:id', rpcInput<{ json: Partial<Pick<typeof schema.plugins.$inferSelect, 'enabled' | 'configJson'>> }>(), async (c) => {
+    .patch('/api/tools/plugins/:id', rpcInput<{ json: Partial<Pick<typeof schema.plugins.$inferSelect, 'enabled' | 'configJson' | 'proxyRef'>> }>(), async (c) => {
       const id = c.req.param('id');
       const body = await c.req.json();
       const existing = db.select().from(schema.plugins).where(eq(schema.plugins.id, id)).get();
@@ -954,15 +959,271 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         ...existing,
         ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
         ...(body.configJson !== undefined ? { configJson: String(body.configJson) } : {}),
+        ...(body.proxyRef !== undefined ? { proxyRef: body.proxyRef ? String(body.proxyRef) : null } : {}),
       };
       db.update(schema.plugins).set(updated).where(eq(schema.plugins.id, id)).run();
       return c.json({ plugin: updated });
     })
 
+    // Tool Proxies & Proxy Groups
+    .get('/api/tools/proxies', (c) => {
+      const proxies = db.select().from(schema.toolProxies).all().map((p) => ({
+        id: p.id,
+        name: p.name,
+        url: p.url,
+        enabled: p.enabled,
+        hasAuth: Boolean(p.usernameEnc || p.passwordEnc),
+        createdAt: p.createdAt,
+      }));
+      const groups = db.select().from(schema.toolProxyGroups).all().map((g) => {
+        let proxyIds: string[] = [];
+        try {
+          const parsed = JSON.parse(g.proxyIdsJson || '[]');
+          if (Array.isArray(parsed)) proxyIds = parsed.map(String);
+        } catch {
+          proxyIds = [];
+        }
+        return {
+          id: g.id,
+          name: g.name,
+          strategy: g.strategy === 'round-robin' ? 'round-robin' : 'failover',
+          proxyIds,
+          enabled: g.enabled,
+          createdAt: g.createdAt,
+        };
+      });
+      return c.json({ proxies, groups });
+    })
+    .post(
+      '/api/tools/proxies',
+      rpcInput<{ json: { name: string; url: string; username?: string; password?: string; enabled?: boolean } }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const name = String(body.name ?? '').trim();
+        const url = String(body.url ?? '').trim();
+        if (!name || !url) return c.json({ error: 'Name and proxy URL are required' }, 400);
+        try {
+          validateProxyUrl(url);
+        } catch (err) {
+          return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+        }
+        const key = getOAuthSecretKey();
+        const username = String(body.username ?? '').trim();
+        const password = String(body.password ?? '');
+        const record = {
+          id: `proxy-${crypto.randomUUID().slice(0, 8)}`,
+          name,
+          url,
+          usernameEnc: username ? encryptSecret(username, key) : null,
+          passwordEnc: password ? encryptSecret(password, key) : null,
+          enabled: body.enabled ?? true,
+          createdAt: new Date().toISOString(),
+        };
+        db.insert(schema.toolProxies).values(record).run();
+        runtime.syncToolsFromDb();
+        return c.json(
+          {
+            proxy: {
+              id: record.id,
+              name: record.name,
+              url: record.url,
+              enabled: record.enabled,
+              hasAuth: Boolean(record.usernameEnc || record.passwordEnc),
+              createdAt: record.createdAt,
+            },
+          },
+          201,
+        );
+      },
+    )
+    .patch(
+      '/api/tools/proxies/:id',
+      rpcInput<{ json: { name?: string; url?: string; username?: string | null; password?: string | null; enabled?: boolean } }>(),
+      async (c) => {
+        const id = c.req.param('id');
+        const body = await c.req.json();
+        const existing = db.select().from(schema.toolProxies).where(eq(schema.toolProxies.id, id)).get();
+        if (!existing) return c.json({ error: 'Proxy not found' }, 404);
+        if (body.url !== undefined) {
+          try {
+            validateProxyUrl(String(body.url));
+          } catch (err) {
+            return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+          }
+        }
+        const key = getOAuthSecretKey();
+        const updated = {
+          ...existing,
+          ...(body.name !== undefined ? { name: String(body.name).trim() || existing.name } : {}),
+          ...(body.url !== undefined ? { url: String(body.url).trim() } : {}),
+          ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+          ...(body.username !== undefined
+            ? { usernameEnc: body.username ? encryptSecret(String(body.username).trim(), key) : null }
+            : {}),
+          ...(body.password !== undefined
+            ? { passwordEnc: body.password ? encryptSecret(String(body.password), key) : null }
+            : {}),
+        };
+        db.update(schema.toolProxies).set(updated).where(eq(schema.toolProxies.id, id)).run();
+        runtime.syncToolsFromDb();
+        return c.json({
+          proxy: {
+            id: updated.id,
+            name: updated.name,
+            url: updated.url,
+            enabled: updated.enabled,
+            hasAuth: Boolean(updated.usernameEnc || updated.passwordEnc),
+            createdAt: updated.createdAt,
+          },
+        });
+      },
+    )
+    .delete('/api/tools/proxies/:id', (c) => {
+      db.delete(schema.toolProxies).where(eq(schema.toolProxies.id, c.req.param('id'))).run();
+      runtime.syncToolsFromDb();
+      return c.json({ deleted: true });
+    })
+    .post('/api/tools/proxies/:id/test', async (c) => {
+      const id = c.req.param('id');
+      const target = runtime.resolveProxyTarget(`proxy:${id}`);
+      if (target.kind !== 'proxy') return c.json({ error: 'Proxy not found' }, 404);
+      const started = Date.now();
+      try {
+        const res = await fetchViaSingleProxy(target.proxy, 'https://1.1.1.1/cdn-cgi/trace', {
+          method: 'GET',
+          signal: AbortSignal.timeout(8_000),
+        });
+        return c.json({ ok: res.ok, status: res.status, latencyMs: Date.now() - started });
+      } catch (err) {
+        return c.json({
+          ok: false,
+          latencyMs: Date.now() - started,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    })
+    .post(
+      '/api/tools/proxy-groups',
+      rpcInput<{ json: { name: string; strategy?: 'failover' | 'round-robin'; proxyIds?: string[]; enabled?: boolean } }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const name = String(body.name ?? '').trim();
+        if (!name) return c.json({ error: 'Group name is required' }, 400);
+        const strategy = body.strategy === 'round-robin' ? 'round-robin' : 'failover';
+        const proxyIds = Array.isArray(body.proxyIds) ? body.proxyIds.map(String) : [];
+        const record = {
+          id: `pgroup-${crypto.randomUUID().slice(0, 8)}`,
+          name,
+          strategy,
+          proxyIdsJson: JSON.stringify(proxyIds),
+          enabled: body.enabled ?? true,
+          createdAt: new Date().toISOString(),
+        };
+        db.insert(schema.toolProxyGroups).values(record).run();
+        runtime.syncToolsFromDb();
+        return c.json(
+          {
+            group: {
+              id: record.id,
+              name: record.name,
+              strategy,
+              proxyIds,
+              enabled: record.enabled,
+              createdAt: record.createdAt,
+            },
+          },
+          201,
+        );
+      },
+    )
+    .patch(
+      '/api/tools/proxy-groups/:id',
+      rpcInput<{ json: { name?: string; strategy?: 'failover' | 'round-robin'; proxyIds?: string[]; enabled?: boolean } }>(),
+      async (c) => {
+        const id = c.req.param('id');
+        const body = await c.req.json();
+        const existing = db.select().from(schema.toolProxyGroups).where(eq(schema.toolProxyGroups.id, id)).get();
+        if (!existing) return c.json({ error: 'Proxy group not found' }, 404);
+        const strategy =
+          body.strategy !== undefined
+            ? body.strategy === 'round-robin'
+              ? 'round-robin'
+              : 'failover'
+            : existing.strategy === 'round-robin'
+              ? 'round-robin'
+              : 'failover';
+        const proxyIds =
+          body.proxyIds !== undefined
+            ? (Array.isArray(body.proxyIds) ? body.proxyIds.map(String) : [])
+            : (() => {
+                try {
+                  const p = JSON.parse(existing.proxyIdsJson || '[]');
+                  return Array.isArray(p) ? p.map(String) : [];
+                } catch {
+                  return [];
+                }
+              })();
+        const updated = {
+          ...existing,
+          ...(body.name !== undefined ? { name: String(body.name).trim() || existing.name } : {}),
+          strategy,
+          proxyIdsJson: JSON.stringify(proxyIds),
+          ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
+        };
+        db.update(schema.toolProxyGroups).set(updated).where(eq(schema.toolProxyGroups.id, id)).run();
+        runtime.syncToolsFromDb();
+        return c.json({
+          group: {
+            id: updated.id,
+            name: updated.name,
+            strategy,
+            proxyIds,
+            enabled: updated.enabled,
+            createdAt: updated.createdAt,
+          },
+        });
+      },
+    )
+    .delete('/api/tools/proxy-groups/:id', (c) => {
+      db.delete(schema.toolProxyGroups).where(eq(schema.toolProxyGroups.id, c.req.param('id'))).run();
+      runtime.syncToolsFromDb();
+      return c.json({ deleted: true });
+    })
+    .post('/api/tools/proxy-groups/:id/test', async (c) => {
+      const id = c.req.param('id');
+      const target = runtime.resolveProxyTarget(`group:${id}`);
+      if (target.kind !== 'group') return c.json({ error: 'Proxy group not found' }, 404);
+      const enabledMembers = target.group.proxies.filter((p) => p.enabled);
+      if (enabledMembers.length === 0) {
+        return c.json({ ok: false, results: [], error: 'No enabled proxies in group' });
+      }
+      const results = await Promise.all(
+        enabledMembers.map(async (member) => {
+          const started = Date.now();
+          try {
+            const res = await fetchViaSingleProxy(member, 'https://1.1.1.1/cdn-cgi/trace', {
+              method: 'GET',
+              signal: AbortSignal.timeout(8_000),
+            });
+            return { proxyId: member.id, name: member.name, ok: res.ok, latencyMs: Date.now() - started };
+          } catch (err) {
+            return {
+              proxyId: member.id,
+              name: member.name,
+              ok: false,
+              latencyMs: Date.now() - started,
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }),
+      );
+      return c.json({ ok: results.some((r) => r.ok), results });
+    })
+
     .get('/api/tools/web-search', (c) =>
       c.json({ providers: db.select().from(schema.webSearchProviders).all().filter((provider) => !({ 'ws-searxng': 'http://searxng.home.lab', 'ws-firecrawl': 'https://mcp.firecrawl.dev', 'ws-exa': 'https://mcp.exa.ai' } as Record<string, string>)[provider.id] || ({ 'ws-searxng': 'http://searxng.home.lab', 'ws-firecrawl': 'https://mcp.firecrawl.dev', 'ws-exa': 'https://mcp.exa.ai' } as Record<string, string>)[provider.id] !== provider.endpoint).map(serializeSearchProvider) }),
     )
-    .post('/api/tools/web-search', rpcInput<{ json: { name: string; kind: string; endpoint?: string; token?: string } }>(), async (c) => {
+    .post('/api/tools/web-search', rpcInput<{ json: { name: string; kind: string; endpoint?: string; token?: string; proxyRef?: string | null } }>(), async (c) => {
       const body = await c.req.json();
       const name = String(body.name ?? '').trim();
       const defaultMcpEndpoints: Record<string, string> = {
@@ -973,12 +1234,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const endpoint = rawEndpoint || defaultMcpEndpoints[String(body.kind ?? '')] || '';
       if (!name || !endpoint || !['searxng', 'firecrawl', 'exa'].includes(body.kind)) return c.json({ error: 'Name, provider type, and endpoint are required' }, 400);
       try { const url = new URL(endpoint); if (!['http:', 'https:'].includes(url.protocol)) throw new Error(); } catch { return c.json({ error: 'Enter a valid HTTP or HTTPS URL' }, 400); }
-      const provider = { id: `search-${crypto.randomUUID()}`, name, kind: body.kind, endpoint, active: false, tokenEnc: body.token?.trim() && body.kind !== 'searxng' ? encryptSecret(body.token.trim(), getOAuthSecretKey()) : null, createdAt: new Date().toISOString() };
+      const provider = { id: `search-${crypto.randomUUID()}`, name, kind: body.kind, endpoint, active: false, tokenEnc: body.token?.trim() && body.kind !== 'searxng' ? encryptSecret(body.token.trim(), getOAuthSecretKey()) : null, proxyRef: body.proxyRef ? String(body.proxyRef) : null, createdAt: new Date().toISOString() };
       db.insert(schema.webSearchProviders).values(provider).run();
       runtime.syncToolsFromDb();
       return c.json({ provider: serializeSearchProvider(provider) }, 201);
     })
-    .patch('/api/tools/web-search/:id', rpcInput<{ json: Partial<Pick<typeof schema.webSearchProviders.$inferSelect, 'active' | 'endpoint'>> & { token?: string | null } }>(), async (c) => {
+    .patch('/api/tools/web-search/:id', rpcInput<{ json: Partial<Pick<typeof schema.webSearchProviders.$inferSelect, 'active' | 'endpoint' | 'proxyRef'>> & { token?: string | null } }>(), async (c) => {
       const id = c.req.param('id');
       const body = await c.req.json();
       const existing = db.select().from(schema.webSearchProviders).where(eq(schema.webSearchProviders.id, id)).get();
@@ -990,6 +1251,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             ...(body.token !== undefined ? { tokenEnc: body.token && existing.kind !== 'searxng' ? encryptSecret(body.token, getOAuthSecretKey()) : null } : {}),
             ...(body.active !== undefined ? { active: Boolean(body.active) } : {}),
             ...(body.endpoint !== undefined ? { endpoint: String(body.endpoint) } : {}),
+            ...(body.proxyRef !== undefined ? { proxyRef: body.proxyRef ? String(body.proxyRef) : null } : {}),
           })
           .where(eq(schema.webSearchProviders.id, id))
           .run();

@@ -19,7 +19,11 @@ import {
   McpGateway,
   obsidianPlugin,
   PluginHost,
+  ProxyRouter,
   RemoteMcpClient,
+  type ProxyStrategy,
+  type ProxyTarget,
+  type ResolvedProxy,
   RemoteMcpRegistry,
   SearxngProvider,
   smartHomePlugin,
@@ -191,6 +195,62 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   const searchProviders: WebSearchProvider[] = [];
   const webSearchRouter = new WebSearchRouter(searchProviders);
   const gateway = new McpGateway(sources, approvalManager, webSearchRouter);
+  const proxyRouter = new ProxyRouter();
+
+  function toResolvedProxy(row: typeof schema.toolProxies.$inferSelect): ResolvedProxy {
+    const key = getOAuthSecretKey();
+    return {
+      id: row.id,
+      name: row.name,
+      url: row.url,
+      username: row.usernameEnc ? decryptSecret(row.usernameEnc, key) : undefined,
+      password: row.passwordEnc ? decryptSecret(row.passwordEnc, key) : undefined,
+      enabled: row.enabled,
+    };
+  }
+
+  function resolveProxyTarget(proxyRef: string | null | undefined): ProxyTarget {
+    if (!proxyRef) return { kind: 'direct' };
+    if (proxyRef.startsWith('proxy:')) {
+      const id = proxyRef.slice('proxy:'.length);
+      const row = db.select().from(schema.toolProxies).where(eq(schema.toolProxies.id, id)).get();
+      if (!row) return { kind: 'direct' };
+      return { kind: 'proxy', proxy: toResolvedProxy(row) };
+    }
+    if (proxyRef.startsWith('group:')) {
+      const id = proxyRef.slice('group:'.length);
+      const groupRow = db.select().from(schema.toolProxyGroups).where(eq(schema.toolProxyGroups.id, id)).get();
+      if (!groupRow) return { kind: 'direct' };
+      let memberIds: string[] = [];
+      try {
+        const parsed = JSON.parse(groupRow.proxyIdsJson || '[]');
+        if (Array.isArray(parsed)) memberIds = parsed.map(String);
+      } catch {
+        memberIds = [];
+      }
+      const allProxies = new Map(
+        db.select().from(schema.toolProxies).all().map((p) => [p.id, toResolvedProxy(p)]),
+      );
+      const proxies = memberIds
+        .map((pid) => allProxies.get(pid))
+        .filter((p): p is ResolvedProxy => Boolean(p));
+      return {
+        kind: 'group',
+        group: {
+          id: groupRow.id,
+          name: groupRow.name,
+          strategy: (groupRow.strategy === 'round-robin' ? 'round-robin' : 'failover') as ProxyStrategy,
+          enabled: groupRow.enabled,
+          proxies,
+        },
+      };
+    }
+    return { kind: 'direct' };
+  }
+
+  function getProxiedFetch(proxyRef: string | null | undefined) {
+    return proxyRouter.createFetch(() => resolveProxyTarget(proxyRef)) as typeof fetch;
+  }
 
   function syncToolsFromDb() {
     const remotes = db.select().from(schema.remoteMcps)
@@ -206,6 +266,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
           remote.url,
           {},
           createRemoteMcpTokenProvider(db, remote.id),
+          getProxiedFetch(remote.proxyRef),
         ),
       );
     }
@@ -214,15 +275,16 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     const activeProviders: WebSearchProvider[] = [];
     for (const provider of providers) {
       const headers: Record<string, string> = provider.tokenEnc ? { authorization: `Bearer ${decryptSecret(provider.tokenEnc, getOAuthSecretKey())}` } : {};
+      const fetcher = getProxiedFetch(provider.proxyRef);
       switch (provider.kind) {
         case 'searxng':
-          activeProviders.push(new SearxngProvider(provider.endpoint));
+          activeProviders.push(new SearxngProvider(provider.endpoint, fetcher));
           break;
         case 'firecrawl':
-          activeProviders.push(new FirecrawlMcpProvider(new RemoteMcpClient(provider.endpoint, headers)));
+          activeProviders.push(new FirecrawlMcpProvider(new RemoteMcpClient(provider.endpoint, headers, undefined, fetcher)));
           break;
         case 'exa':
-          activeProviders.push(new ExaMcpProvider(new RemoteMcpClient(provider.endpoint, headers)));
+          activeProviders.push(new ExaMcpProvider(new RemoteMcpClient(provider.endpoint, headers, undefined, fetcher)));
           break;
       }
     }
@@ -308,6 +370,8 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
       activeMetaProfileId = id;
     },
     syncToolsFromDb,
+    resolveProxyTarget,
+    getProxiedFetch,
     adapters,
     sandboxMcpUrl,
     sandboxMcpTokens: new Map<string, string>(),

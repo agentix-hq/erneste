@@ -120,6 +120,7 @@ export const remoteMcps = sqliteTable('remote_mcps', {
   url: text('url').notNull(),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
   oauthJson: text('oauth_json').notNull().default('{}'),
+  proxyRef: text('proxy_ref'),
   createdAt: text('created_at').notNull(),
 });
 
@@ -128,6 +129,7 @@ export const plugins = sqliteTable('plugins', {
   name: text('name').notNull(),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
   configJson: text('config_json').notNull().default('{}'),
+  proxyRef: text('proxy_ref'),
   createdAt: text('created_at').notNull(),
 });
 
@@ -147,6 +149,26 @@ export const webSearchProviders = sqliteTable('web_search_providers', {
   endpoint: text('endpoint').notNull().default(''),
   tokenEnc: text('token_enc'),
   active: integer('active', { mode: 'boolean' }).notNull().default(false),
+  proxyRef: text('proxy_ref'),
+  createdAt: text('created_at').notNull(),
+});
+
+export const toolProxies = sqliteTable('tool_proxies', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  url: text('url').notNull(),
+  usernameEnc: text('username_enc'),
+  passwordEnc: text('password_enc'),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  createdAt: text('created_at').notNull(),
+});
+
+export const toolProxyGroups = sqliteTable('tool_proxy_groups', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  strategy: text('strategy').notNull().default('failover'),
+  proxyIdsJson: text('proxy_ids_json').notNull().default('[]'),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
   createdAt: text('created_at').notNull(),
 });
 
