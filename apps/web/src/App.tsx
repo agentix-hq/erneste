@@ -27,19 +27,64 @@ type SessionDetail = {
 };
 type PendingTurn = { user: Message; assistant: Message };
 
+const defaultAgentCacheKey = 'erneste:default-agent-cache';
+
+function readCachedDefaultAgent(): Agent | undefined {
+  try {
+    const raw = localStorage.getItem(defaultAgentCacheKey);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as Agent;
+    return parsed && typeof parsed === 'object' && parsed.id ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export default function App() {
-  const [agents, setAgents] = useState<Agent[]>([]);
+  const cachedDefaultAgent = readCachedDefaultAgent();
+  const [agents, setAgents] = useState<Agent[]>(() =>
+    cachedDefaultAgent ? [cachedDefaultAgent] : [],
+  );
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sandboxes, setSandboxes] = useState<Sandbox[]>([]);
-  const [agentId, setAgentId] = useState('');
+  const [agentId, setAgentId] = useState(
+    () => localStorage.getItem('erneste:default-agent') || cachedDefaultAgent?.id || '',
+  );
   const [showAgents, setShowAgents] = useState(false);
   const [sessionId, setSessionId] = useState('');
-  const [draftSession, setDraftSession] = useState<Session>();
+  const [draftSession, setDraftSession] = useState<Session | undefined>(() => {
+    const savedAgentId =
+      localStorage.getItem('erneste:default-agent') || cachedDefaultAgent?.id || '';
+    const savedHarness = localStorage.getItem('erneste:default-harness');
+    const savedModel = localStorage.getItem('erneste:default-model');
+    const profileHarness =
+      cachedDefaultAgent?.defaultHarness && cachedDefaultAgent.defaultHarness !== 'default'
+        ? cachedDefaultAgent.defaultHarness
+        : '';
+    const profileModel =
+      cachedDefaultAgent?.defaultModel && cachedDefaultAgent.defaultModel !== 'default'
+        ? cachedDefaultAgent.defaultModel
+        : '';
+    return {
+      id: '',
+      agentProfileId: savedAgentId,
+      title: 'New Session',
+      harness: profileHarness || savedHarness || 'antigravity',
+      model: profileModel || savedModel || '',
+      thinkingLevel: 'Low',
+      contextTier: cachedDefaultAgent?.contextTier || 'standard',
+      createdAt: '',
+      updatedAt: '',
+    };
+  });
   const [detail, setDetail] = useState<SessionDetail>();
   const [pending, setPending] = useState<Record<string, PendingTurn>>({});
   const [completedCalls, setCompletedCalls] = useState<Record<string, string>>(
     {},
   );
+  const [completedThinking, setCompletedThinking] = useState<
+    Record<string, string>
+  >({});
   const [modal, setModal] = useState<Modal>(null);
   const [notice, setNotice] = useState('');
   const [offline, setOffline] = useState(false);
@@ -62,12 +107,21 @@ export default function App() {
       setAgents(profiles.agents);
       setSessions(history.sessions);
       setSandboxes(instances.sandboxes);
-      setAgentId((id) => {
-        if (id) return id;
-        const savedDefault = localStorage.getItem('erneste:default-agent');
-        const matched = savedDefault ? profiles.agents.find((a) => a.id === savedDefault) : undefined;
-        return matched?.id ?? profiles.agents[0]?.id ?? '';
-      });
+      const savedDefault = localStorage.getItem('erneste:default-agent');
+      const defaultAgent =
+        (savedDefault ? profiles.agents.find((a) => a.id === savedDefault) : undefined) ??
+        profiles.agents[0];
+      if (defaultAgent) {
+        if (!savedDefault || !profiles.agents.some((a) => a.id === savedDefault)) {
+          localStorage.setItem('erneste:default-agent', defaultAgent.id);
+        }
+        try {
+          localStorage.setItem(defaultAgentCacheKey, JSON.stringify(defaultAgent));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+      setAgentId((id) => id || defaultAgent?.id || '');
       setOffline(false);
     } catch {
       setOffline(true);
@@ -181,12 +235,32 @@ export default function App() {
     }
     const savedHarness = localStorage.getItem('erneste:default-harness');
     const savedModel = localStorage.getItem('erneste:default-model');
+    const profileHarness =
+      resolvedProfile.defaultHarness && resolvedProfile.defaultHarness !== 'default'
+        ? resolvedProfile.defaultHarness
+        : '';
+    const profileModel =
+      resolvedProfile.defaultModel && resolvedProfile.defaultModel !== 'default'
+        ? resolvedProfile.defaultModel
+        : '';
+    const resolvedHarness =
+      profileHarness ||
+      savedHarness ||
+      sandboxes.find((s) => s.added)?.harness ||
+      'antigravity';
+    const fallbackModel = sandboxes.find((s) => s.harness === resolvedHarness)?.models[0];
+    const fallbackModelId =
+      typeof fallbackModel === 'string' ? fallbackModel : (fallbackModel?.id ?? '');
+    const resolvedModel =
+      profileModel ||
+      (!profileHarness || resolvedHarness === savedHarness ? savedModel : '') ||
+      fallbackModelId;
     selectSession('');
     setAgentId(resolvedProfile.id);
     setDraftSession({
       id: '', agentProfileId: resolvedProfile.id, title: 'New Session',
-      harness: savedHarness || resolvedProfile.defaultHarness,
-      model: savedModel || resolvedProfile.defaultModel,
+      harness: resolvedHarness,
+      model: resolvedModel,
       thinkingLevel: 'Low', contextTier: resolvedProfile.contextTier,
       createdAt: '', updatedAt: '',
     });
@@ -196,14 +270,14 @@ export default function App() {
   const initializedDefaultSession = useRef(false);
 
   useEffect(() => {
-    if (initializedDefaultSession.current || agents.length === 0) return;
-    if (sessionId || draftSession || window.location.pathname === '/new') {
+    if (initializedDefaultSession.current || agents.length === 0 || sandboxes.length === 0) return;
+    if (sessionId || window.location.pathname === '/new') {
       initializedDefaultSession.current = true;
       return;
     }
     initializedDefaultSession.current = true;
     createSession(undefined, false);
-  }, [agents, sessionId, draftSession]);
+  }, [agents, sandboxes, sessionId]);
 
   useEffect(() => {
     function syncNewSessionFromUrl() {
@@ -279,6 +353,7 @@ export default function App() {
       content: '',
       createdAt,
       toolCallsJson: '',
+      thinkingText: '',
     };
     const toolCalls = new Map<string, Record<string, unknown>>();
 
@@ -292,6 +367,11 @@ export default function App() {
         if (event === 'error') throw new Error(data.error);
         if (event === 'text_delta') {
           assistant = { ...assistant, content: assistant.content + data.delta };
+        } else if (event === 'thinking_delta') {
+          assistant = {
+            ...assistant,
+            thinkingText: (assistant.thinkingText ?? '') + data.text,
+          };
         } else if (
           event === 'tool_call_start' ||
           event === 'tool_call_result'
@@ -308,12 +388,21 @@ export default function App() {
             toolCallsJson: JSON.stringify([...toolCalls.values()]),
           };
         } else {
-          if (event === 'done' && assistant.toolCallsJson) {
-            const calls = assistant.toolCallsJson;
-            setCompletedCalls((current) => ({
-              ...current,
-              [data.message.id]: calls,
-            }));
+          if (event === 'done') {
+            if (assistant.toolCallsJson) {
+              const calls = assistant.toolCallsJson;
+              setCompletedCalls((current) => ({
+                ...current,
+                [data.message.id]: calls,
+              }));
+            }
+            if (assistant.thinkingText) {
+              const thinking = assistant.thinkingText;
+              setCompletedThinking((current) => ({
+                ...current,
+                [data.message.id]: thinking,
+              }));
+            }
           }
           return;
         }
@@ -338,9 +427,15 @@ export default function App() {
 
   const savedMessages = (currentDetail?.messages ?? []).map((message) => {
     const calls = completedCalls[message.id];
-    return calls && !message.toolCallsJson
-      ? { ...message, toolCallsJson: calls }
-      : message;
+    const thinking = completedThinking[message.id];
+    if ((!calls || message.toolCallsJson) && (!thinking || message.thinkingText)) {
+      return message;
+    }
+    return {
+      ...message,
+      ...(calls && !message.toolCallsJson ? { toolCallsJson: calls } : {}),
+      ...(thinking && !message.thinkingText ? { thinkingText: thinking } : {}),
+    };
   });
   const turn = pending[sessionId];
   const savedUser = savedMessages.at(-1);

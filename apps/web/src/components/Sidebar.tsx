@@ -135,6 +135,21 @@ export function Sidebar({
         >
           <Plus size={16} /> {!collapsed && 'New session'}
         </button>
+        <button
+          className={'sideitem ' + (collapsed ? 'justify-center px-0!' : '')}
+          aria-label="Search"
+          aria-keyshortcuts="Meta+K Control+K"
+          title="Search... (⌘K)"
+          onClick={onSearch}
+        >
+          <Search size={16} />
+          {!collapsed && (
+            <>
+              <span className="flex-1 text-left">Search</span>
+              <kbd className="text-[11px] text-[var(--muted-foreground)]">⌘K</kbd>
+            </>
+          )}
+        </button>
         {collapsed ? (
           <div className="my-1 h-px w-8 shrink-0 bg-[var(--border)]" role="separator" />
         ) : (
@@ -318,45 +333,23 @@ export function Sidebar({
       </div>
       <div className={'sidebottom ' + (collapsed ? 'flex flex-col items-center gap-2 px-2!' : '')}>
         {collapsed ? (
-          <>
-            <button
-              type="button"
-              className="flex size-9 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--text)]"
-              aria-label="Search"
-              aria-keyshortcuts="Meta+K Control+K"
-              title="Search... (⌘K)"
-              onClick={onSearch}
-            >
-              <Search size={15} />
-            </button>
-            <button
-              className="profile justify-center px-0!"
-              aria-label="Open settings"
-              title={userName || 'Operator'}
-              onClick={onSettings}
-            >
-              <span className="avatar">{initials}</span>
-            </button>
-          </>
+          <button
+            className="profile justify-center px-0!"
+            aria-label="Open settings"
+            title={userName || 'Operator'}
+            onClick={onSettings}
+          >
+            <span className="avatar">{initials}</span>
+          </button>
         ) : (
-          <>
-            <button
-              className="searchbutton"
-              aria-label="Search"
-              aria-keyshortcuts="Meta+K Control+K"
-              onClick={onSearch}
-            >
-              <Search size={14} /> Search... <kbd>⌘ K</kbd>
-            </button>
-            <button
-              className="profile"
-              aria-label="Open settings"
-              onClick={onSettings}
-            >
-              <span className="avatar">{initials}</span>
-              <span>{userName || 'Operator'}</span>
-            </button>
-          </>
+          <button
+            className="profile"
+            aria-label="Open settings"
+            onClick={onSettings}
+          >
+            <span className="avatar">{initials}</span>
+            <span>{userName || 'Operator'}</span>
+          </button>
         )}
       </div>
     </aside>

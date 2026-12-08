@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, ChevronDown, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Paperclip } from 'lucide-react';
+import { ArrowUp, Brain, ChevronDown, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Paperclip } from 'lucide-react';
 import { ernesteApi, type Agent, type Approval, type Message, type Sandbox, type Session } from '../lib/api';
 import { ScrollArea } from './ui/scroll-area';
 import { ApprovalCard } from './ApprovalCard';
@@ -30,6 +30,24 @@ function ToolCalls({ json }: { json: string }) {
           </details>
         );
       })}
+    </details>
+  );
+}
+function ThinkingBlock({ text, active }: { text: string; active: boolean }) {
+  return (
+    <details className="tool-activity" open={active || undefined}>
+      <summary className="tool-activity-summary">
+        {active ? (
+          <Marker status="waiting" compact />
+        ) : (
+          <Brain size={14} className="text-[var(--muted-foreground)]" />
+        )}
+        <span>{active ? 'Thinking...' : 'Thought process'}</span>
+        <ChevronDown size={15} />
+      </summary>
+      <div className="tool-activity-item">
+        <pre>{text}</pre>
+      </div>
     </details>
   );
 }
@@ -246,11 +264,18 @@ export function ChatWorkspace({
                   <HatIcon size={22} color={agent?.hatColor} glyph={agent?.hatGlyph} />
                   <span>{agent?.name || 'Erneste'}</span>
                 </div>
+                {m.thinkingText && (
+                  <ThinkingBlock
+                    text={m.thinkingText}
+                    active={(sending || busy) && index === messages.length - 1 && !m.content.trim()}
+                  />
+                )}
                 {m.toolCallsJson && <ToolCalls json={m.toolCallsJson} />}
                 {(sending || busy) &&
                 index === messages.length - 1 &&
                 !m.content.trim() &&
-                !m.toolCallsJson ? (
+                !m.toolCallsJson &&
+                !m.thinkingText ? (
                   <WaitingMarker sending={sending} startingSandbox={startingSandbox} />
                 ) : (
                   <Markdown text={m.content} />
