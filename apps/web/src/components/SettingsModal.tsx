@@ -16,6 +16,7 @@ import { Input } from './ui/input';
 import { Badge } from './ui/badge';
 import { accountChangedEvent } from './Sidebar';
 import { ConnectHarnessModal } from './ConnectHarnessModal';
+import { OpenWebUiImportModal } from './OpenWebUiImportModal';
 import { applyTheme, parseTheme, saveThemes, selectTheme, selectedTheme, storedThemes } from '../lib/themes';
 
 type Item = {
@@ -76,6 +77,7 @@ export function SettingsModal({
   const [activeTab, setActiveTab] = useState('Account');
   const [selectedHarness, setSelectedHarness] = useState<'antigravity' | 'opencode' | 'codex' | 'fx' | 'pi' | null>(null);
   const [addingHarness, setAddingHarness] = useState(false);
+  const [importingOwui, setImportingOwui] = useState(false);
   const [addingMcp, setAddingMcp] = useState(false);
   const [addingSearch, setAddingSearch] = useState(false);
   const [searchName, setSearchName] = useState('');
@@ -858,6 +860,18 @@ export function SettingsModal({
                 )}
               </TabsContent>
               <TabsContent value="More">
+                <h3>Import from Open WebUI</h3>
+                <p className="text-sm text-[var(--muted-foreground)]">
+                  Connect to your Open WebUI API with a token and pick specific agents and MCP servers to import.
+                </p>
+                <Button type="button" onClick={() => setImportingOwui(true)}>
+                  Open WebUI Import Tool
+                </Button>
+                <OpenWebUiImportModal
+                  open={importingOwui}
+                  onClose={() => setImportingOwui(false)}
+                  onImported={onRefresh}
+                />
                 <h3>Subpolar Plugin Registries (catalog.json)</h3>
                 <Input
                   aria-label="Registry name"

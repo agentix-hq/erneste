@@ -1030,6 +1030,145 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       return c.json({ harness, ...result });
     })
 
+    // Interactive Open WebUI API Import
+    .post('/api/import/open-webui/discover', rpcInput<{ json: { baseUrl: string; apiKey: string } }>(), async (c) => {
+      const body = await c.req.json();
+      const rawBase = String(body.baseUrl ?? '').trim().replace(/\/+$/, '');
+      const apiKey = String(body.apiKey ?? '').trim();
+      if (!rawBase || !apiKey) return c.json({ error: 'Base URL and API token are required' }, 400);
+      let baseUrl: URL;
+      try {
+        baseUrl = new URL(rawBase);
+      } catch {
+        return c.json({ error: 'Invalid Open WebUI Base URL' }, 400);
+      }
+      const headers = { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' };
+      const warnings: string[] = [];
+
+      async function fetchJson(pathname: string) {
+        const res = await fetch(new URL(pathname, baseUrl.origin + baseUrl.pathname.replace(/\/$/, '') + '/'), {
+          headers,
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!res.ok) throw new Error(`${pathname}: HTTP ${res.status}`);
+        return res.json();
+      }
+
+      const agents: Array<{ id: string; name: string; description: string; instructions: string; baseModel: string }> = [];
+      try {
+        const data = await fetchJson('api/v1/models').catch(() => fetchJson('api/models'));
+        const list = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
+        for (const item of list) {
+          if (!item || typeof item !== 'object') continue;
+          const id = String(item.id ?? item.name ?? '');
+          const name = String(item.name ?? item.id ?? '').trim();
+          if (!name) continue;
+          const meta = (item.meta && typeof item.meta === 'object' ? item.meta : {}) as Record<string, unknown>;
+          const params = (item.params && typeof item.params === 'object' ? item.params : {}) as Record<string, unknown>;
+          agents.push({
+            id: id || name,
+            name,
+            description: String(meta.description ?? item.description ?? '').trim(),
+            instructions: String(params.system ?? item.system ?? '').trim(),
+            baseModel: String(item.base_model_id ?? item.id ?? '').trim(),
+          });
+        }
+      } catch (err) {
+        warnings.push(`Could not fetch Open WebUI models/agents (${String(err)})`);
+      }
+
+      const mcpServers: Array<{ id: string; name: string; url: string; description: string }> = [];
+      try {
+        const data = await fetchJson('api/v1/configs/tool_servers').catch(() => fetchJson('api/v1/tools/'));
+        const list = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.TOOL_SERVER_CONNECTIONS)
+            ? data.TOOL_SERVER_CONNECTIONS
+            : [];
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i];
+          if (!item || typeof item !== 'object') continue;
+          const url = String(item.url ?? item.endpoint ?? '').trim();
+          if (!url) continue;
+          const info = (item.info && typeof item.info === 'object' ? item.info : {}) as Record<string, unknown>;
+          const name = String(info.name ?? item.name ?? new URL(url).hostname).trim();
+          mcpServers.push({
+            id: String(info.id ?? item.id ?? `owui-mcp-${i}`),
+            name,
+            url,
+            description: String(info.description ?? item.description ?? '').trim(),
+          });
+        }
+      } catch (err) {
+        warnings.push(`Could not fetch Open WebUI MCP/tool servers (${String(err)})`);
+      }
+
+      return c.json({ agents, mcpServers, warnings });
+    })
+    .post(
+      '/api/import/open-webui/apply',
+      rpcInput<{
+        json: {
+          agents?: Array<{ name: string; description?: string; instructions?: string; defaultModel?: string }>;
+          mcpServers?: Array<{ name: string; url: string }>;
+          replaceDefaults?: boolean;
+        };
+      }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const selectedAgents = Array.isArray(body.agents) ? body.agents : [];
+        const selectedMcps = Array.isArray(body.mcpServers) ? body.mcpServers : [];
+        const now = new Date().toISOString();
+        const defaultHarness = addedHarnesses()[0] ?? 'codex';
+        let importedAgents = 0;
+        let importedMcps = 0;
+
+        db.transaction((tx) => {
+          if (body.replaceDefaults && selectedAgents.length > 0) {
+            for (const id of ['agent-research', 'agent-smarthome', 'agent-kb']) {
+              tx.delete(schema.agentProfiles).where(eq(schema.agentProfiles.id, id)).run();
+            }
+          }
+          for (const item of selectedAgents) {
+            const name = String(item.name ?? '').trim();
+            if (!name) continue;
+            tx.insert(schema.agentProfiles).values({
+              id: `agent-${crypto.randomUUID().slice(0, 8)}`,
+              name,
+              description: String(item.description ?? '').trim(),
+              instructions: String(item.instructions ?? '').trim(),
+              defaultHarness,
+              defaultModel: String(item.defaultModel ?? '').trim(),
+              contextTier: 'standard',
+              hatColor: '#b07b5a',
+              hatGlyph: 'spark',
+              pinned: false,
+              createdAt: now,
+              updatedAt: now,
+            }).run();
+            importedAgents++;
+          }
+          for (const mcp of selectedMcps) {
+            const name = String(mcp.name ?? '').trim();
+            const url = String(mcp.url ?? '').trim();
+            if (!name || !url) continue;
+            tx.insert(schema.remoteMcps).values({
+              id: `rmcp-${crypto.randomUUID().slice(0, 8)}`,
+              name,
+              url,
+              enabled: true,
+              createdAt: now,
+            }).run();
+            importedMcps++;
+          }
+        });
+
+        runtime.syncToolsFromDb();
+        broadcast('tools:updated', { importedMcps });
+        return c.json({ importedAgents, importedMcps });
+      },
+    )
+
     // External MCP Gateway Bearer Tokens
     .get('/api/settings/tokens', (c) => {
       const tokens = db
