@@ -16,6 +16,215 @@ function formatDuration(seconds: number): string {
   return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
 }
 
+interface ParsedWebResult {
+  title: string;
+  url: string;
+  snippet?: string;
+  published?: string;
+}
+
+function extractWebSearchResults(data: Record<string, unknown>): ParsedWebResult[] {
+  const candidates: unknown[] = [data.rawOutput, data.output, data.result];
+  if (Array.isArray(data.content)) {
+    for (const item of data.content) {
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        if (typeof rec.text === 'string') candidates.push(rec.text);
+        if (rec.content && typeof rec.content === 'object') {
+          const inner = rec.content as Record<string, unknown>;
+          if (typeof inner.text === 'string') candidates.push(inner.text);
+        }
+      }
+    }
+  }
+  const tryParse = (val: unknown): ParsedWebResult[] => {
+    if (!val) return [];
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        try {
+          return tryParse(JSON.parse(trimmed));
+        } catch {
+          return [];
+        }
+      }
+      return [];
+    }
+    if (typeof val === 'object') {
+      const rec = val as Record<string, unknown>;
+      if (Array.isArray(rec.results)) {
+        return rec.results
+          .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+          .map((r) => ({
+            title: String(r.title ?? r.url ?? ''),
+            url: String(r.url ?? ''),
+            snippet: typeof r.snippet === 'string' ? r.snippet : typeof r.description === 'string' ? r.description : typeof r.content === 'string' ? r.content : undefined,
+            published: typeof r.published === 'string' ? r.published : undefined,
+          }))
+          .filter((r) => r.title || r.url);
+      }
+      if (rec.result) {
+        const nested = tryParse(rec.result);
+        if (nested.length) return nested;
+      }
+      if (Array.isArray(rec.content)) {
+        for (const item of rec.content) {
+          if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).text === 'string') {
+            const nested = tryParse((item as Record<string, unknown>).text);
+            if (nested.length) return nested;
+          }
+        }
+      }
+    }
+    return [];
+  };
+  for (const c of candidates) {
+    const found = tryParse(c);
+    if (found.length) return found;
+  }
+  return [];
+}
+
+function ToolCallRow({ call }: { call: unknown }) {
+  const data = typeof call === 'object' && call !== null ? (call as Record<string, unknown>) : {};
+  const rawName = String(data.toolName || data.title || data.name || 'tool');
+  const rawInput = (data.rawInput ?? data.args ?? {}) as Record<string, unknown>;
+  const nestedArgs = (rawInput.Arguments ?? rawInput.arguments ?? rawInput) as Record<string, unknown>;
+  const mcpToolName = String(rawInput.ToolName ?? rawInput.tool ?? '');
+  const status = String(data.status || '').toLowerCase();
+  const inProgress = status !== 'completed' && status !== 'success' && status !== 'failed' && status !== 'error';
+  const isWebSearch = mcpToolName === 'web_search' || /\b(web_search|search_web|websearch)\b/i.test(rawName);
+  const isErnesteMcp =
+    rawInput.ServerName === 'erneste' ||
+    rawInput.server === 'erneste' ||
+    /\berneste\b/i.test(rawName) ||
+    Boolean(mcpToolName);
+
+  let displayLabel = rawName;
+  let displayDetail = '';
+  if (isWebSearch) {
+    const suffix = isErnesteMcp ? '' : ' (internal)';
+    displayLabel = inProgress ? `Using web search${suffix}...` : `Used web search${suffix}`;
+    if (typeof nestedArgs.query === 'string') displayDetail = nestedArgs.query;
+  } else if (mcpToolName === 'search_tools' || /\bsearch_tools\b/i.test(rawName)) {
+    displayLabel = inProgress ? 'Finding tools...' : 'Searched tools';
+    if (typeof nestedArgs.query === 'string') displayDetail = nestedArgs.query;
+  } else if (mcpToolName === 'execute' || /\bexecute\b/i.test(rawName)) {
+    const targetTool = typeof nestedArgs.name === 'string' ? nestedArgs.name : 'tool';
+    displayLabel = inProgress ? `Running ${targetTool}...` : `Ran ${targetTool}`;
+    const innerArgs = (nestedArgs.arguments ?? {}) as Record<string, unknown>;
+    if (typeof innerArgs.query === 'string') displayDetail = innerArgs.query;
+  } else if (typeof nestedArgs.query === 'string') {
+    displayDetail = nestedArgs.query;
+  }
+
+  const webResults = isWebSearch ? extractWebSearchResults(data) : [];
+  const hasFormatted = isWebSearch && webResults.length > 0;
+  const [activeTab, setActiveTab] = useState<'formatted' | 'request' | 'response'>(
+    hasFormatted ? 'formatted' : 'request',
+  );
+
+  const requestPayload = data.rawInput ?? data.args ?? call;
+  const responsePayload = data.rawOutput ?? data.content ?? null;
+
+  const StatusIcon =
+    status === 'completed' || status === 'success'
+      ? CircleCheck
+      : status === 'failed' || status === 'error'
+        ? CircleX
+        : CircleDashed;
+
+  return (
+    <details className="tool-activity-item">
+      <summary className="flex cursor-pointer items-center gap-2 rounded py-1 text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]">
+        <StatusIcon size={13} className={`tool-status shrink-0 ${status}`} />
+        <span className="shrink-0 text-[var(--text)]/90">{displayLabel}</span>
+        {displayDetail && (
+          <span className="min-w-0 truncate text-[var(--muted-foreground)]/70">{displayDetail}</span>
+        )}
+        <ChevronRight size={12} className="ml-auto shrink-0 opacity-60" />
+      </summary>
+      <div className="mt-1">
+        <div className="mb-1.5 flex items-center gap-1">
+          {hasFormatted && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('formatted')}
+              className={
+                'rounded px-2 py-0.5 text-[11px] font-medium transition-colors ' +
+                (activeTab === 'formatted'
+                  ? 'bg-[var(--card)] text-[var(--text)]'
+                  : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
+              }
+            >
+              Formatted ({webResults.length})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setActiveTab('request')}
+            className={
+              'rounded px-2 py-0.5 text-[11px] font-medium transition-colors ' +
+              (activeTab === 'request'
+                ? 'bg-[var(--card)] text-[var(--text)]'
+                : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
+            }
+          >
+            Request
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('response')}
+            className={
+              'rounded px-2 py-0.5 text-[11px] font-medium transition-colors ' +
+              (activeTab === 'response'
+                ? 'bg-[var(--card)] text-[var(--text)]'
+                : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
+            }
+          >
+            Response
+          </button>
+        </div>
+        {activeTab === 'formatted' && hasFormatted ? (
+          <div className="max-h-72 space-y-2.5 overflow-y-auto py-1 pr-1">
+            {webResults.map((res, i) => (
+              <div key={`${res.url}-${i}`} className="space-y-0.5">
+                <a
+                  href={res.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="block truncate text-xs font-medium text-[var(--accent)] hover:underline"
+                >
+                  {res.title || res.url}
+                </a>
+                <div className="truncate text-[11px] text-emerald-400/80">
+                  {res.url}
+                  {res.published ? ` · ${res.published.slice(0, 10)}` : ''}
+                </div>
+                {res.snippet && (
+                  <p className="line-clamp-2 text-xs text-[var(--muted-foreground)]">{res.snippet}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : activeTab === 'request' ? (
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs text-[var(--muted-foreground)]">
+            {typeof requestPayload === 'string' ? requestPayload : JSON.stringify(requestPayload, null, 2)}
+          </pre>
+        ) : (
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs text-[var(--muted-foreground)]">
+            {responsePayload === null || responsePayload === undefined
+              ? 'No response yet'
+              : typeof responsePayload === 'string'
+                ? responsePayload
+                : JSON.stringify(responsePayload, null, 2)}
+          </pre>
+        )}
+      </div>
+    </details>
+  );
+}
+
 function WorkProcessBlock({
   thinkingText,
   toolCallsJson,
@@ -105,66 +314,48 @@ function WorkProcessBlock({
       <div className="work-process-collapse" data-open={expanded ? 'true' : 'false'}>
         <div>
           <div className="mt-1 space-y-0.5 pb-1 text-sm">
-            {trimmedThought && (
-              <details className="tool-activity-item">
-                <summary className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]">
-                  <Brain size={13} className="shrink-0 opacity-75" />
-                  <span className="truncate">{thoughtPreview}</span>
-                  <ChevronRight size={12} className="ml-auto shrink-0 opacity-60" />
-                </summary>
-                <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap border-l border-[var(--border)] pl-3 text-xs text-[var(--muted-foreground)]">
-                  {trimmedThought}
-                </pre>
-              </details>
-            )}
-            {calls.map((call, index) => {
-              const data = typeof call === 'object' && call !== null ? (call as Record<string, unknown>) : {};
-              const rawName = String(data.toolName || data.title || data.name || 'tool');
-              const rawInput = (data.rawInput ?? data.args ?? {}) as Record<string, unknown>;
-              const nestedArgs = (rawInput.Arguments ?? rawInput.arguments ?? rawInput) as Record<string, unknown>;
-              const mcpToolName = String(rawInput.ToolName ?? rawInput.tool ?? '');
-              const status = String(data.status || '').toLowerCase();
-              const inProgress = status !== 'completed' && status !== 'success' && status !== 'failed' && status !== 'error';
-
-              let displayLabel = rawName;
-              let displayDetail = '';
-              if (mcpToolName === 'web_search' || /\bweb_search\b/i.test(rawName)) {
-                displayLabel = inProgress ? 'Using web search...' : 'Used web search';
-                if (typeof nestedArgs.query === 'string') displayDetail = nestedArgs.query;
-              } else if (mcpToolName === 'search_tools' || /\bsearch_tools\b/i.test(rawName)) {
-                displayLabel = inProgress ? 'Finding tools...' : 'Searched tools';
-                if (typeof nestedArgs.query === 'string') displayDetail = nestedArgs.query;
-              } else if (mcpToolName === 'execute' || /\bexecute\b/i.test(rawName)) {
-                const targetTool = typeof nestedArgs.name === 'string' ? nestedArgs.name : 'tool';
-                displayLabel = inProgress ? `Running ${targetTool}...` : `Ran ${targetTool}`;
-                const innerArgs = (nestedArgs.arguments ?? {}) as Record<string, unknown>;
-                if (typeof innerArgs.query === 'string') displayDetail = innerArgs.query;
-              } else if (typeof nestedArgs.query === 'string') {
-                displayDetail = nestedArgs.query;
-              }
-
-              const StatusIcon =
-                status === 'completed' || status === 'success'
-                  ? CircleCheck
-                  : status === 'failed' || status === 'error'
-                    ? CircleX
-                    : CircleDashed;
-              return (
-                <details className="tool-activity-item" key={String(data.toolCallId || index)}>
-                  <summary className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]">
-                    <StatusIcon size={13} className={`tool-status shrink-0 ${status}`} />
-                    <span className="shrink-0 text-[var(--text)]/90">{displayLabel}</span>
-                    {displayDetail && (
-                      <span className="min-w-0 truncate text-[var(--muted-foreground)]/70">{displayDetail}</span>
-                    )}
-                    <ChevronRight size={12} className="ml-auto shrink-0 opacity-60" />
-                  </summary>
-                  <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap border-l border-[var(--border)] pl-3 text-xs text-[var(--muted-foreground)]">
-                    {typeof call === 'string' ? call : JSON.stringify(call, null, 2)}
-                  </pre>
-                </details>
+            {(() => {
+              const hasInterleavedThoughts = calls.some(
+                (c) => typeof c === 'object' && c !== null && (c as Record<string, unknown>).kind === 'thought',
               );
-            })}
+              return (
+                <>
+                  {!hasInterleavedThoughts && trimmedThought && (
+                    <details className="tool-activity-item">
+                      <summary className="flex cursor-pointer items-center gap-2 rounded py-1 text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]">
+                        <Brain size={13} className="shrink-0 opacity-75" />
+                        <span className="truncate">{thoughtPreview}</span>
+                        <ChevronRight size={12} className="ml-auto shrink-0 opacity-60" />
+                      </summary>
+                      <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap text-xs text-[var(--muted-foreground)]">
+                        {trimmedThought}
+                      </pre>
+                    </details>
+                  )}
+                  {calls.map((call, index) => {
+                    const data = typeof call === 'object' && call !== null ? (call as Record<string, unknown>) : {};
+                    if (data.kind === 'thought') {
+                      const text = String(data.text ?? '').trim();
+                      if (!text) return null;
+                      const preview = text.split('\n')[0]?.slice(0, 120) || 'Thinking';
+                      return (
+                        <details className="tool-activity-item" key={String(data.toolCallId || `thought-${index}`)}>
+                          <summary className="flex cursor-pointer items-center gap-2 rounded py-1 text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]">
+                            <Brain size={13} className="shrink-0 opacity-75" />
+                            <span className="truncate">{preview}</span>
+                            <ChevronRight size={12} className="ml-auto shrink-0 opacity-60" />
+                          </summary>
+                          <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap text-xs text-[var(--muted-foreground)]">
+                            {text}
+                          </pre>
+                        </details>
+                      );
+                    }
+                    return <ToolCallRow key={String(data.toolCallId || index)} call={call} />;
+                  })}
+                </>
+              );
+            })()}
           </div>
         </div>
       </div>
@@ -354,10 +545,12 @@ export function ChatWorkspace({
   );
   return (
     <main className="flex min-h-0 flex-1 flex-col">
-      {!isNewChat && <header className="flex items-center gap-2 border-b border-[var(--border)] px-6 py-4 text-sm">
-        <span>{agent?.name || 'Erneste'}</span>
-        <span className="text-[#77746d]">/</span>
-        <strong>{session?.title || 'Select a session'}</strong>
+      {!isNewChat && <header className="flex min-w-0 items-center gap-2 border-b border-[var(--border)] px-6 py-4 text-sm">
+        <div className="flex min-w-0 flex-1 items-center">
+          <span className="shrink-0">{agent?.name || 'Erneste'}</span>
+          <span className="shrink-0 text-[#77746d]">/</span>
+          <strong className="min-w-0 truncate" title={session?.title || 'Select a session'}>{session?.title || 'Select a session'}</strong>
+        </div>
         {session && (
           <SessionActions session={session} header onRename={onRenameSession} onFork={onForkSession} onDelete={onDeleteSession} />
         )}
@@ -542,6 +735,7 @@ export function ChatWorkspace({
                 })()}
                 {(sending || busy) &&
                 index === messages.length - 1 &&
+                routingState?.phase !== 'routing' &&
                 !m.content.trim() &&
                 !m.toolCallsJson &&
                 !m.thinkingText ? (
@@ -566,9 +760,11 @@ export function ChatWorkspace({
               </div>
             ),
           )}
-          {(sending || busy) && messages[messages.length - 1]?.role === 'user' && (
-            <WaitingMarker sending={sending} startingSandbox={startingSandbox} />
-          )}
+          {(sending || busy) &&
+            routingState?.phase !== 'routing' &&
+            messages[messages.length - 1]?.role === 'user' && (
+              <WaitingMarker sending={sending} startingSandbox={startingSandbox} />
+            )}
           {approvals.map((a) => (
             <ApprovalCard
               key={a.id}
