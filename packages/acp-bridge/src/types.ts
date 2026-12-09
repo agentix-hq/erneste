@@ -11,10 +11,19 @@ export interface HandoffMessage {
   toolCalls?: unknown[];
 }
 
-export type HarnessType = "opencode" | "antigravity" | "codex" | "fx" | "pi";
+export type HarnessType = "opencode" | "antigravity" | "codex" | "fx" | "pi" | "claude";
 export interface HarnessModel {
   id: string;
   name: string;
+}
+export interface UsageMetrics {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadInputTokens?: number;
+  cacheCreationInputTokens?: number;
+  totalCostUsd?: number;
+  durationMs?: number;
+  model?: string;
 }
 export type StreamEvent =
   | { type: "text_delta" | "thinking_delta"; text: string }
@@ -26,6 +35,7 @@ export type StreamEvent =
     }
   | { type: "handoff_started" | "handoff_completed"; data?: unknown }
   | { type: "session_title"; title: string }
+  | { type: "usage"; usage: UsageMetrics }
   | { type: "done"; reason?: string }
   | { type: "error"; message: string };
 export interface McpServerConfig {

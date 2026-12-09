@@ -113,7 +113,7 @@ test("cancellation sends an ACP notification while a prompt is active", async ()
   await iterator.return?.();
 });
 
-test("default registry contains all five adapters", async () => {
+test("default registry contains all six adapters", async () => {
   const { createDefaultRegistry } = await import("../src");
   const registry = createDefaultRegistry();
   expect(registry.list().map((adapter) => adapter.harness)).toEqual([
@@ -122,6 +122,7 @@ test("default registry contains all five adapters", async () => {
     "codex",
     "fx",
     "pi",
+    "claude",
   ]);
 });
 

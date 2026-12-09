@@ -17,7 +17,7 @@ function hashToken(raw: string): string {
 }
 
 const validHarness = (value: unknown): value is Harness =>
-  value === 'opencode' || value === 'antigravity' || value === 'codex' || value === 'fx' || value === 'pi';
+  value === 'opencode' || value === 'antigravity' || value === 'codex' || value === 'fx' || value === 'pi' || value === 'claude';
 const validTier = (value: unknown): value is ContextTier =>
   value === 'compact' || value === 'standard' || value === 'full';
 
@@ -907,6 +907,22 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                 .where(eq(schema.chatSessions.id, id))
                 .run();
             }
+            if (event.type === 'usage') {
+              db.insert(schema.usageRecords).values({
+                id: `usage-${crypto.randomUUID()}`,
+                sessionId: id,
+                agentProfileId: session.agentProfileId,
+                harness: session.harness,
+                model: event.usage.model || session.model || '',
+                inputTokens: event.usage.inputTokens,
+                outputTokens: event.usage.outputTokens,
+                cacheReadInputTokens: event.usage.cacheReadInputTokens ?? 0,
+                cacheCreationInputTokens: event.usage.cacheCreationInputTokens ?? 0,
+                totalCostUsd: event.usage.totalCostUsd !== undefined ? String(event.usage.totalCostUsd) : null,
+                durationMs: event.usage.durationMs ?? null,
+                createdAt: new Date().toISOString(),
+              }).run();
+            }
             if (event.type !== 'done') await stream.writeSSE({ event: event.type, data: JSON.stringify(event.type === 'text_delta' ? { delta: event.text } : event) });
           }
           const assistantMsg = { id: `msg-${crypto.randomUUID()}`, sessionId: id, role: 'assistant', content: replyText, createdAt: new Date().toISOString() };
@@ -1623,6 +1639,33 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     })
 
     .get('/api/audit-logs', (c) => c.json({ logs: db.select().from(schema.auditLogs).all() }))
+    .get('/api/usage', (c) => {
+      const harnessFilter = c.req.query('harness');
+      const sessionFilter = c.req.query('sessionId');
+      const all = db.select().from(schema.usageRecords).all();
+      const records = all.filter(
+        (r) =>
+          (!harnessFilter || r.harness === harnessFilter) &&
+          (!sessionFilter || r.sessionId === sessionFilter),
+      );
+      const totals = records.reduce(
+        (acc, r) => ({
+          inputTokens: acc.inputTokens + r.inputTokens,
+          outputTokens: acc.outputTokens + r.outputTokens,
+          cacheReadInputTokens: acc.cacheReadInputTokens + r.cacheReadInputTokens,
+          cacheCreationInputTokens: acc.cacheCreationInputTokens + r.cacheCreationInputTokens,
+          totalCostUsd: acc.totalCostUsd + (r.totalCostUsd ? Number(r.totalCostUsd) : 0),
+        }),
+        {
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+          totalCostUsd: 0,
+        },
+      );
+      return c.json({ records, totals });
+    })
 
     // Connectors
     .get('/api/connectors', (c) => {

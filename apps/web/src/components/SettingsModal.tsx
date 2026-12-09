@@ -100,7 +100,7 @@ export function SettingsModal({
     () => localStorage.getItem('erneste:default-model') || '',
   );
   const [activeTab, setActiveTab] = useState('Account');
-  const [selectedHarness, setSelectedHarness] = useState<'antigravity' | 'opencode' | 'codex' | 'fx' | 'pi' | null>(null);
+  const [selectedHarness, setSelectedHarness] = useState<'antigravity' | 'opencode' | 'codex' | 'fx' | 'pi' | 'claude' | null>(null);
   const [addingHarness, setAddingHarness] = useState(false);
   const [importingOwui, setImportingOwui] = useState(false);
   const [editingSearch, setEditingSearch] = useState<Item | null>(null);
@@ -857,7 +857,7 @@ export function SettingsModal({
                       .filter((s) => s.added)
                       .map((s) => (
                         <option key={s.harness} value={s.harness}>
-                          {{ codex: 'Codex', pi: 'Pi', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[s.harness] ?? s.harness}
+                          {{ codex: 'Codex', claude: 'Claude Code', pi: 'Pi', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[s.harness] ?? s.harness}
                         </option>
                       ))}
                   </select>
@@ -1220,7 +1220,7 @@ export function SettingsModal({
                     const hasSelected = Boolean(selectedHarness && sandboxes.some((item) => item.harness === selectedHarness && item.added));
                     const harnessDetailContent = hasSelected && selectedHarness ? (
                       <>
-                        <h3>{{ codex: 'Codex', pi: 'Pi', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[selectedHarness]}</h3>
+                        <h3>{{ codex: 'Codex', claude: 'Claude Code', pi: 'Pi', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[selectedHarness]}</h3>
                         <div className="harness-detail-section">
                           {(() => {
                             const sb = sandboxes.find((item) => item.harness === selectedHarness);
@@ -1553,9 +1553,9 @@ export function SettingsModal({
                     return (
                       <>
                         <div className="harness-list" aria-label="Harnesses">
-                          {(['codex', 'pi', 'opencode', 'antigravity', 'fx'] as const).filter((h) => sandboxes.some((item) => item.harness === h && item.added)).map((h) => {
+                          {(['codex', 'claude', 'pi', 'opencode', 'antigravity', 'fx'] as const).filter((h) => sandboxes.some((item) => item.harness === h && item.added)).map((h) => {
                             const sandbox = sandboxes.find((item) => item.harness === h);
-                            const label = { codex: 'Codex', pi: 'Pi', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[h];
+                            const label = { codex: 'Codex', claude: 'Claude Code', pi: 'Pi', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[h];
                             const isSelected = selectedHarness === h;
                             return (
                               <div key={h} className="harness-list-group">

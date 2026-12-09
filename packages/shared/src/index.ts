@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const ContextTierSchema = z.enum(['compact', 'standard', 'full']);
 export type ContextTier = z.infer<typeof ContextTierSchema>;
-export const HarnessTypeSchema = z.enum(['opencode', 'antigravity', 'codex', 'fx']);
+export const HarnessTypeSchema = z.enum(['opencode', 'antigravity', 'codex', 'fx', 'pi', 'claude']);
 export type HarnessType = z.infer<typeof HarnessTypeSchema>;
 export const MetaCapabilitySchema = z.enum([
   'profiles.read',
