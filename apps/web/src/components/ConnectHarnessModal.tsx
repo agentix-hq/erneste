@@ -9,6 +9,7 @@ import {
   DialogClose,
 } from './ui/dialog';
 import { Button } from './ui/button';
+import { Input } from './ui/input';
 
 type HarnessId = 'codex' | 'opencode' | 'antigravity' | 'fx' | 'pi' | 'claude';
 
@@ -63,12 +64,14 @@ export function ConnectHarnessModal({
   open: boolean;
   sandboxes: Sandbox[];
   onClose: () => void;
-  onConnected: (harness: HarnessId) => Promise<void> | void;
+  onConnected: (connectionId: string) => Promise<void> | void;
 }) {
   const available = (['codex', 'claude', 'pi', 'opencode', 'antigravity', 'fx'] as const).filter(
     (h) => !sandboxes.some((item) => item.harness === h && item.added),
   );
   const [harness, setHarness] = useState<HarnessId>(available[0] ?? 'codex');
+  const [connectionName, setConnectionName] = useState('');
+  const [extraEgress, setExtraEgress] = useState('');
   const [autoStart, setAutoStart] = useState(true);
   const [runAuth, setRunAuth] = useState(true);
   const [apiKey, setApiKey] = useState('');
@@ -76,19 +79,40 @@ export function ConnectHarnessModal({
   const [error, setError] = useState('');
 
   const meta = HARNESS_META[harness];
+  const defaultAlreadyAdded = sandboxes.some((item) => item.harness === harness && item.added);
 
   async function submit() {
     setBusy(true);
     setError('');
     try {
-      await ernesteApi.sandboxes.add(harness);
+      const egressDomains = extraEgress
+        .split(',')
+        .map((d) => d.trim())
+        .filter(Boolean);
+      let targetId: string = harness;
+      if (defaultAlreadyAdded || connectionName.trim()) {
+        const finalName = connectionName.trim() || `${meta.name} (${sandboxes.filter((s) => (s.kind ?? s.harness) === harness && s.added).length + 1})`;
+        const res = await ernesteApi.sandboxes.createConnection({
+          kind: harness,
+          name: finalName,
+          egressDomains,
+        });
+        targetId = res.connection?.id ?? harness;
+      } else {
+        await ernesteApi.sandboxes.add(harness);
+        if (egressDomains.length) {
+          await ernesteApi.sandboxes.updateConnection(harness, { egressDomains });
+        }
+      }
       if (autoStart) {
-        await ernesteApi.sandboxes.start(harness);
+        await ernesteApi.sandboxes.start(targetId);
       }
       if (runAuth && (harness !== 'fx' || apiKey.trim())) {
-        await ernesteApi.sandboxes.login(harness, apiKey.trim() || undefined).catch(() => {});
+        await ernesteApi.sandboxes.login(targetId, apiKey.trim() || undefined).catch(() => {});
       }
-      await onConnected(harness);
+      await onConnected(targetId);
+      setConnectionName('');
+      setExtraEgress('');
       onClose();
     } catch (err) {
       setError(String(err));
@@ -123,20 +147,18 @@ export function ConnectHarnessModal({
             </div>
             <div className="grid grid-cols-2 gap-2">
               {(['codex', 'claude', 'pi', 'opencode', 'antigravity', 'fx'] as const).map((h) => {
-                const alreadyAdded = sandboxes.some((item) => item.harness === h && item.added);
+                const count = sandboxes.filter((item) => (item.kind ?? item.harness) === h && item.added).length;
                 const selected = harness === h;
                 return (
                   <button
                     key={h}
                     type="button"
-                    disabled={alreadyAdded}
                     onClick={() => setHarness(h)}
                     className={
                       'flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors ' +
                       (selected
                         ? 'border-[var(--accent)] bg-[var(--accent)]/10'
-                        : 'border-[var(--border)] bg-[var(--card)] hover:border-[var(--muted-foreground)]/50') +
-                      (alreadyAdded ? ' cursor-not-allowed opacity-50' : '')
+                        : 'border-[var(--border)] bg-[var(--card)] hover:border-[var(--muted-foreground)]/50')
                     }
                   >
                     <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-[var(--bg)] text-xs font-semibold">
@@ -145,7 +167,7 @@ export function ConnectHarnessModal({
                     <div className="min-w-0">
                       <div className="truncate text-sm font-medium">{HARNESS_META[h].name}</div>
                       <div className="truncate text-[11px] text-[var(--muted-foreground)]">
-                        {alreadyAdded ? 'Already connected' : h}
+                        {count > 0 ? `${count} connected · + another` : h}
                       </div>
                     </div>
                   </button>
@@ -159,17 +181,39 @@ export function ConnectHarnessModal({
             <div className="text-xs font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
               Sandbox & Auth Properties
             </div>
-            <label className="flex items-center gap-2.5 text-sm">
+            <div className="space-y-1">
+              <label className="block text-xs text-[var(--muted-foreground)]">
+                Connection Name {defaultAlreadyAdded ? '(creates a new isolated sandbox)' : '(optional)'}
+              </label>
+              <Input
+                value={connectionName}
+                onChange={(e) => setConnectionName(e.target.value)}
+                placeholder={defaultAlreadyAdded ? `${meta.name} (Work)` : meta.name}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block text-xs text-[var(--muted-foreground)]">
+                Extra Egress Domains (optional, comma-separated)
+              </label>
+              <Input
+                value={extraEgress}
+                onChange={(e) => setExtraEgress(e.target.value)}
+                placeholder="api.example.com, internal.corp"
+              />
+            </div>
+            <label className="!m-0 !flex !flex-row cursor-pointer items-center gap-2.5 text-sm">
               <input
                 type="checkbox"
+                className="!m-0 !h-4 !w-4 shrink-0 cursor-pointer accent-[var(--accent)]"
                 checked={autoStart}
                 onChange={(e) => setAutoStart(e.target.checked)}
               />
               <span>Start Docker sandbox automatically on connect</span>
             </label>
-            <label className="flex items-center gap-2.5 text-sm">
+            <label className="!m-0 !flex !flex-row cursor-pointer items-center gap-2.5 text-sm">
               <input
                 type="checkbox"
+                className="!m-0 !h-4 !w-4 shrink-0 cursor-pointer accent-[var(--accent)]"
                 checked={runAuth}
                 onChange={(e) => setRunAuth(e.target.checked)}
               />

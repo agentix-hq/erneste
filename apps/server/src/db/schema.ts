@@ -201,6 +201,18 @@ export const appSettings = sqliteTable('app_settings', {
   updatedAt: text('updated_at').notNull(),
 });
 
+export const harnessConnections = sqliteTable('harness_connections', {
+  id: text('id').primaryKey(),
+  kind: text('kind').notNull(),
+  name: text('name').notNull(),
+  egressDomainsJson: text('egress_domains_json').notNull().default('[]'),
+  usagePollMinutes: integer('usage_poll_minutes').notNull().default(5),
+  added: integer('added', { mode: 'boolean' }).notNull().default(false),
+  isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
 export const directApiProviders = sqliteTable('direct_api_providers', {
   id: text('id').primaryKey(),
   kind: text('kind').notNull().default('openai'),

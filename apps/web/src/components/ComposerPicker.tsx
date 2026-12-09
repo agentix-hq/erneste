@@ -51,12 +51,19 @@ export function ComposerPicker({
     : models.find((model) => model.id === session.model)?.name || session.model;
   const harnessLabel = isDefaultProfile
     ? 'Default'
-    : harnesses.find((harness) => harness.id === session.harness)?.label ||
+    : sandbox?.name ||
+      harnesses.find((harness) => harness.id === (sandbox?.kind ?? session.harness))?.label ||
       session.harness;
   const running = sandbox?.status === 'running';
-  const enabledHarnesses = harnesses.filter(
-    (harness) => sandboxes.find((item) => item.harness === harness.id)?.added,
-  );
+  const enabledHarnesses = sandboxes
+    .filter((item) => item.added)
+    .map((item) => ({
+      id: item.harness,
+      label:
+        item.name ||
+        harnesses.find((h) => h.id === (item.kind ?? item.harness))?.label ||
+        item.harness,
+    }));
   const favoriteModels = enabledHarnesses.flatMap((h) => {
     const sb = sandboxes.find((item) => item.harness === h.id);
     const sorted = sortModelsForHarness(h.id, sb?.models ?? [], modelPrefs);

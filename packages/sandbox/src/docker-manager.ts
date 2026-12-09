@@ -23,7 +23,7 @@ export const defaultRunner: CommandRunner = {
   },
 };
 export class DockerHarnessManager {
-  private activity = new Map<Harness, number>();
+  private activity = new Map<string, number>();
   private timer?: ReturnType<typeof setInterval>;
   constructor(
     private options: {
@@ -70,6 +70,7 @@ export class DockerHarnessManager {
   }
   async startInstance(options: {
     harness: Harness;
+    connectionId?: string;
     agentId: string;
     workspace: string;
   }): Promise<string>;
@@ -77,19 +78,22 @@ export class DockerHarnessManager {
     harness: Harness,
     agentId: string,
     workspace: string,
+    connectionId?: string,
   ): Promise<string>;
   async startInstance(
-    first: Harness | { harness: Harness; agentId: string; workspace: string },
+    first: Harness | { harness: Harness; connectionId?: string; agentId: string; workspace: string },
     id?: string,
     path?: string,
+    connId?: string,
   ) {
-    const { harness, agentId, workspace } =
+    const { harness, connectionId, agentId, workspace } =
       typeof first === "string"
-        ? { harness: first, agentId: id!, workspace: path! }
-        : first;
+        ? { harness: first, connectionId: connId ?? first, agentId: id!, workspace: path! }
+        : { ...first, connectionId: first.connectionId ?? first.harness };
     if (!/^[a-zA-Z0-9_-]+$/.test(agentId)) throw new Error("Invalid agent ID");
+    if (!/^[a-zA-Z0-9_-]+$/.test(connectionId)) throw new Error("Invalid connection ID");
     const netName = await this.ensureNetwork();
-    const name = `erneste-${harness}`;
+    const name = `erneste-${connectionId}`;
     const proxyHost = this.options.proxyHost ?? "host.docker.internal";
     const proxyUrl = new URL(this.options.proxyUrl);
     proxyUrl.hostname = proxyHost;
@@ -104,7 +108,7 @@ export class DockerHarnessManager {
         ? [`--add-host=${proxyHost}:host-gateway`]
         : []),
       "-v",
-      `erneste-auth-${harness}:/home/agent`,
+      `erneste-auth-${connectionId}:/home/agent`,
       "-v",
       `${workspace}:/agents/${agentId}`,
       "-w",
@@ -125,7 +129,7 @@ export class DockerHarnessManager {
       `ERNESTE_MCP_URL=${this.options.mcpUrl}`,
       this.options.images[harness],
     );
-    this.touch(harness);
+    this.touch(connectionId);
     if (harness === "codex" && !this.options.runner) {
       const localCodexAuth = join(os.homedir(), ".codex", "auth.json");
       if (existsSync(localCodexAuth)) {
@@ -139,31 +143,31 @@ export class DockerHarnessManager {
     }
     return name;
   }
-  async stopInstance(harness: Harness) {
-    await this.docker("rm", "-f", `erneste-${harness}`);
-    this.activity.delete(harness);
+  async stopInstance(connectionId: string) {
+    await this.docker("rm", "-f", `erneste-${connectionId}`);
+    this.activity.delete(connectionId);
   }
-  async getStatus(harness: Harness) {
+  async getStatus(connectionId: string) {
     const r = await this.runner.run([
       "docker",
       "inspect",
       "--format",
       "{{.State.Status}}",
-      `erneste-${harness}`,
+      `erneste-${connectionId}`,
     ]);
     return r.exitCode ? "missing" : r.stdout.trim();
   }
-  async listStatuses() {
-    const harnesses: Harness[] = ["opencode", "antigravity", "codex", "fx"];
+  async listStatuses(connectionIds?: string[]) {
+    const ids = connectionIds ?? ["opencode", "antigravity", "codex", "fx", "pi", "claude"];
     const statuses = await Promise.all(
-      harnesses.map(
-        async (harness) => [harness, await this.getStatus(harness)] as const,
+      ids.map(
+        async (id) => [id, await this.getStatus(id)] as const,
       ),
     );
-    return Object.fromEntries(statuses) as Record<Harness, string>;
+    return Object.fromEntries(statuses) as Record<string, string>;
   }
-  touch(harness: Harness) {
-    this.activity.set(harness, Date.now());
+  touch(connectionId: string) {
+    this.activity.set(connectionId, Date.now());
   }
   startReaper(intervalMs = 60000) {
     if (!this.timer)

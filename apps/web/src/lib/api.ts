@@ -80,6 +80,11 @@ export interface Approval {
 }
 export interface Sandbox {
   harness: string;
+  kind?: HarnessType;
+  name?: string;
+  isDefault?: boolean;
+  egressDomains?: string[];
+  usagePollMinutes?: number;
   status: string;
   authenticated?: boolean;
   authStatus?: string;
@@ -319,20 +324,26 @@ export const ernesteApi = {
   },
   sandboxes: {
     list: () => readSuccess(rpc.api.sandboxes.$get()),
-    add: (harness: HarnessType) => readSuccess(rpc.api.sandboxes[':harness'].add.$post({ param: { harness } })),
-    start: (harness: HarnessType, agentId?: string) =>
+    createConnection: (json: { kind: HarnessType; name: string; egressDomains?: string[] }) =>
+      readSuccess(rpc.api.sandboxes.connections.$post({ json })),
+    updateConnection: (harness: string, json: { name?: string; egressDomains?: string[]; usagePollMinutes?: number }) =>
+      readSuccess(rpc.api.sandboxes[':harness'].$patch({ param: { harness }, json })),
+    deleteConnection: (harness: string) =>
+      readSuccess(rpc.api.sandboxes[':harness'].$delete({ param: { harness } })),
+    add: (harness: string) => readSuccess(rpc.api.sandboxes[':harness'].add.$post({ param: { harness } })),
+    start: (harness: string, agentId?: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].start.$post({ param: { harness }, json: { agentId } })),
-    stop: (harness: HarnessType) =>
+    stop: (harness: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].stop.$post({ param: { harness } })),
-    login: (harness: HarnessType, apiKey?: string) =>
+    login: (harness: string, apiKey?: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].login.$post({ param: { harness }, json: { apiKey } })),
-    startInteractiveLogin: (harness: HarnessType) =>
+    startInteractiveLogin: (harness: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].login.start.$post({ param: { harness } })),
-    submitLoginInput: (harness: HarnessType, input: string) =>
+    submitLoginInput: (harness: string, input: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].login.input.$post({ param: { harness }, json: { input } })),
-    cancelInteractiveLogin: (harness: HarnessType) =>
+    cancelInteractiveLogin: (harness: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].login.cancel.$post({ param: { harness } })),
-    logout: (harness: HarnessType) =>
+    logout: (harness: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].logout.$post({ param: { harness } })),
     getAntigravityUsageSettings: () =>
       readSuccess(rpc.api.sandboxes.antigravity['usage-settings'].$get()),
