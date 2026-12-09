@@ -99,7 +99,7 @@ export function RouterModal({
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
       <DialogPortal>
         <DialogOverlay className="overlay nested-overlay" />
-        <DialogContent aria-describedby={undefined} className="modal scrollmodal dialogcontent">
+        <DialogContent aria-describedby={undefined} className="modal scrollmodal dialogcontent nested-dialog">
           <div className="modalhead">
             <DialogTitle>{router ? 'Edit Router' : 'Add Router'}</DialogTitle>
             <DialogClose aria-label="Close" disabled={busy}>×</DialogClose>

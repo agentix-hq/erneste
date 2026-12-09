@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Brain, ChevronDown, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Paperclip } from 'lucide-react';
+import { ArrowUp, Brain, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Paperclip, Wrench } from 'lucide-react';
 import { ernesteApi, type Agent, type Approval, type Message, type RouterConfig, type Sandbox, type Session } from '../lib/api';
 import { ScrollArea } from './ui/scroll-area';
 import { ApprovalCard } from './ApprovalCard';
@@ -8,47 +8,137 @@ import { Marker } from './ui/marker';
 import { HatIcon } from './HatIcon';
 import { SessionActions } from './SessionActions';
 import { MarkdownRenderer as Markdown } from './MarkdownRenderer';
-function ToolCalls({ json }: { json: string }) {
-  let calls: unknown[];
-  try {
-    const parsed: unknown = JSON.parse(json);
-    calls = Array.isArray(parsed) ? parsed : [parsed];
-  } catch { calls = [json]; }
-  if (!calls.length) return null;
-  return (
-    <details className="tool-activity" open>
-      <summary className="tool-activity-summary"><span>Tool activity · {calls.length} {calls.length === 1 ? 'call' : 'calls'}</span><ChevronDown size={15} /></summary>
-      {calls.map((call, index) => {
-        const data = typeof call === 'object' && call !== null ? call as Record<string, unknown> : {};
-        const name = String(data.toolName || data.title || data.name || 'tool');
-        const status = String(data.status || '').toLowerCase();
-        const StatusIcon = status === 'completed' || status === 'success' ? CircleCheck : status === 'failed' || status === 'error' ? CircleX : CircleDashed;
-        return (
-          <details className="tool-activity-item" key={String(data.toolCallId || index)}>
-            <summary><StatusIcon size={14} className={`tool-status ${status}`} /><span>{name}</span><ChevronDown size={14} /></summary>
-            <pre>{typeof call === 'string' ? call : JSON.stringify(call, null, 2)}</pre>
-          </details>
-        );
-      })}
-    </details>
-  );
+function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
 }
-function ThinkingBlock({ text, active }: { text: string; active: boolean }) {
+
+function WorkProcessBlock({
+  thinkingText,
+  toolCallsJson,
+  working,
+  initialDurationSeconds,
+}: {
+  thinkingText?: string | null;
+  toolCallsJson?: string | null;
+  working: boolean;
+  initialDurationSeconds?: number | null;
+}) {
+  const [expanded, setExpanded] = useState(working);
+  const userToggledRef = useRef(false);
+  const startTimeRef = useRef<number | null>(working ? Date.now() : null);
+  const [elapsedSeconds, setElapsedSeconds] = useState<number | null>(
+    working ? 0 : (initialDurationSeconds ?? null),
+  );
+
+  useEffect(() => {
+    if (working) {
+      if (!userToggledRef.current) setExpanded(true);
+      if (startTimeRef.current === null) {
+        startTimeRef.current = Date.now();
+        setElapsedSeconds(0);
+      }
+      const interval = setInterval(() => {
+        if (startTimeRef.current !== null) {
+          setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startTimeRef.current) / 1000)));
+        }
+      }, 1000);
+      return () => clearInterval(interval);
+    } else if (startTimeRef.current !== null) {
+      const finalSecs = Math.max(1, Math.round((Date.now() - startTimeRef.current) / 1000));
+      setElapsedSeconds(finalSecs);
+      startTimeRef.current = null;
+      if (!userToggledRef.current) setExpanded(false);
+    }
+  }, [working]);
+
+  let calls: unknown[] = [];
+  if (toolCallsJson) {
+    try {
+      const parsed: unknown = JSON.parse(toolCallsJson);
+      calls = Array.isArray(parsed) ? parsed : [parsed];
+    } catch {
+      calls = [toolCallsJson];
+    }
+  }
+
+  const trimmedThought = thinkingText?.trim() || '';
+  if (!trimmedThought && !calls.length) return null;
+
+  const summaryParts: string[] = [];
+  if (calls.length > 0) summaryParts.push(`${calls.length} ${calls.length === 1 ? 'tool call' : 'tool calls'}`);
+  if (trimmedThought) summaryParts.push('thought process');
+
+  const headerLabel = working
+    ? `Working…${elapsedSeconds && elapsedSeconds > 0 ? ` ${formatDuration(elapsedSeconds)}` : ''}`
+    : elapsedSeconds && elapsedSeconds > 0
+      ? `Worked for ${formatDuration(elapsedSeconds)}`
+      : 'Worked';
+
+  const thoughtPreview = trimmedThought.split('\n')[0]?.slice(0, 120) || 'Thinking';
+
   return (
-    <details className="tool-activity" open={active || undefined}>
-      <summary className="tool-activity-summary">
-        {active ? (
-          <Marker status="waiting" compact />
-        ) : (
-          <Brain size={14} className="text-[var(--muted-foreground)]" />
-        )}
-        <span>{active ? 'Thinking...' : 'Thought process'}</span>
-        <ChevronDown size={15} />
-      </summary>
-      <div className="tool-activity-item">
-        <pre>{text}</pre>
-      </div>
-    </details>
+    <div className="mb-2">
+      <button
+        type="button"
+        onClick={() => {
+          userToggledRef.current = true;
+          setExpanded((prev) => !prev);
+        }}
+        className="inline-flex items-center gap-1.5 py-1 text-xs text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]"
+      >
+        {working && <Marker status="waiting" compact />}
+        <span>{headerLabel}</span>
+        {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+      </button>
+      {expanded && (
+        <div className="mt-1.5 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--side)] text-xs">
+          <div className="flex items-center gap-2 border-b border-[var(--border)] px-3 py-2 text-[var(--muted-foreground)]">
+            <Wrench size={13} />
+            <span>{summaryParts.join(' · ')}</span>
+          </div>
+          <div className="divide-y divide-[var(--border)]">
+            {trimmedThought && (
+              <details className="tool-activity-item">
+                <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[var(--text)]">
+                  <Brain size={13} className="shrink-0" />
+                  <span className="truncate">{thoughtPreview}</span>
+                  <ChevronRight size={13} className="ml-auto shrink-0" />
+                </summary>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap border-t border-[var(--border)] bg-[var(--bg)] p-3 text-xs text-[var(--muted-foreground)]">
+                  {trimmedThought}
+                </pre>
+              </details>
+            )}
+            {calls.map((call, index) => {
+              const data = typeof call === 'object' && call !== null ? (call as Record<string, unknown>) : {};
+              const name = String(data.toolName || data.title || data.name || 'tool');
+              const status = String(data.status || '').toLowerCase();
+              const StatusIcon =
+                status === 'completed' || status === 'success'
+                  ? CircleCheck
+                  : status === 'failed' || status === 'error'
+                    ? CircleX
+                    : CircleDashed;
+              return (
+                <details className="tool-activity-item" key={String(data.toolCallId || index)}>
+                  <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[var(--text)]">
+                    <StatusIcon size={13} className={`tool-status shrink-0 ${status}`} />
+                    <span className="truncate">{name}</span>
+                    <ChevronRight size={13} className="ml-auto shrink-0" />
+                  </summary>
+                  <pre className="max-h-64 overflow-auto whitespace-pre-wrap border-t border-[var(--border)] bg-[var(--bg)] p-3 text-xs text-[var(--muted-foreground)]">
+                    {typeof call === 'string' ? call : JSON.stringify(call, null, 2)}
+                  </pre>
+                </details>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 export interface RoutingStatus {
@@ -267,7 +357,7 @@ export function ChatWorkspace({
         </section>
       ) : <>
       <ScrollArea className="min-h-0 flex-1 overflow-hidden">
-        <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6 px-6 py-6">
+        <div className="mx-auto flex w-full max-w-[760px] flex-col gap-3 px-6 py-6">
           {messages.map((m, index) =>
             m.role === 'user' ? (
               <div key={m.id} className="group ml-auto flex max-w-[70%] flex-col items-end">
@@ -296,13 +386,22 @@ export function ChatWorkspace({
                 {index === messages.length - 1 && routingState && (
                   <RoutingMarker routing={routingState} hasResponse={Boolean(m.content.trim())} />
                 )}
-                {m.thinkingText && (
-                  <ThinkingBlock
-                    text={m.thinkingText}
-                    active={(sending || busy) && index === messages.length - 1 && !m.content.trim()}
-                  />
-                )}
-                {m.toolCallsJson && <ToolCalls json={m.toolCallsJson} />}
+                {(m.thinkingText || m.toolCallsJson) && (() => {
+                  const prev = index > 0 ? messages[index - 1] : null;
+                  const diffSecs =
+                    prev?.role === 'user' && prev.createdAt && m.createdAt
+                      ? Math.round((new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime()) / 1000)
+                      : null;
+                  const isWorking = (sending || busy) && index === messages.length - 1 && !m.content.trim();
+                  return (
+                    <WorkProcessBlock
+                      thinkingText={m.thinkingText}
+                      toolCallsJson={m.toolCallsJson}
+                      working={isWorking}
+                      initialDurationSeconds={diffSecs && diffSecs > 0 ? diffSecs : null}
+                    />
+                  );
+                })()}
                 {(sending || busy) &&
                 index === messages.length - 1 &&
                 !m.content.trim() &&

@@ -93,7 +93,7 @@ export function ComposerPicker({
               onChange({ model: model.id });
             }
           }}
-          className="z-50 w-[620px] max-w-[92vw] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--side)] p-0 text-[var(--text)] shadow-2xl"
+          className="z-[1200] w-[620px] max-w-[92vw] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--side)] p-0 text-[var(--text)] shadow-2xl"
         >
           <div className={profileMode ? "grid min-h-[280px] grid-cols-[6rem_minmax(0,1fr)]" : "grid min-h-[280px] grid-cols-[auto_minmax(0,1fr)] sm:grid-cols-[6rem_minmax(0,1fr)_11rem]"}>
             <div className="w-24 shrink-0 border-r border-[var(--border)] p-2">

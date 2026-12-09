@@ -28,7 +28,7 @@ export const PopoverContent = React.forwardRef<
     ref={ref}
     style={{ ...style, zIndex: 1000 }}
     className={cn(
-      'z-20 rounded-lg border border-[var(--border)] bg-[var(--side)] text-[var(--text)] shadow-lg',
+      'z-[1200] rounded-lg border border-[var(--border)] bg-[var(--side)] text-[var(--text)] shadow-lg',
       className,
     )}
     {...props}

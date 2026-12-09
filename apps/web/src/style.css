@@ -999,8 +999,17 @@ footer span {
 .harness-detail-section h4 { margin: 0 0 8px; font-size: 13px; }
 .settingscontent .harness-detail-section p { margin: 4px 0 10px; font-size: 12px; }
 .harness-actions { display: flex; gap: 6px; }
-.harness-detail pre { max-width: 100%; overflow: auto; white-space: pre-wrap; }
-@media (max-width: 650px) { .harness-settings-panel { grid-template-columns: 1fr; } .harness-list { border-right: 0; border-bottom: 1px solid var(--border); } .settingscontent .harness-list-item { padding: 10px; } }
+.harness-detail-inline { display: none; }
+.harness-detail pre { max-width: 100%; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+@media (max-width: 900px) {
+  .harness-settings-panel { grid-template-columns: 1fr; min-height: 0; }
+  .harness-list { border-right: 0; }
+  .harness-detail-desktop { display: none; }
+  .harness-detail-inline { display: block; padding: 14px 16px; border-bottom: 1px solid var(--border); background: var(--bg); }
+  .harness-detail-inline > h3 { display: none; }
+  .harness-detail-inline .harness-detail-section:first-of-type { padding-top: 0; border-top: 0; }
+  .settingscontent .harness-list-item { padding: 12px; }
+}
 
 @media (hover: hover) {
   .sessionrow .session-menu-trigger { opacity: 0; }
@@ -1060,7 +1069,7 @@ footer span {
 .settingscontent .harness-add, .settingscontent .harness-add-options button { display: block; width: 100%; margin: 0; padding: 14px 12px; color: var(--muted); text-align: left; }
 .settingscontent .harness-add:hover, .settingscontent .harness-add-options button:hover { background: var(--card); color: var(--text); }
 
-.message-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--muted); }
+.message-actions { display: flex; align-items: center; gap: 8px; margin-top: 4px; color: var(--muted); }
 .message-actions button { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 5px; }
 .message-actions button:hover { background: var(--card); color: var(--text); }
 .message-actions button:disabled { opacity: .4; cursor: default; }
@@ -1092,6 +1101,7 @@ footer span {
 .settingscontent .tools-section-heading button { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; background: transparent; }
 .nested-overlay { z-index: 1100; }
 .nested-dialog { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 1101; width: min(440px, 90vw); max-height: 85vh; overflow-y: auto; }
+[data-radix-popper-content-wrapper] { z-index: 1200 !important; }
 .nested-form { display: grid; gap: 12px; margin-top: 20px; }
 .nested-form label { margin: 0; }
 .nested-form input, .nested-form select { display: block; width: 100%; margin-top: 6px; }

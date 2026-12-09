@@ -170,6 +170,8 @@ export function SettingsModal({
   const [configs, setConfigs] = useState<Record<string, string>>({}),
     [endpoints, setEndpoints] = useState<Record<string, string>>({}),
     [loginOutput, setLoginOutput] = useState<Record<string, string>>({});
+  const [interactiveLogin, setInteractiveLogin] = useState<Record<string, { active: boolean; output: string; url?: string }>>({});
+  const [loginCodeInput, setLoginCodeInput] = useState('');
   const [registries, setRegistries] = useState<
     Array<{ id: string; name: string; source: string; pluginCount: number }>
   >([]);
@@ -1162,35 +1164,15 @@ export function SettingsModal({
                   <button type="button" className="harness-refresh" onClick={onRefresh}>Refresh</button>
                 </div>
                 <div className="harness-settings-panel">
-                  <div className="harness-list" aria-label="Harnesses">
-                    {(['codex', 'pi', 'opencode', 'antigravity', 'fx'] as const).filter((h) => sandboxes.some((item) => item.harness === h && item.added)).map((h) => {
-                      const sandbox = sandboxes.find((item) => item.harness === h);
-                      const label = { codex: 'Codex', pi: 'Pi', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[h];
-                      return (
-                        <button type="button" key={h} className="harness-list-item" aria-pressed={selectedHarness === h} onClick={() => setSelectedHarness(h)}>
-                          <span className="harness-list-icon" aria-hidden="true">{label.slice(0, 1)}</span>
-                          <span className="harness-list-copy"><strong>{label}</strong><small>{sandbox?.status === 'running' ? 'Running' : 'Stopped'}</small></span>
-                          <span className={sandbox?.status === 'running' ? 'harness-status running' : 'harness-status'} aria-hidden="true" />
-                        </button>
-                      );
-                    })}
-                    <button type="button" className="harness-add" onClick={() => setAddingHarness(true)}>+ Add harness connection</button>
-                    <ConnectHarnessModal
-                      open={addingHarness}
-                      sandboxes={sandboxes}
-                      onClose={() => setAddingHarness(false)}
-                      onConnected={async (h) => {
-                        setSelectedHarness(h);
-                        await onRefresh();
-                      }}
-                    />
-                  </div>
-                  {selectedHarness && sandboxes.some((item) => item.harness === selectedHarness && item.added) ? <div className="harness-detail">
-                    <h3>{{ codex: 'Codex', pi: 'Pi', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[selectedHarness]}</h3>
-                    <div className="harness-detail-section">
-                      <h4>Status</h4>
-                      <p>{sandboxes.find((item) => item.harness === selectedHarness)?.status === 'running' ? 'Sandbox running' : 'Sandbox stopped'}</p>
-                      <p>{sandboxes.find((item) => item.harness === selectedHarness)?.authStatus || 'Login status unavailable'}</p>
+                  {(() => {
+                    const hasSelected = Boolean(selectedHarness && sandboxes.some((item) => item.harness === selectedHarness && item.added));
+                    const harnessDetailContent = hasSelected && selectedHarness ? (
+                      <>
+                        <h3>{{ codex: 'Codex', pi: 'Pi', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[selectedHarness]}</h3>
+                        <div className="harness-detail-section">
+                          <h4>Status</h4>
+                          <p>{sandboxes.find((item) => item.harness === selectedHarness)?.status === 'running' ? 'Sandbox running' : 'Sandbox stopped'}</p>
+                          <p>{sandboxes.find((item) => item.harness === selectedHarness)?.authStatus || 'Login status unavailable'}</p>
                     </div>
                     <div className="harness-detail-section">
                       <h4>Sandbox</h4>
@@ -1245,8 +1227,15 @@ export function SettingsModal({
                                 <Button
                                   variant="secondary"
                                   onClick={() => void run(async () => {
-                                    const result = await ernesteApi.sandboxes.login(selectedHarness);
-                                    setLoginOutput((current) => ({ ...current, [selectedHarness]: JSON.stringify(result, null, 2) }));
+                                    if (selectedHarness === 'antigravity') {
+                                      const result = await ernesteApi.sandboxes.startInteractiveLogin(selectedHarness);
+                                      setInteractiveLogin((cur) => ({ ...cur, [selectedHarness]: { active: result.active, output: result.output, url: result.url } }));
+                                      setLoginCodeInput('');
+                                      setLoginOutput((cur) => ({ ...cur, [selectedHarness]: '' }));
+                                    } else {
+                                      const result = await ernesteApi.sandboxes.login(selectedHarness);
+                                      setLoginOutput((current) => ({ ...current, [selectedHarness]: JSON.stringify(result, null, 2) }));
+                                    }
                                   })}
                                 >
                                   Re-authenticate
@@ -1256,6 +1245,7 @@ export function SettingsModal({
                                   onClick={() => void run(async () => {
                                     await ernesteApi.sandboxes.logout(selectedHarness);
                                     setLoginOutput((current) => ({ ...current, [selectedHarness]: '' }));
+                                    setInteractiveLogin((cur) => { const next = { ...cur }; delete next[selectedHarness]; return next; });
                                   })}
                                 >
                                   Remove login
@@ -1263,13 +1253,71 @@ export function SettingsModal({
                               </div>
                             ) : (
                               <Button onClick={() => void run(async () => {
-                                const result = await ernesteApi.sandboxes.login(selectedHarness);
-                                setLoginOutput((current) => ({ ...current, [selectedHarness]: JSON.stringify(result, null, 2) }));
+                                if (selectedHarness === 'antigravity') {
+                                  const result = await ernesteApi.sandboxes.startInteractiveLogin(selectedHarness);
+                                  setInteractiveLogin((cur) => ({ ...cur, [selectedHarness]: { active: result.active, output: result.output, url: result.url } }));
+                                  setLoginCodeInput('');
+                                  setLoginOutput((cur) => ({ ...cur, [selectedHarness]: '' }));
+                                } else {
+                                  const result = await ernesteApi.sandboxes.login(selectedHarness);
+                                  setLoginOutput((current) => ({ ...current, [selectedHarness]: JSON.stringify(result, null, 2) }));
+                                }
                               })}>Login</Button>
                             )}
                           </div>
                         );
                       })()}
+                      {interactiveLogin[selectedHarness]?.active && (
+                        <div className="mt-3 space-y-2.5 rounded-md border border-[var(--border)] bg-[var(--card)] p-3 text-xs">
+                          <div className="font-medium text-[var(--text)]">Complete sign-in</div>
+                          {interactiveLogin[selectedHarness]?.url && (
+                            <div>
+                              <a
+                                href={interactiveLogin[selectedHarness].url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1.5 rounded bg-[var(--accent)] px-2.5 py-1.5 font-medium text-white hover:opacity-90"
+                              >
+                                Open login link in browser
+                              </a>
+                            </div>
+                          )}
+                          <p className="text-[var(--muted-foreground)]">
+                            Paste the authorization code or the full redirect URL below and submit:
+                          </p>
+                          <div className="flex gap-2">
+                            <Input
+                              value={loginCodeInput}
+                              onChange={(e) => setLoginCodeInput(e.target.value)}
+                              placeholder="Paste authorization code or redirect URL..."
+                              className="flex-1"
+                            />
+                            <Button
+                              disabled={!loginCodeInput.trim()}
+                              onClick={() => void run(async () => {
+                                const res = await ernesteApi.sandboxes.submitLoginInput(selectedHarness, loginCodeInput.trim());
+                                setInteractiveLogin((cur) => ({ ...cur, [selectedHarness]: { active: res.active, output: res.output, url: res.url } }));
+                                if (!res.active) {
+                                  setLoginCodeInput('');
+                                  setLoginOutput((cur) => ({ ...cur, [selectedHarness]: res.output }));
+                                }
+                              })}
+                            >
+                              Submit
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              onClick={() => void run(async () => {
+                                await ernesteApi.sandboxes.cancelInteractiveLogin(selectedHarness);
+                                setInteractiveLogin((cur) => { const next = { ...cur }; delete next[selectedHarness]; return next; });
+                                setLoginCodeInput('');
+                              })}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        </div>
+                      )}
                       {loginOutput[selectedHarness] && <pre>{loginOutput[selectedHarness]}</pre>}
                     </div>
                     <div className="harness-detail-section">
@@ -1299,7 +1347,52 @@ export function SettingsModal({
                         );
                       })()}
                     </div>
-                  </div> : <div className="harness-detail"><p>Select or add a harness connection.</p></div>}
+                      </>
+                    ) : null;
+                    return (
+                      <>
+                        <div className="harness-list" aria-label="Harnesses">
+                          {(['codex', 'pi', 'opencode', 'antigravity', 'fx'] as const).filter((h) => sandboxes.some((item) => item.harness === h && item.added)).map((h) => {
+                            const sandbox = sandboxes.find((item) => item.harness === h);
+                            const label = { codex: 'Codex', pi: 'Pi', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[h];
+                            const isSelected = selectedHarness === h;
+                            return (
+                              <div key={h} className="harness-list-group">
+                                <button
+                                  type="button"
+                                  className="harness-list-item"
+                                  aria-pressed={isSelected}
+                                  onClick={() => setSelectedHarness(h)}
+                                >
+                                  <span className="harness-list-icon" aria-hidden="true">{label.slice(0, 1)}</span>
+                                  <span className="harness-list-copy"><strong>{label}</strong><small>{sandbox?.status === 'running' ? 'Running' : 'Stopped'}</small></span>
+                                  <span className={sandbox?.status === 'running' ? 'harness-status running' : 'harness-status'} aria-hidden="true" />
+                                </button>
+                                {isSelected && harnessDetailContent && (
+                                  <div className="harness-detail harness-detail-inline">
+                                    {harnessDetailContent}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                          <button type="button" className="harness-add" onClick={() => setAddingHarness(true)}>+ Add harness connection</button>
+                          <ConnectHarnessModal
+                            open={addingHarness}
+                            sandboxes={sandboxes}
+                            onClose={() => setAddingHarness(false)}
+                            onConnected={async (h) => {
+                              setSelectedHarness(h);
+                              await onRefresh();
+                            }}
+                          />
+                        </div>
+                        <div className="harness-detail harness-detail-desktop">
+                          {harnessDetailContent ?? <p>Select or add a harness connection.</p>}
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               </TabsContent>
               <TabsContent value="Appearance">
