@@ -160,7 +160,9 @@ export async function handleMcpHttpRequest(
       });
     }
     return error(body.id, -32601, 'Method not found');
-  } catch {
-    return error(body.id, -32603, 'Internal error');
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('[mcp-gateway] tool call error:', message);
+    return error(body.id, -32603, message || 'Internal error');
   }
 }
