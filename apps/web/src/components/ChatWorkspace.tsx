@@ -119,8 +119,30 @@ function WorkProcessBlock({
             )}
             {calls.map((call, index) => {
               const data = typeof call === 'object' && call !== null ? (call as Record<string, unknown>) : {};
-              const name = String(data.toolName || data.title || data.name || 'tool');
+              const rawName = String(data.toolName || data.title || data.name || 'tool');
+              const rawInput = (data.rawInput ?? data.args ?? {}) as Record<string, unknown>;
+              const nestedArgs = (rawInput.Arguments ?? rawInput.arguments ?? rawInput) as Record<string, unknown>;
+              const mcpToolName = String(rawInput.ToolName ?? rawInput.tool ?? '');
               const status = String(data.status || '').toLowerCase();
+              const inProgress = status !== 'completed' && status !== 'success' && status !== 'failed' && status !== 'error';
+
+              let displayLabel = rawName;
+              let displayDetail = '';
+              if (mcpToolName === 'web_search' || /\bweb_search\b/i.test(rawName)) {
+                displayLabel = inProgress ? 'Using web search...' : 'Used web search';
+                if (typeof nestedArgs.query === 'string') displayDetail = nestedArgs.query;
+              } else if (mcpToolName === 'search_tools' || /\bsearch_tools\b/i.test(rawName)) {
+                displayLabel = inProgress ? 'Finding tools...' : 'Searched tools';
+                if (typeof nestedArgs.query === 'string') displayDetail = nestedArgs.query;
+              } else if (mcpToolName === 'execute' || /\bexecute\b/i.test(rawName)) {
+                const targetTool = typeof nestedArgs.name === 'string' ? nestedArgs.name : 'tool';
+                displayLabel = inProgress ? `Running ${targetTool}...` : `Ran ${targetTool}`;
+                const innerArgs = (nestedArgs.arguments ?? {}) as Record<string, unknown>;
+                if (typeof innerArgs.query === 'string') displayDetail = innerArgs.query;
+              } else if (typeof nestedArgs.query === 'string') {
+                displayDetail = nestedArgs.query;
+              }
+
               const StatusIcon =
                 status === 'completed' || status === 'success'
                   ? CircleCheck
@@ -131,7 +153,10 @@ function WorkProcessBlock({
                 <details className="tool-activity-item" key={String(data.toolCallId || index)}>
                   <summary className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]">
                     <StatusIcon size={13} className={`tool-status shrink-0 ${status}`} />
-                    <span className="truncate">{name}</span>
+                    <span className="shrink-0 text-[var(--text)]/90">{displayLabel}</span>
+                    {displayDetail && (
+                      <span className="min-w-0 truncate text-[var(--muted-foreground)]/70">{displayDetail}</span>
+                    )}
                     <ChevronRight size={12} className="ml-auto shrink-0 opacity-60" />
                   </summary>
                   <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap border-l border-[var(--border)] pl-3 text-xs text-[var(--muted-foreground)]">
@@ -152,22 +177,15 @@ export interface RoutingStatus {
   targetAgentName?: string;
   fallback?: boolean;
 }
-function RoutingMarker({ routing, hasResponse }: { routing: RoutingStatus; hasResponse: boolean }) {
-  const isWaiting = routing.phase === 'routing' || !hasResponse;
-  const label =
-    routing.phase === 'routing'
-      ? `Routing using ${routing.routerName}...`
-      : hasResponse
-        ? `Routed to ${routing.targetAgentName || 'Agent'}${routing.fallback ? ' (fallback)' : ''}`
-        : `Routing to Agent ${routing.targetAgentName || 'Agent'}${routing.fallback ? ' (fallback)' : ''}...`;
+function RoutingMarker({ routing }: { routing: RoutingStatus }) {
+  if (routing.phase !== 'routing') return null;
   return (
-    <div className="tool-activity">
-      <div className="tool-activity-item">
-        <div className="flex items-center gap-2 py-1 text-sm text-[var(--muted-foreground)]">
-          <Marker status={isWaiting ? 'waiting' : 'idle'} compact />
-          <span>{label}</span>
-        </div>
-      </div>
+    <div className="py-1">
+      <Marker role="status">
+        <MarkerContent className="shimmer font-medium">
+          {`Routing using ${routing.routerName}...`}
+        </MarkerContent>
+      </Marker>
     </div>
   );
 }
@@ -498,12 +516,13 @@ export function ChatWorkspace({
               </div>
             ) : (
               <div key={m.id} className="group">
-                <div className="mb-2 flex items-center gap-2 text-sm font-medium text-[var(--text)]">
-                  <HatIcon size={22} color={agent?.hatColor} glyph={agent?.hatGlyph} />
-                  <span>{agent?.name || 'Erneste'}</span>
-                </div>
-                {index === messages.length - 1 && routingState && (
-                  <RoutingMarker routing={routingState} hasResponse={Boolean(m.content.trim())} />
+                {index === messages.length - 1 && routingState?.phase === 'routing' ? (
+                  <RoutingMarker routing={routingState} />
+                ) : (
+                  <div className="mb-2 flex items-center gap-2 text-sm font-medium text-[var(--text)]">
+                    <HatIcon size={22} color={agent?.hatColor} glyph={agent?.hatGlyph} />
+                    <span>{agent?.name || 'Erneste'}</span>
+                  </div>
                 )}
                 {(m.thinkingText || m.toolCallsJson) && (() => {
                   const prev = index > 0 ? messages[index - 1] : null;

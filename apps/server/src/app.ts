@@ -778,6 +778,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                   currentSession = {
                     ...currentSession,
                     agentProfileId: targetAgent.id,
+                    routerId: null,
                     routedToAgentId: targetAgent.id,
                     harness: nextHarness,
                     model: nextModel,
@@ -787,6 +788,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                   db.update(schema.chatSessions)
                     .set({
                       agentProfileId: targetAgent.id,
+                      routerId: null,
                       routedToAgentId: targetAgent.id,
                       harness: nextHarness,
                       model: nextModel,
@@ -801,6 +803,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                       routerName: routerRow.name,
                       targetAgentId: targetAgent.id,
                       targetAgentName: targetAgent.name,
+                      harness: nextHarness,
+                      model: nextModel,
                       fallback: usedFallback,
                     }),
                   });

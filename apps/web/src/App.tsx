@@ -409,6 +409,21 @@ export default function App() {
               fallback: data.fallback,
             },
           }));
+          const routedData = data as typeof data & { harness?: string; model?: string };
+          setDetail((prev) => {
+            if (!prev || prev.session.id !== id) return prev;
+            return {
+              ...prev,
+              session: {
+                ...prev.session,
+                agentProfileId: routedData.targetAgentId ?? prev.session.agentProfileId,
+                routedToAgentId: routedData.targetAgentId ?? prev.session.routedToAgentId,
+                routerId: null,
+                harness: routedData.harness ?? prev.session.harness,
+                model: routedData.model ?? prev.session.model,
+              },
+            };
+          });
           void refresh();
           return;
         }
