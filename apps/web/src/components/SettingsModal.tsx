@@ -100,7 +100,7 @@ export function SettingsModal({
     () => localStorage.getItem('erneste:default-model') || '',
   );
   const [activeTab, setActiveTab] = useState('Account');
-  const [selectedHarness, setSelectedHarness] = useState<'antigravity' | 'opencode' | 'codex' | 'fx' | 'pi' | 'claude' | null>(null);
+  const [selectedHarness, setSelectedHarness] = useState<string | null>(null);
   const [addingHarness, setAddingHarness] = useState(false);
   const [importingOwui, setImportingOwui] = useState(false);
   const [editingSearch, setEditingSearch] = useState<Item | null>(null);
@@ -1217,10 +1217,27 @@ export function SettingsModal({
                 </div>
                 <div className="harness-settings-panel">
                   {(() => {
-                    const hasSelected = Boolean(selectedHarness && sandboxes.some((item) => item.harness === selectedHarness && item.added));
-                    const harnessDetailContent = hasSelected && selectedHarness ? (
+                    const selectedSb = selectedHarness ? sandboxes.find((item) => item.harness === selectedHarness && item.added) : undefined;
+                    const selectedKind = selectedSb?.kind ?? selectedHarness;
+                    const hasSelected = Boolean(selectedSb);
+                    const harnessDetailContent = hasSelected && selectedHarness && selectedSb ? (
                       <>
-                        <h3>{{ codex: 'Codex', claude: 'Claude Code', pi: 'Pi', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[selectedHarness]}</h3>
+                        <div className="mb-4 flex items-center justify-between gap-2">
+                          <h3 className="!m-0">{selectedSb.name || selectedHarness}</h3>
+                          {selectedSb.isDefault === false && (
+                            <Button
+                              variant="secondary"
+                              onClick={() =>
+                                void run(async () => {
+                                  await ernesteApi.sandboxes.deleteConnection(selectedHarness);
+                                  setSelectedHarness(null);
+                                })
+                              }
+                            >
+                              Remove connection
+                            </Button>
+                          )}
+                        </div>
                         <div className="harness-detail-section">
                           {(() => {
                             const sb = sandboxes.find((item) => item.harness === selectedHarness);
@@ -1334,16 +1351,16 @@ export function SettingsModal({
                                 ))}
                               </div>
                             )}
-                            {selectedHarness === 'antigravity' && (
+                            {selectedKind === 'antigravity' && (
                               <div className="flex items-center justify-between gap-2 pt-1 text-xs">
                                 <span className="text-[var(--muted-foreground)]">Usage polling rate</span>
                                 <select
-                                  value={String(agyPollMinutes)}
+                                  value={String(selectedSb.usagePollMinutes ?? agyPollMinutes)}
                                   onChange={(e) => {
                                     const mins = Number(e.target.value);
                                     setAgyPollMinutes(mins);
                                     void run(async () => {
-                                      await ernesteApi.sandboxes.updateAntigravityUsageSettings(mins);
+                                      await ernesteApi.sandboxes.updateConnection(selectedHarness, { usagePollMinutes: mins });
                                     });
                                   }}
                                   className="!m-0 h-auto w-auto rounded-md border border-[var(--border)] bg-[var(--card)] !px-2.5 !py-1.5 !pr-7 text-xs leading-normal text-[var(--text)]"
@@ -1362,7 +1379,7 @@ export function SettingsModal({
                                 <Button
                                   variant="secondary"
                                   onClick={() => void run(async () => {
-                                    if (selectedHarness === 'antigravity') {
+                                    if (selectedKind === 'antigravity') {
                                       const result = await ernesteApi.sandboxes.startInteractiveLogin(selectedHarness);
                                       setInteractiveLogin((cur) => ({ ...cur, [selectedHarness]: { active: result.active, output: result.output, url: result.url } }));
                                       setLoginCodeInput('');
@@ -1388,7 +1405,7 @@ export function SettingsModal({
                               </div>
                             ) : (
                               <Button onClick={() => void run(async () => {
-                                if (selectedHarness === 'antigravity') {
+                                if (selectedKind === 'antigravity') {
                                   const result = await ernesteApi.sandboxes.startInteractiveLogin(selectedHarness);
                                   setInteractiveLogin((cur) => ({ ...cur, [selectedHarness]: { active: result.active, output: result.output, url: result.url } }));
                                   setLoginCodeInput('');
@@ -1553,9 +1570,9 @@ export function SettingsModal({
                     return (
                       <>
                         <div className="harness-list" aria-label="Harnesses">
-                          {(['codex', 'claude', 'pi', 'opencode', 'antigravity', 'fx'] as const).filter((h) => sandboxes.some((item) => item.harness === h && item.added)).map((h) => {
-                            const sandbox = sandboxes.find((item) => item.harness === h);
-                            const label = { codex: 'Codex', claude: 'Claude Code', pi: 'Pi', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[h];
+                          {sandboxes.filter((item) => item.added).map((sandbox) => {
+                            const h = sandbox.harness;
+                            const label = sandbox.name || h;
                             const isSelected = selectedHarness === h;
                             return (
                               <div key={h} className="harness-list-group">
@@ -1570,8 +1587,8 @@ export function SettingsModal({
                                   }
                                 >
                                   <span className="harness-list-icon" aria-hidden="true">{label.slice(0, 1)}</span>
-                                  <span className="harness-list-copy"><strong>{label}</strong><small>{sandbox?.status === 'running' ? 'Running' : 'Stopped'}</small></span>
-                                  <span className={sandbox?.status === 'running' ? 'harness-status running' : 'harness-status'} aria-hidden="true" />
+                                  <span className="harness-list-copy"><strong>{label}</strong><small>{sandbox.status === 'running' ? 'Running' : 'Stopped'}</small></span>
+                                  <span className={sandbox.status === 'running' ? 'harness-status running' : 'harness-status'} aria-hidden="true" />
                                 </button>
                                 <div
                                   className="harness-inline-collapse"
