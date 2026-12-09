@@ -358,7 +358,7 @@ export function ChatWorkspace({
                     <PopoverTrigger asChild>
                       <button
                         type="button"
-                        className="new-chat-agent group mx-auto cursor-pointer rounded-lg px-2 py-1 transition-colors hover:bg-[var(--card)]"
+                        className="new-chat-agent group relative mx-auto cursor-pointer rounded-lg px-2 py-1 transition-colors hover:bg-[var(--card)]"
                         title="Switch agent or router"
                       >
                         {activeRouter ? (
@@ -377,7 +377,7 @@ export function ChatWorkspace({
                           <ChevronDown
                             size={18}
                             className={
-                              'text-[var(--muted-foreground)] transition-opacity group-hover:text-[var(--text)] ' +
+                              'pointer-events-none absolute -right-5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)] transition-opacity group-hover:text-[var(--text)] ' +
                               (agentPickerOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')
                             }
                           />
