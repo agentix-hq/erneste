@@ -383,6 +383,8 @@ export default function App() {
       thinkingText: '',
     };
     const toolCalls = new Map<string, Record<string, unknown>>();
+    let activeThoughtKey: string | null = null;
+    let thoughtCount = 0;
 
     const initialReply = assistant;
     setPending((turns) => ({
@@ -430,14 +432,29 @@ export default function App() {
         if (event === 'text_delta') {
           assistant = { ...assistant, content: assistant.content + data.delta };
         } else if (event === 'thinking_delta') {
+          if (!activeThoughtKey) {
+            activeThoughtKey = `thought-${++thoughtCount}`;
+            toolCalls.set(activeThoughtKey, {
+              kind: 'thought',
+              toolCallId: activeThoughtKey,
+              text: '',
+            });
+          }
+          const prev = toolCalls.get(activeThoughtKey)!;
+          toolCalls.set(activeThoughtKey, {
+            ...prev,
+            text: String(prev.text ?? '') + data.text,
+          });
           assistant = {
             ...assistant,
             thinkingText: (assistant.thinkingText ?? '') + data.text,
+            toolCallsJson: JSON.stringify([...toolCalls.values()]),
           };
         } else if (
           event === 'tool_call_start' ||
           event === 'tool_call_result'
         ) {
+          if (event === 'tool_call_start') activeThoughtKey = null;
           const key = String(data.id);
           const details = data.data;
           const fields =
