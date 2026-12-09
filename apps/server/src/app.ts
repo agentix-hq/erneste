@@ -98,15 +98,40 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
 
   const handleAuth = createAuthHandler(db, auth);
   const serializeSearchProvider = ({ tokenEnc, ...provider }: typeof schema.webSearchProviders.$inferSelect) => ({ ...provider, hasToken: Boolean(tokenEnc) });
-  function addedHarnesses(): Harness[] {
-    const row = db.select().from(schema.appSettings).where(eq(schema.appSettings.key, 'added_harnesses')).get();
-    try { const value = JSON.parse(row?.value ?? '[]'); return Array.isArray(value) ? value.filter(validHarness) : []; } catch { return []; }
+  function listConnections() {
+    return db.select().from(schema.harnessConnections).all().map((row) => {
+      let egressDomains: string[] = [];
+      try {
+        const parsed = JSON.parse(row.egressDomainsJson || '[]');
+        if (Array.isArray(parsed)) egressDomains = parsed.filter((x): x is string => typeof x === 'string');
+      } catch {}
+      return {
+        ...row,
+        kind: row.kind as Harness,
+        egressDomains,
+      };
+    });
   }
-  function addHarness(harness: Harness) {
-    const value = JSON.stringify([...new Set([...addedHarnesses(), harness])]);
-    const updatedAt = new Date().toISOString();
-    db.insert(schema.appSettings).values({ key: 'added_harnesses', value, updatedAt })
-      .onConflictDoUpdate({ target: schema.appSettings.key, set: { value, updatedAt } }).run();
+  function resolveConnection(id: string) {
+    const row = db.select().from(schema.harnessConnections).where(eq(schema.harnessConnections.id, id)).get();
+    if (!row || !validHarness(row.kind)) return null;
+    let egressDomains: string[] = [];
+    try {
+      const parsed = JSON.parse(row.egressDomainsJson || '[]');
+      if (Array.isArray(parsed)) egressDomains = parsed.filter((x): x is string => typeof x === 'string');
+    } catch {}
+    return { ...row, kind: row.kind as Harness, egressDomains };
+  }
+  function addedHarnesses(): string[] {
+    return listConnections().filter((c) => c.added).map((c) => c.id);
+  }
+  function addHarness(id: string) {
+    const now = new Date().toISOString();
+    db.update(schema.harnessConnections)
+      .set({ added: true, updatedAt: now })
+      .where(eq(schema.harnessConnections.id, id))
+      .run();
+    runtime.syncConnectionsFromDb();
   }
   const routes = app
     .use('*', cors())
@@ -192,7 +217,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       if (
         body.defaultHarness !== undefined &&
         body.defaultHarness !== 'default' &&
-        !validHarness(body.defaultHarness)
+        !validHarness(body.defaultHarness) && !resolveConnection(String(body.defaultHarness))
       ) {
         return c.json({ error: 'Invalid defaultHarness' }, 400);
       }
@@ -233,7 +258,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       if (
         body.defaultHarness !== undefined &&
         body.defaultHarness !== 'default' &&
-        !validHarness(body.defaultHarness)
+        !validHarness(body.defaultHarness) && !resolveConnection(String(body.defaultHarness))
       ) {
         return c.json({ error: 'Invalid defaultHarness' }, 400);
       }
@@ -393,7 +418,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
 
     .post('/api/sessions', rpcInput<{ json: SessionInput & { agentProfileId?: string } }>(), async (c) => {
       const body = await c.req.json();
-      if (body.harness !== undefined && !validHarness(body.harness)) {
+      if (body.harness !== undefined && !validHarness(body.harness) && !resolveConnection(String(body.harness))) {
         return c.json({ error: 'Invalid harness' }, 400);
       }
       if (body.contextTier !== undefined && !validTier(body.contextTier)) {
@@ -449,7 +474,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     .patch('/api/sessions/:id', rpcInput<{ json: SessionInput }>(), async (c) => {
       const id = c.req.param('id');
       const body = await c.req.json();
-      if (body.harness !== undefined && !validHarness(body.harness)) {
+      if (body.harness !== undefined && !validHarness(body.harness) && !resolveConnection(String(body.harness))) {
         return c.json({ error: 'Invalid harness' }, 400);
       }
       if (body.contextTier !== undefined && !validTier(body.contextTier)) {
@@ -1700,22 +1725,28 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
 
     // Sandboxes & Harness Login
     .get('/api/sandboxes', async (c) => {
-      const statuses = await runtime.dockerManager.listStatuses();
-      const added = addedHarnesses();
+      const connections = listConnections();
+      const statuses = await runtime.dockerManager.listStatuses(connections.map((conn) => conn.id));
       const sandboxes = await Promise.all(
-        Object.entries(statuses).map(async ([harness, status]) => {
-          const adapter = runtime.adapters.get(harness as Harness);
+        connections.map(async (conn) => {
+          const status = statuses[conn.id] ?? 'missing';
+          const adapter = runtime.adapters.get(conn.id);
           const models = status === 'running' && adapter
             ? await adapter.listModels().catch(() => [])
             : [];
           const authInfo = status === 'running'
-            ? await runtime.harnessAuth.checkStatus(harness as Harness).catch(() => null)
+            ? await runtime.harnessAuth.checkStatus(conn.kind, conn.id).catch(() => null)
             : null;
           return {
-            harness,
+            harness: conn.id,
+            kind: conn.kind,
+            name: conn.name,
+            isDefault: conn.isDefault,
+            egressDomains: conn.egressDomains,
+            usagePollMinutes: conn.usagePollMinutes,
             status,
             models,
-            added: added.includes(harness as Harness),
+            added: conn.added,
             authenticated: authInfo?.authenticated ?? false,
             authStatus: authInfo?.authStatus ?? (status === 'running' ? 'Login status unavailable' : 'Sandbox stopped'),
             usageLimits: authInfo?.usageLimits,
@@ -1724,36 +1755,108 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       );
       return c.json({ sandboxes });
     })
+    .post('/api/sandboxes/connections', rpcInput<{ json: { kind: Harness; name: string; egressDomains?: string[] } }>(), async (c) => {
+      const body = await c.req.json().catch(() => ({}));
+      const kind = body.kind;
+      if (!validHarness(kind)) return c.json({ error: 'Unknown harness kind' }, 400);
+      const name = String(body.name ?? '').trim();
+      if (!name) return c.json({ error: 'Connection name is required' }, 400);
+      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'custom';
+      let id = `${kind}-${slug}`;
+      let suffix = 2;
+      while (resolveConnection(id)) {
+        id = `${kind}-${slug}-${suffix++}`;
+      }
+      const egressDomains = Array.isArray(body.egressDomains)
+        ? body.egressDomains.map((d: unknown) => String(d).trim()).filter(Boolean)
+        : [];
+      const now = new Date().toISOString();
+      db.insert(schema.harnessConnections)
+        .values({
+          id,
+          kind,
+          name,
+          egressDomainsJson: JSON.stringify(egressDomains),
+          usagePollMinutes: 5,
+          added: true,
+          isDefault: false,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+      runtime.syncConnectionsFromDb();
+      return c.json({ connection: resolveConnection(id) }, 201);
+    })
+    .patch('/api/sandboxes/:harness', rpcInput<{ json: { name?: string; egressDomains?: string[]; usagePollMinutes?: number } }>(), async (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness connection' }, 404);
+      const body = await c.req.json().catch(() => ({}));
+      const updates: Partial<typeof schema.harnessConnections.$inferInsert> = {
+        updatedAt: new Date().toISOString(),
+      };
+      if (typeof body.name === 'string' && body.name.trim()) updates.name = body.name.trim();
+      if (Array.isArray(body.egressDomains)) {
+        updates.egressDomainsJson = JSON.stringify(
+          body.egressDomains.map((d: unknown) => String(d).trim()).filter(Boolean),
+        );
+      }
+      if (body.usagePollMinutes !== undefined) {
+        const mins = Number(body.usagePollMinutes);
+        if (!Number.isFinite(mins) || mins < 0 || mins > 1440) {
+          return c.json({ error: 'usagePollMinutes must be between 0 and 1440' }, 400);
+        }
+        updates.usagePollMinutes = mins;
+      }
+      db.update(schema.harnessConnections).set(updates).where(eq(schema.harnessConnections.id, conn.id)).run();
+      runtime.syncConnectionsFromDb();
+      return c.json({ connection: resolveConnection(conn.id) });
+    })
+    .delete('/api/sandboxes/:harness', async (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness connection' }, 404);
+      await runtime.dockerManager.stopInstance(conn.id).catch(() => {});
+      if (conn.isDefault) {
+        db.update(schema.harnessConnections)
+          .set({ added: false, updatedAt: new Date().toISOString() })
+          .where(eq(schema.harnessConnections.id, conn.id))
+          .run();
+      } else {
+        db.delete(schema.harnessConnections).where(eq(schema.harnessConnections.id, conn.id)).run();
+        runtime.adapters.delete(conn.id);
+      }
+      runtime.syncConnectionsFromDb();
+      return c.json({ deleted: true, id: conn.id });
+    })
     .post('/api/sandboxes/:harness/add', async (c) => {
-      const harness = c.req.param('harness');
-      if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
-      addHarness(harness);
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      addHarness(conn.id);
       return c.json({ added: true });
     })
     .post('/api/sandboxes/:harness/start', rpcInput<{ json: { agentId?: string } }>(), async (c) => {
-      const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
+      const conn = resolveConnection(c.req.param('harness')); if (!conn) return c.json({ error: 'Unknown harness' }, 400);
       const body = await c.req.json().catch(() => ({}));
-      const name = await runtime.dockerManager.startInstance(harness, String(body.agentId ?? 'default'), runtime.workspace);
-      addHarness(harness);
-      broadcast('sandbox:status', { harness, status: 'running' }); return c.json({ sandbox: { harness, status: 'running' as const, name } });
+      const name = await runtime.dockerManager.startInstance(conn.kind, String(body.agentId ?? 'default'), runtime.workspace, conn.id);
+      addHarness(conn.id);
+      broadcast('sandbox:status', { harness: conn.id, status: 'running' }); return c.json({ sandbox: { harness: conn.id, status: 'running' as const, name } });
     })
     .post('/api/sandboxes/:harness/stop', async (c) => {
-      const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
-      await runtime.dockerManager.stopInstance(harness); broadcast('sandbox:status', { harness, status: 'stopped' }); return c.json({ sandbox: { harness, status: 'stopped' as const } });
+      const conn = resolveConnection(c.req.param('harness')); if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      await runtime.dockerManager.stopInstance(conn.id); broadcast('sandbox:status', { harness: conn.id, status: 'stopped' }); return c.json({ sandbox: { harness: conn.id, status: 'stopped' as const } });
     })
     .post('/api/sandboxes/:harness/login', rpcInput<{ json: { apiKey?: string } }>(), async (c) => {
-      const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
-      const body = await c.req.json().catch(() => ({})); const result = await runtime.harnessAuth.login(harness, body.apiKey); addHarness(harness); return c.json({ harness, ...result });
+      const conn = resolveConnection(c.req.param('harness')); if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const body = await c.req.json().catch(() => ({})); const result = await runtime.harnessAuth.login(conn.kind, body.apiKey, conn.id); addHarness(conn.id); return c.json({ harness: conn.id, ...result });
     })
     .post('/api/sandboxes/:harness/login/start', async (c) => {
-      const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
-      const existing = interactiveLogins.get(harness);
+      const conn = resolveConnection(c.req.param('harness')); if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const existing = interactiveLogins.get(conn.id);
       if (existing) {
         try { existing.session.cancel(); } catch {}
-        interactiveLogins.delete(harness);
+        interactiveLogins.delete(conn.id);
       }
-      const containerName = `erneste-${harness}`;
-      const session = startInteractiveLogin(harness, containerName);
+      const containerName = `erneste-${conn.id}`;
+      const session = startInteractiveLogin(conn.kind, containerName);
       const entry: {
         session: HarnessLoginSession;
         output: string;
@@ -1768,17 +1871,17 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       session.onStdout((chunk) => { entry.output += chunk; extractUrl(entry.output); });
       session.onStderr((chunk) => { entry.output += chunk; extractUrl(entry.output); });
       session.exit.then((code) => { entry.done = true; entry.exitCode = code; }).catch(() => { entry.done = true; entry.exitCode = 1; });
-      interactiveLogins.set(harness, entry);
-      addHarness(harness);
+      interactiveLogins.set(conn.id, entry);
+      addHarness(conn.id);
       const deadline = Date.now() + 2500;
       while (!entry.done && !entry.url && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 100));
       }
-      return c.json({ harness, active: !entry.done, output: entry.output, url: entry.url, exitCode: entry.exitCode });
+      return c.json({ harness: conn.id, active: !entry.done, output: entry.output, url: entry.url, exitCode: entry.exitCode });
     })
     .post('/api/sandboxes/:harness/login/input', rpcInput<{ json: { input: string } }>(), async (c) => {
-      const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
-      const entry = interactiveLogins.get(harness);
+      const conn = resolveConnection(c.req.param('harness')); if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const entry = interactiveLogins.get(conn.id);
       if (!entry || entry.done) return c.json({ error: 'No active login session for this harness' }, 400);
       const body = await c.req.json().catch(() => ({}));
       const input = String(body.input ?? '').trim();
@@ -1788,23 +1891,23 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       while (!entry.done && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 150));
       }
-      if (entry.done) interactiveLogins.delete(harness);
-      return c.json({ harness, active: !entry.done, output: entry.output, url: entry.url, exitCode: entry.exitCode });
+      if (entry.done) interactiveLogins.delete(conn.id);
+      return c.json({ harness: conn.id, active: !entry.done, output: entry.output, url: entry.url, exitCode: entry.exitCode });
     })
     .post('/api/sandboxes/:harness/login/cancel', async (c) => {
-      const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
-      const entry = interactiveLogins.get(harness);
+      const conn = resolveConnection(c.req.param('harness')); if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const entry = interactiveLogins.get(conn.id);
       if (entry) {
         try { entry.session.cancel(); } catch {}
-        interactiveLogins.delete(harness);
+        interactiveLogins.delete(conn.id);
       }
-      return c.json({ harness, cancelled: true });
+      return c.json({ harness: conn.id, cancelled: true });
     })
     .post('/api/sandboxes/:harness/logout', async (c) => {
-      const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
-      const result = await runtime.harnessAuth.logout(harness);
-      if (harness === 'antigravity') runtime.harnessAuth.clearAntigravityUsageCache();
-      return c.json({ harness, ...result });
+      const conn = resolveConnection(c.req.param('harness')); if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const result = await runtime.harnessAuth.logout(conn.kind, conn.id);
+      if (conn.kind === 'antigravity') runtime.harnessAuth.clearAntigravityUsageCache(conn.id);
+      return c.json({ harness: conn.id, ...result });
     })
     .get('/api/sandboxes/antigravity/usage-settings', (c) => {
       return c.json({ pollIntervalMinutes: getAntigravityPollMinutes() });

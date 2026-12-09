@@ -260,6 +260,44 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   if (!pluginCols.some((c) => c.name === 'proxy_ref')) {
     sqlite.exec('ALTER TABLE plugins ADD COLUMN proxy_ref TEXT');
   }
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS harness_connections (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL,
+      egress_domains_json TEXT NOT NULL DEFAULT '[]',
+      usage_poll_minutes INTEGER NOT NULL DEFAULT 5,
+      added INTEGER NOT NULL DEFAULT 0,
+      is_default INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+  const existingConnCount = (sqlite.query('SELECT COUNT(*) as c FROM harness_connections').get() as { c: number }).c;
+  if (existingConnCount === 0) {
+    const addedRow = sqlite.query("SELECT value FROM app_settings WHERE key = 'added_harnesses'").get() as { value?: string } | null;
+    let addedList: string[] = [];
+    try {
+      const parsed = JSON.parse(addedRow?.value ?? '[]');
+      if (Array.isArray(parsed)) addedList = parsed.filter((x): x is string => typeof x === 'string');
+    } catch {}
+    const now = new Date().toISOString();
+    const defaults: Array<[string, string]> = [
+      ['codex', 'Codex'],
+      ['antigravity', 'Antigravity'],
+      ['claude', 'Claude Code'],
+      ['opencode', 'OpenCode'],
+      ['pi', 'Pi'],
+      ['fx', 'fx'],
+    ];
+    for (const [id, name] of defaults) {
+      sqlite
+        .query(
+          'INSERT OR IGNORE INTO harness_connections (id, kind, name, egress_domains_json, usage_poll_minutes, added, is_default, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run(id, id, name, '[]', 5, addedList.includes(id) ? 1 : 0, 1, now, now);
+    }
+  }
   const db = drizzle(sqlite, { schema });
   seedDefaults(db);
   return db;

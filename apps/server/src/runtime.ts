@@ -39,6 +39,7 @@ import {
   DockerHarnessManager,
   HarnessAuth,
   type CommandRunner,
+  type Harness,
 } from '@erneste/sandbox';
 import type { ErnesteDb } from './db';
 import * as schema from './db/schema';
@@ -388,13 +389,15 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     },
   });
 
-  const adapters =
-    options.adapters ??
-    createDefaultRegistry()
-      .register(
-        new AntigravityAdapter(
+  const harnessAuth = new HarnessAuth(options.runner);
+
+  function createAdapterForConnection(kind: Harness, connectionId: string) {
+    const container = `erneste-${connectionId}`;
+    switch (kind) {
+      case 'antigravity':
+        return new AntigravityAdapter(
           () =>
-            new DockerExecAcpTransport('erneste-antigravity', [
+            new DockerExecAcpTransport(container, [
               'env',
               'GODEBUG=http2client=0',
               'agy',
@@ -403,30 +406,66 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
               '--dangerously-skip-permissions',
             ]),
           '/home/agent',
-        ),
-      )
-      .register(
-        new CodexAdapter(
-          () => new DockerExecAcpTransport('erneste-codex', ['codex-acp']),
+        );
+      case 'codex':
+        return new CodexAdapter(
+          () => new DockerExecAcpTransport(container, ['codex-acp']),
           '/home/agent',
-        ),
-      )
-      .register(
-        new PiAdapter(
-          () => new DockerExecAcpTransport('erneste-pi', ['pi-acp', '--no-builtin-tools']),
+        );
+      case 'pi':
+        return new PiAdapter(
+          () => new DockerExecAcpTransport(container, ['pi-acp', '--no-builtin-tools']),
           '/home/agent',
-        ),
-      )
-      .register(
-        new ClaudeAdapter(
+        );
+      case 'claude':
+        return new ClaudeAdapter(
           () =>
-            new DockerExecAcpTransport('erneste-claude', [
+            new DockerExecAcpTransport(container, [
               'node',
               '/usr/local/bin/erneste-claude-bridge.mjs',
             ]),
           '/home/agent',
-        ),
-      );
+        );
+      default:
+        return null;
+    }
+  }
+
+  const adapters =
+    options.adapters ??
+    createDefaultRegistry()
+      .register(createAdapterForConnection('antigravity', 'antigravity')!, 'antigravity')
+      .register(createAdapterForConnection('codex', 'codex')!, 'codex')
+      .register(createAdapterForConnection('pi', 'pi')!, 'pi')
+      .register(createAdapterForConnection('claude', 'claude')!, 'claude');
+
+  function syncConnectionsFromDb() {
+    const conns = db.select().from(schema.harnessConnections).all();
+    const extraDomains: string[] = [];
+    for (const conn of conns) {
+      const kind = conn.kind as Harness;
+      if (!options.adapters) {
+        const existing = adapters.get(conn.id);
+        if (!existing) {
+          const created = createAdapterForConnection(kind, conn.id);
+          if (created) adapters.register(created, conn.id);
+        }
+      }
+      if (kind === 'antigravity') {
+        harnessAuth.setAntigravityPollIntervalMinutes(conn.usagePollMinutes ?? 5, conn.id);
+      }
+      try {
+        const parsed = JSON.parse(conn.egressDomainsJson || '[]');
+        if (Array.isArray(parsed)) {
+          for (const d of parsed) {
+            if (typeof d === 'string' && d.trim()) extraDomains.push(d.trim());
+          }
+        }
+      } catch {}
+    }
+    egressProxy.setAllowedDomains([...defaultEgressDomains, ...envEgressDomains, ...extraDomains]);
+  }
+  syncConnectionsFromDb();
 
   return {
     pluginHost,
@@ -439,13 +478,14 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
       activeMetaProfileId = id;
     },
     syncToolsFromDb,
+    syncConnectionsFromDb,
     resolveProxyTarget,
     getProxiedFetch,
     adapters,
     sandboxMcpUrl,
     sandboxMcpTokens: new Map<string, string>(),
     dockerManager,
-    harnessAuth: new HarnessAuth(options.runner),
+    harnessAuth,
     egressProxy,
     start: () => egressProxy.start(),
     stop: () => egressProxy.stop(),
