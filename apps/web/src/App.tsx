@@ -650,6 +650,8 @@ export default function App() {
       ) : <ChatWorkspace
         key={sessionId || `draft-${draftSession?.agentProfileId ?? ''}`}
         agent={agent}
+        agents={agents}
+        onSelectAgent={(profile) => createSession(profile)}
         session={session}
         routers={routers}
         routingState={routingStates[sessionId]}

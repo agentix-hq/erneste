@@ -44,7 +44,82 @@ export interface HarnessAuthInfo {
 }
 
 export class HarnessAuth {
+  private agyUsageCache: { fetchedAt: number; limits?: HarnessAuthInfo["usageLimits"] } | null = null;
+  private agyPollIntervalMs = 5 * 60 * 1000;
+
   constructor(private runner: CommandRunner = defaultRunner) {}
+
+  setAntigravityPollIntervalMinutes(minutes: number) {
+    this.agyPollIntervalMs = minutes <= 0 ? Number.POSITIVE_INFINITY : minutes * 60 * 1000;
+    this.agyUsageCache = null;
+  }
+
+  clearAntigravityUsageCache() {
+    this.agyUsageCache = null;
+  }
+
+  private async fetchAntigravityUsage(): Promise<HarnessAuthInfo["usageLimits"]> {
+    const now = Date.now();
+    if (this.agyUsageCache && now - this.agyUsageCache.fetchedAt < this.agyPollIntervalMs) {
+      return this.agyUsageCache.limits;
+    }
+    try {
+      const usageRes = await this.runner.run([
+        "docker",
+        "exec",
+        "-e",
+        "GODEBUG=http2client=0",
+        "erneste-antigravity",
+        "agy",
+        "usage",
+        "--json",
+      ]);
+      if (usageRes.exitCode === 0 && usageRes.stdout.trim()) {
+        const parsed = JSON.parse(usageRes.stdout) as {
+          command?: {
+            data?: {
+              groups?: Array<{
+                name?: string;
+                buckets?: Array<{
+                  name?: string;
+                  window?: string;
+                  remaining_fraction?: number;
+                  reset_time?: string;
+                }>;
+              }>;
+            };
+          };
+        };
+        const groups = parsed.command?.data?.groups ?? [];
+        const windows: NonNullable<HarnessAuthInfo["usageLimits"]>["windows"] = [];
+        for (const group of groups) {
+          const groupName = group.name || "Antigravity";
+          for (const bucket of group.buckets ?? []) {
+            if (typeof bucket.remaining_fraction !== "number") continue;
+            const windowLabel =
+              bucket.window === "weekly"
+                ? "Weekly"
+                : bucket.window === "5h"
+                  ? "5-hour"
+                  : bucket.name || "Limit";
+            windows.push({
+              label: `${groupName} · ${windowLabel}`,
+              usedPercent: Math.max(0, Math.min(100, Math.round((1 - bucket.remaining_fraction) * 100))),
+              resetsAt: bucket.reset_time,
+            });
+          }
+        }
+        const limits: HarnessAuthInfo["usageLimits"] | undefined = windows.length
+          ? { summary: "Antigravity Quota", windows }
+          : undefined;
+        this.agyUsageCache = { fetchedAt: now, limits };
+        return limits;
+      }
+    } catch {
+      // ignore usage fetch failures
+    }
+    return this.agyUsageCache?.limits;
+  }
 
   async checkStatus(harness: Harness): Promise<HarnessAuthInfo> {
     if (harness === "antigravity") {
@@ -61,11 +136,13 @@ export class HarnessAuth {
         res.exitCode === 0 &&
         output.length > 0 &&
         !/not logged in|unauthenticated|login required|sign in/i.test(output);
+      const usageLimits = authenticated ? await this.fetchAntigravityUsage() : undefined;
       return {
         authenticated,
         authStatus: authenticated
           ? "Logged in to Antigravity"
           : output || "Not logged in — run Sign in to authenticate with Google",
+        usageLimits,
       };
     }
     if (harness === "codex") {

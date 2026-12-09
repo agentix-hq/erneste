@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Brain, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Paperclip, Wrench } from 'lucide-react';
+import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Paperclip, Route } from 'lucide-react';
 import { ernesteApi, type Agent, type Approval, type Message, type RouterConfig, type Sandbox, type Session } from '../lib/api';
+import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from './ui/popover';
 import { ScrollArea } from './ui/scroll-area';
 import { ApprovalCard } from './ApprovalCard';
 import { ComposerPicker } from './ComposerPicker';
-import { Marker } from './ui/marker';
+import { Marker, MarkerContent, MarkerIcon } from './ui/marker';
 import { HatIcon } from './HatIcon';
 import { SessionActions } from './SessionActions';
 import { MarkdownRenderer as Markdown } from './MarkdownRenderer';
@@ -72,7 +73,7 @@ function WorkProcessBlock({
   if (trimmedThought) summaryParts.push('thought process');
 
   const headerLabel = working
-    ? `Working…${elapsedSeconds && elapsedSeconds > 0 ? ` ${formatDuration(elapsedSeconds)}` : ''}`
+    ? `Working${elapsedSeconds && elapsedSeconds > 0 ? ` (${formatDuration(elapsedSeconds)})` : '...'}`
     : elapsedSeconds && elapsedSeconds > 0
       ? `Worked for ${formatDuration(elapsedSeconds)}`
       : 'Worked';
@@ -80,34 +81,38 @@ function WorkProcessBlock({
   const thoughtPreview = trimmedThought.split('\n')[0]?.slice(0, 120) || 'Thinking';
 
   return (
-    <div className="mb-2">
+    <div className="mb-1.5">
       <button
         type="button"
         onClick={() => {
           userToggledRef.current = true;
           setExpanded((prev) => !prev);
         }}
-        className="inline-flex items-center gap-1.5 py-1 text-xs text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]"
+        className="group/marker inline-flex items-center py-0.5 text-left"
       >
-        {working && <Marker status="waiting" compact />}
-        <span>{headerLabel}</span>
-        {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <Marker
+          role={working ? 'status' : undefined}
+          className="transition-colors group-hover/marker:text-[var(--text)]"
+        >
+          <MarkerContent className={working ? 'shimmer font-medium' : undefined}>
+            {headerLabel}
+          </MarkerContent>
+          <MarkerIcon>
+            {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          </MarkerIcon>
+        </Marker>
       </button>
-      {expanded && (
-        <div className="mt-1.5 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--side)] text-xs">
-          <div className="flex items-center gap-2 border-b border-[var(--border)] px-3 py-2 text-[var(--muted-foreground)]">
-            <Wrench size={13} />
-            <span>{summaryParts.join(' · ')}</span>
-          </div>
-          <div className="divide-y divide-[var(--border)]">
+      <div className="work-process-collapse" data-open={expanded ? 'true' : 'false'}>
+        <div>
+          <div className="mt-1 space-y-0.5 pb-1 text-sm">
             {trimmedThought && (
               <details className="tool-activity-item">
-                <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[var(--text)]">
-                  <Brain size={13} className="shrink-0" />
+                <summary className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]">
+                  <Brain size={13} className="shrink-0 opacity-75" />
                   <span className="truncate">{thoughtPreview}</span>
-                  <ChevronRight size={13} className="ml-auto shrink-0" />
+                  <ChevronRight size={12} className="ml-auto shrink-0 opacity-60" />
                 </summary>
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap border-t border-[var(--border)] bg-[var(--bg)] p-3 text-xs text-[var(--muted-foreground)]">
+                <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap border-l border-[var(--border)] pl-3 text-xs text-[var(--muted-foreground)]">
                   {trimmedThought}
                 </pre>
               </details>
@@ -124,12 +129,12 @@ function WorkProcessBlock({
                     : CircleDashed;
               return (
                 <details className="tool-activity-item" key={String(data.toolCallId || index)}>
-                  <summary className="flex cursor-pointer items-center gap-2 px-3 py-2 text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[var(--text)]">
+                  <summary className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]">
                     <StatusIcon size={13} className={`tool-status shrink-0 ${status}`} />
                     <span className="truncate">{name}</span>
-                    <ChevronRight size={13} className="ml-auto shrink-0" />
+                    <ChevronRight size={12} className="ml-auto shrink-0 opacity-60" />
                   </summary>
-                  <pre className="max-h-64 overflow-auto whitespace-pre-wrap border-t border-[var(--border)] bg-[var(--bg)] p-3 text-xs text-[var(--muted-foreground)]">
+                  <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap border-l border-[var(--border)] pl-3 text-xs text-[var(--muted-foreground)]">
                     {typeof call === 'string' ? call : JSON.stringify(call, null, 2)}
                   </pre>
                 </details>
@@ -137,7 +142,7 @@ function WorkProcessBlock({
             })}
           </div>
         </div>
-      )}
+      </div>
     </div>
   );
 }
@@ -167,25 +172,23 @@ function RoutingMarker({ routing, hasResponse }: { routing: RoutingStatus; hasRe
   );
 }
 function WaitingMarker({ sending, startingSandbox }: { sending: boolean; startingSandbox?: boolean }) {
+  const label = startingSandbox
+    ? 'Starting agent sandbox...'
+    : sending
+      ? 'Sending...'
+      : 'Waiting for output...';
   return (
-    <div className="tool-activity">
-      <div className="tool-activity-item">
-        <div className="flex items-center gap-2 py-1 text-sm text-[var(--muted-foreground)]">
-          <Marker status="waiting" compact />
-          <span>
-            {startingSandbox
-              ? 'Starting agent sandbox...'
-              : sending
-                ? 'Sending...'
-                : 'Waiting for output...'}
-          </span>
-        </div>
-      </div>
+    <div className="py-1">
+      <Marker role="status">
+        <MarkerContent className="shimmer font-medium">{label}</MarkerContent>
+      </Marker>
     </div>
   );
 }
 export function ChatWorkspace({
   agent,
+  agents = [],
+  onSelectAgent,
   session,
   messages,
   approvals,
@@ -203,6 +206,8 @@ export function ChatWorkspace({
   onDeleteSession,
 }: {
   agent?: Agent;
+  agents?: Agent[];
+  onSelectAgent?: (agent: Agent) => void;
   session?: Session;
   messages: Message[];
   approvals: Approval[];
@@ -221,6 +226,7 @@ export function ChatWorkspace({
 }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [attachments, setAttachments] = useState<Array<{ id: string; name: string }>>([]);
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -341,17 +347,130 @@ export function ChatWorkspace({
       {isNewChat ? (
         <section className="new-chat-view">
           <div className="new-chat-content">
-            <div className="new-chat-agent">
-              <HatIcon
-                size={32}
-                color={agent?.hatColor}
-                glyph={agent?.hatGlyph}
-              />
-              <h1>{agent?.name || 'Erneste'}</h1>
-            </div>
-            {agent?.description && (
-              <p className="new-chat-description">{agent.description}</p>
-            )}
+            {(() => {
+              const routerList = routers ?? [];
+              const activeRouter = session?.routerId ? routerList.find((r) => r.id === session.routerId) : undefined;
+              const enabledRouters = routerList.filter((r) => r.enabled);
+              const totalChoices = agents.length + enabledRouters.length;
+              return (
+                <>
+                  <Popover open={agentPickerOpen} onOpenChange={setAgentPickerOpen}>
+                    <PopoverTrigger asChild>
+                      <button
+                        type="button"
+                        className="new-chat-agent group mx-auto cursor-pointer rounded-lg px-2 py-1 transition-colors hover:bg-[var(--card)]"
+                        title="Switch agent or router"
+                      >
+                        {activeRouter ? (
+                          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--card)] text-[var(--accent)]">
+                            <Route size={20} />
+                          </span>
+                        ) : (
+                          <HatIcon
+                            size={32}
+                            color={agent?.hatColor}
+                            glyph={agent?.hatGlyph}
+                          />
+                        )}
+                        <h1>{activeRouter ? activeRouter.name : (agent?.name || 'Erneste')}</h1>
+                        {totalChoices > 1 && (
+                          <ChevronDown
+                            size={18}
+                            className={
+                              'text-[var(--muted-foreground)] transition-opacity group-hover:text-[var(--text)] ' +
+                              (agentPickerOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')
+                            }
+                          />
+                        )}
+                      </button>
+                    </PopoverTrigger>
+                    {totalChoices > 0 && (
+                      <PopoverPortal>
+                        <PopoverContent
+                          align="center"
+                          sideOffset={8}
+                          className="w-72 max-h-80 overflow-y-auto p-1.5"
+                        >
+                          {enabledRouters.length > 0 && (
+                            <>
+                              <div className="px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground)]">
+                                Routers
+                              </div>
+                              {enabledRouters.map((rt) => {
+                                const active = activeRouter?.id === rt.id;
+                                return (
+                                  <button
+                                    key={rt.id}
+                                    type="button"
+                                    onClick={() => {
+                                      onChange({ routerId: rt.id });
+                                      setAgentPickerOpen(false);
+                                    }}
+                                    className={
+                                      'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-[var(--card)] ' +
+                                      (active ? 'bg-[var(--card)] text-[var(--text)]' : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
+                                    }
+                                  >
+                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[var(--card)] text-[var(--accent)]">
+                                      <Route size={13} />
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="truncate font-medium text-[var(--text)]">{rt.name}</div>
+                                      {rt.description && (
+                                        <div className="truncate text-xs text-[var(--muted-foreground)]">{rt.description}</div>
+                                      )}
+                                    </div>
+                                    {active && <Check size={14} className="shrink-0 text-[var(--accent)]" />}
+                                  </button>
+                                );
+                              })}
+                            </>
+                          )}
+                          {agents.length > 0 && (
+                            <>
+                              <div className="px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground)]">
+                                Agents
+                              </div>
+                              {agents.map((item) => {
+                                const active = !activeRouter && item.id === agent?.id;
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    onClick={() => {
+                                      onSelectAgent?.(item);
+                                      setAgentPickerOpen(false);
+                                    }}
+                                    className={
+                                      'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-[var(--card)] ' +
+                                      (active ? 'bg-[var(--card)] text-[var(--text)]' : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
+                                    }
+                                  >
+                                    <HatIcon size={20} color={item.hatColor} glyph={item.hatGlyph} />
+                                    <div className="min-w-0 flex-1">
+                                      <div className="truncate font-medium text-[var(--text)]">{item.name}</div>
+                                      {item.description && (
+                                        <div className="truncate text-xs text-[var(--muted-foreground)]">{item.description}</div>
+                                      )}
+                                    </div>
+                                    {active && <Check size={14} className="shrink-0 text-[var(--accent)]" />}
+                                  </button>
+                                );
+                              })}
+                            </>
+                          )}
+                        </PopoverContent>
+                      </PopoverPortal>
+                    )}
+                  </Popover>
+                  {(activeRouter?.description || (!activeRouter && agent?.description)) && (
+                    <p className="new-chat-description">
+                      {activeRouter ? activeRouter.description : agent?.description}
+                    </p>
+                  )}
+                </>
+              );
+            })()}
             {composer}
           </div>
         </section>

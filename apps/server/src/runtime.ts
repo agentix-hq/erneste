@@ -306,12 +306,18 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
         case 'searxng':
           activeProviders.push(new SearxngProvider(provider.endpoint, fetcher));
           break;
-        case 'firecrawl':
-          activeProviders.push(new FirecrawlMcpProvider(new RemoteMcpClient(provider.endpoint, headers, undefined, fetcher)));
+        case 'firecrawl': {
+          const ep = provider.endpoint.replace(/\/+$/, '');
+          const url = ep === 'https://mcp.firecrawl.dev' ? 'https://mcp.firecrawl.dev/v2/mcp' : provider.endpoint;
+          activeProviders.push(new FirecrawlMcpProvider(new RemoteMcpClient(url, headers, undefined, fetcher)));
           break;
-        case 'exa':
-          activeProviders.push(new ExaMcpProvider(new RemoteMcpClient(provider.endpoint, headers, undefined, fetcher)));
+        }
+        case 'exa': {
+          const ep = provider.endpoint.replace(/\/+$/, '');
+          const url = ep === 'https://mcp.exa.ai' ? 'https://mcp.exa.ai/mcp' : provider.endpoint;
+          activeProviders.push(new ExaMcpProvider(new RemoteMcpClient(url, headers, undefined, fetcher)));
           break;
+        }
       }
     }
     searchProviders.splice(0, searchProviders.length, ...activeProviders);

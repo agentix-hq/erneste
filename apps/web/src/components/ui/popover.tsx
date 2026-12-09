@@ -26,6 +26,7 @@ export const PopoverContent = React.forwardRef<
 >(({ className, style, ...props }, ref) => (
   <Primitive.Content
     ref={ref}
+    data-slot="popover-content"
     style={{ ...style, zIndex: 1000 }}
     className={cn(
       'z-[1200] rounded-lg border border-[var(--border)] bg-[var(--side)] text-[var(--text)] shadow-lg',

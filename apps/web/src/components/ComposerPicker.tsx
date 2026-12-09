@@ -6,7 +6,8 @@ import {
   PopoverPortal,
   PopoverTrigger,
 } from './ui/popover';
-import { ChevronDown, Route } from 'lucide-react';
+import { ChevronDown, Route, Star } from 'lucide-react';
+import { isModelFavorite, isModelHidden, sortModelsForHarness, useModelPrefs } from '../lib/model-prefs';
 
 const harnesses = [
   { id: 'antigravity', label: 'agy' },
@@ -30,6 +31,8 @@ export function ComposerPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [showingFavorites, setShowingFavorites] = useState(false);
+  const { prefs: modelPrefs, toggleFavorite } = useModelPrefs();
   const enabledRouters = routers.filter((r) => r.enabled);
   const activeRouter = !profileMode && session.routerId
     ? enabledRouters.find((r) => r.id === session.routerId)
@@ -38,9 +41,11 @@ export function ComposerPicker({
   const sandbox = isDefaultProfile
     ? undefined
     : sandboxes.find((s) => s.harness === session.harness);
-  const models = (sandbox?.models ?? []).map((model) =>
-    typeof model === 'string' ? { id: model, name: model } : model,
-  );
+  const models = isDefaultProfile
+    ? []
+    : sortModelsForHarness(session.harness, sandbox?.models ?? [], modelPrefs).filter(
+        (m) => !isModelHidden(modelPrefs, session.harness, m.id),
+      );
   const modelName = isDefaultProfile
     ? 'Default'
     : models.find((model) => model.id === session.model)?.name || session.model;
@@ -52,8 +57,20 @@ export function ComposerPicker({
   const enabledHarnesses = harnesses.filter(
     (harness) => sandboxes.find((item) => item.harness === harness.id)?.added,
   );
+  const favoriteModels = enabledHarnesses.flatMap((h) => {
+    const sb = sandboxes.find((item) => item.harness === h.id);
+    const sorted = sortModelsForHarness(h.id, sb?.models ?? [], modelPrefs);
+    return sorted
+      .filter((m) => isModelFavorite(modelPrefs, h.id, m.id) && !isModelHidden(modelPrefs, h.id, m.id))
+      .map((m) => ({ harnessId: h.id, harnessLabel: h.label, model: m }));
+  });
   const filteredModels = models.filter((model) =>
     `${model.name ?? ''} ${model.id}`
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
+  );
+  const filteredFavorites = favoriteModels.filter((entry) =>
+    `${entry.model.name ?? ''} ${entry.model.id} ${entry.harnessLabel}`
       .toLowerCase()
       .includes(query.trim().toLowerCase()),
   );
@@ -123,38 +140,61 @@ export function ComposerPicker({
                   })}
                 </div>
               )}
+              {favoriteModels.length > 0 && (
+                <div className="mb-1 border-b border-[var(--border)] pb-1">
+                  <button
+                    type="button"
+                    aria-pressed={showingFavorites}
+                    onClick={() => {
+                      setShowingFavorites(true);
+                      setQuery('');
+                    }}
+                    className={`flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-xs ${showingFavorites ? 'bg-[#d9622b]/15 text-[#ec956c]' : 'text-[var(--muted)] hover:bg-[var(--card)]'}`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Star size={11} className="shrink-0 text-[var(--accent)]" fill="currentColor" />
+                      <span>Favorites</span>
+                    </span>
+                    <span className="text-[10px] opacity-70">{favoriteModels.length}</span>
+                  </button>
+                </div>
+              )}
               <div className="px-2 py-2 text-[10px] font-medium uppercase tracking-wide text-[#8e8980]">
                 {profileMode ? 'Runtime' : 'Sandboxes'}
               </div>
               {profileMode && (
                 <button
                   type="button"
-                  aria-pressed={isDefaultProfile}
+                  aria-pressed={!showingFavorites && isDefaultProfile}
                   onClick={() => {
+                    setShowingFavorites(false);
                     onChange({ harness: 'default', model: 'default' });
                     setQuery('');
                   }}
-                  className={`mb-1 flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-xs ${isDefaultProfile ? 'bg-[#d9622b]/15 text-[#ec956c]' : 'text-[var(--muted)] hover:bg-[var(--card)]'}`}
+                  className={`mb-1 flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-xs ${!showingFavorites && isDefaultProfile ? 'bg-[#d9622b]/15 text-[#ec956c]' : 'text-[var(--muted)] hover:bg-[var(--card)]'}`}
                 >
                   <span>Default</span>
                 </button>
               )}
               {enabledHarnesses.length ? enabledHarnesses.map((harness) => {
-                const active = harness.id === session.harness;
+                const active = !showingFavorites && harness.id === session.harness;
                 return (
                   <button
                     type="button"
                     key={harness.id}
                     aria-pressed={active}
                     onClick={() => {
-                      if (active) return;
-                      const model = sandboxes.find(
-                        (item) => item.harness === harness.id,
-                      )?.models[0];
+                      setShowingFavorites(false);
+                      if (harness.id === session.harness) return;
+                      const sorted = sortModelsForHarness(
+                        harness.id,
+                        sandboxes.find((item) => item.harness === harness.id)?.models ?? [],
+                        modelPrefs,
+                      );
+                      const first = sorted[0];
                       onChange({
                         harness: harness.id,
-                        model:
-                          typeof model === 'string' ? model : (model?.id ?? ''),
+                        model: first?.id ?? '',
                         routerId: null,
                       });
                       setQuery('');
@@ -170,7 +210,60 @@ export function ComposerPicker({
               )}
             </div>
             <div className="min-w-0 flex-1 border-r border-[var(--border)] p-3">
-              {isDefaultProfile ? (
+              {showingFavorites ? (
+                <>
+                  <input
+                    aria-label="Search favorite models"
+                    className="mb-2 w-full rounded-md border border-[#393630] bg-[var(--card)] px-3 py-2 text-xs text-[var(--text)] outline-none placeholder:text-[#77736c] focus:border-[#d9622b]"
+                    placeholder="Search favorite models across all harnesses..."
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                  />
+                  <div className="max-h-64 overflow-y-auto">
+                    {!filteredFavorites.length && (
+                      <p className="px-3 py-2 text-xs text-[var(--muted)]">
+                        No favorite models found
+                      </p>
+                    )}
+                    {filteredFavorites.map((entry) => {
+                      const isSelected = session.harness === entry.harnessId && session.model === entry.model.id;
+                      return (
+                        <div
+                          key={`${entry.harnessId}::${entry.model.id}`}
+                          className="group/row flex items-center gap-1 rounded-md hover:bg-[var(--card)]"
+                        >
+                          <button
+                            type="button"
+                            aria-pressed={isSelected}
+                            onClick={() => {
+                              onChange({ harness: entry.harnessId, model: entry.model.id, routerId: null });
+                              setOpen(false);
+                            }}
+                            className={`flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-xs ${isSelected ? 'text-[#ed9871]' : 'text-[var(--text)]'}`}
+                          >
+                            <span className="min-w-0 flex-1 truncate">{entry.model.name || entry.model.id}</span>
+                            <span className="shrink-0 rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] text-[var(--muted-foreground)]">
+                              {entry.harnessLabel}
+                            </span>
+                            {isSelected && <span aria-label="Selected">✓</span>}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Remove from favorites"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleFavorite(entry.harnessId, entry.model.id);
+                            }}
+                            className="mr-1.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--accent)]"
+                          >
+                            <Star size={12} fill="currentColor" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : isDefaultProfile ? (
                 <div className="flex h-full min-h-[220px] flex-col items-center justify-center px-4 text-center">
                   <p className="text-sm font-medium text-[var(--text)]">Default</p>
                   <p className="mt-1 text-xs text-[var(--muted-foreground)]">
@@ -192,25 +285,48 @@ export function ComposerPicker({
                         No models found
                       </p>
                     )}
-                    {filteredModels.map((model, index) => (
-                      <button
-                        type="button"
-                        key={model.id}
-                        aria-pressed={session.model === model.id}
-                        onClick={() => onChange({ model: model.id })}
-                        className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs hover:bg-[var(--card)] ${session.model === model.id ? 'text-[#ed9871]' : 'text-[var(--text)]'}`}
-                      >
-                        <span className="min-w-0 flex-1 truncate">
-                          {model.name || model.id}
-                        </span>
-                        {session.model === model.id && (
-                          <span aria-label="Selected">✓</span>
-                        )}
-                        {index < 5 && (
-                          <span className="text-[#77736c]">⌘{index + 1}</span>
-                        )}
-                      </button>
-                    ))}
+                    {filteredModels.map((model, index) => {
+                      const fav = isModelFavorite(modelPrefs, session.harness, model.id);
+                      return (
+                        <div
+                          key={model.id}
+                          className="group/row flex items-center gap-1 rounded-md hover:bg-[var(--card)]"
+                        >
+                          <button
+                            type="button"
+                            aria-pressed={session.model === model.id}
+                            onClick={() => onChange({ model: model.id })}
+                            className={`flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-xs ${session.model === model.id ? 'text-[#ed9871]' : 'text-[var(--text)]'}`}
+                          >
+                            <span className="min-w-0 flex-1 truncate">
+                              {model.name || model.id}
+                            </span>
+                            {session.model === model.id && (
+                              <span aria-label="Selected">✓</span>
+                            )}
+                            {index < 5 && (
+                              <span className="text-[#77736c]">⌘{index + 1}</span>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={fav ? 'Remove from favorites' : 'Add to favorites'}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleFavorite(session.harness, model.id);
+                            }}
+                            className={
+                              'mr-1.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded transition-opacity ' +
+                              (fav
+                                ? 'text-[var(--accent)] opacity-100'
+                                : 'text-[var(--muted-foreground)] opacity-0 group-hover/row:opacity-100 hover:text-[var(--text)]')
+                            }
+                          >
+                            <Star size={12} fill={fav ? 'currentColor' : 'none'} />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 </>
               )}

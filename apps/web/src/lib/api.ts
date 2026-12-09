@@ -334,6 +334,10 @@ export const ernesteApi = {
       readSuccess(rpc.api.sandboxes[':harness'].login.cancel.$post({ param: { harness } })),
     logout: (harness: HarnessType) =>
       readSuccess(rpc.api.sandboxes[':harness'].logout.$post({ param: { harness } })),
+    getAntigravityUsageSettings: () =>
+      readSuccess(rpc.api.sandboxes.antigravity['usage-settings'].$get()),
+    updateAntigravityUsageSettings: (pollIntervalMinutes: number) =>
+      readSuccess(rpc.api.sandboxes.antigravity['usage-settings'].$patch({ json: { pollIntervalMinutes } })),
     addFxProvider: (json: { name: string; baseUrl: string; apiKey?: string }) =>
       readSuccess(rpc.api.sandboxes.fx.providers.$post({ json })),
   },
