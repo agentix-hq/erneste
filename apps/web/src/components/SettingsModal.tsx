@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal } from 'lucide-react';
+import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff } from 'lucide-react';
+import { isModelFavorite, isModelHidden, sortModelsForHarness, useModelPrefs } from '../lib/model-prefs';
 import {
   ernesteApi,
   rpc,
@@ -172,6 +173,27 @@ export function SettingsModal({
     [loginOutput, setLoginOutput] = useState<Record<string, string>>({});
   const [interactiveLogin, setInteractiveLogin] = useState<Record<string, { active: boolean; output: string; url?: string }>>({});
   const [loginCodeInput, setLoginCodeInput] = useState('');
+  const [agyPollMinutes, setAgyPollMinutes] = useState<number>(5);
+  const { prefs: modelPrefs, toggleFavorite: toggleModelFav, toggleHidden: toggleModelHidden, setOrder: setHarnessModelOrder } = useModelPrefs();
+  const [draggedModelId, setDraggedModelId] = useState<string | null>(null);
+  const [sandboxActionState, setSandboxActionState] = useState<Record<string, 'starting' | 'failed'>>({});
+  const [creatingToken, setCreatingToken] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    ernesteApi.sandboxes
+      .getAntigravityUsageSettings()
+      .then((res) => setAgyPollMinutes(res.pollIntervalMinutes))
+      .catch(() => {});
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || selectedHarness !== 'antigravity' || agyPollMinutes <= 0) return;
+    const timer = setInterval(() => {
+      void onRefresh();
+    }, agyPollMinutes * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [open, selectedHarness, agyPollMinutes, onRefresh]);
   const [registries, setRegistries] = useState<
     Array<{ id: string; name: string; source: string; pluginCount: number }>
   >([]);
@@ -617,7 +639,23 @@ export function SettingsModal({
                     });
                   }}><span>Delete account</span><span aria-hidden="true">›</span></button>
                 </div>
-                <h3>External MCP Gateway Bearer Tokens</h3>
+                <div className="mt-6 mb-2 flex items-center justify-between gap-2">
+                  <h3 className="!m-0">External MCP Gateway Bearer Tokens</h3>
+                  <button
+                    type="button"
+                    aria-label="Create bearer token"
+                    title="Create bearer token"
+                    onClick={() => setCreatingToken((open) => !open)}
+                    className="!m-0 inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--card)] !p-0 text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]"
+                  >
+                    <Plus size={15} />
+                  </button>
+                </div>
+                {tokens.length === 0 && !creatingToken && (
+                  <p className="py-4 text-center text-xs text-[var(--muted-foreground)]">
+                    No tokens created. Create one to get started.
+                  </p>
+                )}
                 {tokens.map((t) => (
                   <div className="settingrow" key={t.id}>
                     <span>
@@ -639,38 +677,52 @@ export function SettingsModal({
                     </Button>
                   </div>
                 ))}
-                <Input
-                  aria-label="Token label"
-                  placeholder="Token label"
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                />
-                <select
-                  aria-label="Agent profile"
-                  value={agentId}
-                  onChange={(e) => setAgentId(e.target.value)}
-                >
-                  <option value="">Select an Agent Profile</option>
-                  {agents.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-                <Button
-                  disabled={!agentId || !label.trim()}
-                  onClick={() =>
-                    void run(async () => {
-                      const r = await ernesteApi.bearerTokens.create({
-                        agentProfileId: agentId,
-                        label,
-                      });
-                      setSecret(r.secret);
-                    })
-                  }
-                >
-                  Create token
-                </Button>
+                {creatingToken && (
+                  <div className="mt-2 space-y-2 rounded-lg border border-[var(--border)] bg-[var(--card)] p-3">
+                    <Input
+                      aria-label="Token label"
+                      placeholder="Token label"
+                      value={label}
+                      onChange={(e) => setLabel(e.target.value)}
+                    />
+                    <select
+                      aria-label="Agent profile"
+                      value={agentId}
+                      onChange={(e) => setAgentId(e.target.value)}
+                    >
+                      <option value="">Select an Agent Profile</option>
+                      {agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        variant="secondary"
+                        onClick={() => setCreatingToken(false)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        disabled={!agentId || !label.trim()}
+                        onClick={() =>
+                          void run(async () => {
+                            const r = await ernesteApi.bearerTokens.create({
+                              agentProfileId: agentId,
+                              label,
+                            });
+                            setSecret(r.secret);
+                            setLabel('');
+                            setCreatingToken(false);
+                          })
+                        }
+                      >
+                        Create token
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 {secret && (
                   <div>
                     <p>Copy this token now; it will not be shown again.</p>
@@ -1170,18 +1222,78 @@ export function SettingsModal({
                       <>
                         <h3>{{ codex: 'Codex', pi: 'Pi', opencode: 'OpenCode', antigravity: 'Antigravity', fx: 'fx' }[selectedHarness]}</h3>
                         <div className="harness-detail-section">
-                          <h4>Status</h4>
-                          <p>{sandboxes.find((item) => item.harness === selectedHarness)?.status === 'running' ? 'Sandbox running' : 'Sandbox stopped'}</p>
-                          <p>{sandboxes.find((item) => item.harness === selectedHarness)?.authStatus || 'Login status unavailable'}</p>
-                    </div>
-                    <div className="harness-detail-section">
-                      <h4>Sandbox</h4>
-                      <p>Start or stop the sandbox for this harness.</p>
-                      <div className="harness-actions">
-                        <Button variant="secondary" disabled={sandboxes.find((item) => item.harness === selectedHarness)?.status === 'running'} onClick={() => void run(() => ernesteApi.sandboxes.start(selectedHarness))}>Start</Button>
-                        <Button variant="secondary" disabled={sandboxes.find((item) => item.harness === selectedHarness)?.status !== 'running'} onClick={() => void run(() => ernesteApi.sandboxes.stop(selectedHarness))}>Stop</Button>
-                      </div>
-                    </div>
+                          {(() => {
+                            const sb = sandboxes.find((item) => item.harness === selectedHarness);
+                            const actionState = sandboxActionState[selectedHarness];
+                            const statusLabel =
+                              actionState === 'starting'
+                                ? 'Starting'
+                                : actionState === 'failed'
+                                  ? 'Failed'
+                                  : sb?.status === 'running'
+                                    ? 'Running'
+                                    : 'Stopped';
+                            const dotColor =
+                              statusLabel === 'Running'
+                                ? 'bg-emerald-500'
+                                : statusLabel === 'Starting'
+                                  ? 'bg-amber-500 animate-pulse'
+                                  : statusLabel === 'Failed'
+                                    ? 'bg-red-500'
+                                    : 'bg-[var(--muted-foreground)]';
+                            return (
+                              <>
+                                <div className="mb-3 flex items-center justify-between gap-2">
+                                  <h4 className="!m-0">Sandbox Status</h4>
+                                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text)]">
+                                    <span className={`inline-block size-2 rounded-full ${dotColor}`} aria-hidden="true" />
+                                    {statusLabel}
+                                  </span>
+                                </div>
+                                <div className="harness-actions">
+                                  <Button
+                                    variant="secondary"
+                                    disabled={sb?.status === 'running' || actionState === 'starting'}
+                                    onClick={() =>
+                                      void run(async () => {
+                                        setSandboxActionState((cur) => ({ ...cur, [selectedHarness]: 'starting' }));
+                                        try {
+                                          await ernesteApi.sandboxes.start(selectedHarness);
+                                          setSandboxActionState((cur) => {
+                                            const next = { ...cur };
+                                            delete next[selectedHarness];
+                                            return next;
+                                          });
+                                        } catch (err) {
+                                          setSandboxActionState((cur) => ({ ...cur, [selectedHarness]: 'failed' }));
+                                          throw err;
+                                        }
+                                      })
+                                    }
+                                  >
+                                    Start
+                                  </Button>
+                                  <Button
+                                    variant="secondary"
+                                    disabled={sb?.status !== 'running'}
+                                    onClick={() =>
+                                      void run(async () => {
+                                        await ernesteApi.sandboxes.stop(selectedHarness);
+                                        setSandboxActionState((cur) => {
+                                          const next = { ...cur };
+                                          delete next[selectedHarness];
+                                          return next;
+                                        });
+                                      })
+                                    }
+                                  >
+                                    Stop
+                                  </Button>
+                                </div>
+                              </>
+                            );
+                          })()}
+                        </div>
                     <div className="harness-detail-section">
                       <h4>Authentication</h4>
                       {(() => {
@@ -1220,6 +1332,29 @@ export function SettingsModal({
                                     </div>
                                   </div>
                                 ))}
+                              </div>
+                            )}
+                            {selectedHarness === 'antigravity' && (
+                              <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+                                <span className="text-[var(--muted-foreground)]">Usage polling rate</span>
+                                <select
+                                  value={String(agyPollMinutes)}
+                                  onChange={(e) => {
+                                    const mins = Number(e.target.value);
+                                    setAgyPollMinutes(mins);
+                                    void run(async () => {
+                                      await ernesteApi.sandboxes.updateAntigravityUsageSettings(mins);
+                                    });
+                                  }}
+                                  className="!m-0 h-auto w-auto rounded-md border border-[var(--border)] bg-[var(--card)] !px-2.5 !py-1.5 !pr-7 text-xs leading-normal text-[var(--text)]"
+                                >
+                                  <option value="1">Every 1 min</option>
+                                  <option value="5">Every 5 min (Default)</option>
+                                  <option value="15">Every 15 min</option>
+                                  <option value="30">Every 30 min</option>
+                                  <option value="60">Every 60 min</option>
+                                  <option value="0">Manual only</option>
+                                </select>
                               </div>
                             )}
                             {authed ? (
@@ -1321,26 +1456,92 @@ export function SettingsModal({
                       {loginOutput[selectedHarness] && <pre>{loginOutput[selectedHarness]}</pre>}
                     </div>
                     <div className="harness-detail-section">
-                      <h4>Models</h4>
-                      <p>Auto-discovered models available in this harness.</p>
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <h4 className="!m-0">Models</h4>
+                        <button
+                          type="button"
+                          className="harness-refresh !m-0 text-xs"
+                          onClick={onRefresh}
+                        >
+                          Rerun discovery
+                        </button>
+                      </div>
                       {(() => {
-                        const models = sandboxes.find((item) => item.harness === selectedHarness)?.models ?? [];
-                        if (!models.length) {
+                        const rawModels = sandboxes.find((item) => item.harness === selectedHarness)?.models ?? [];
+                        if (!rawModels.length) {
                           return <p className="text-xs text-[var(--muted-foreground)]">No models discovered yet. Start the sandbox and click Refresh.</p>;
                         }
+                        const sortedModels = sortModelsForHarness(selectedHarness, rawModels, modelPrefs);
                         return (
-                          <div className="mt-2 flex flex-wrap gap-1.5">
-                            {models.map((model) => {
-                              const id = typeof model === 'string' ? model : model.id;
-                              const name = typeof model === 'string' ? model : (model.name || model.id);
+                          <div className="mt-2 divide-y divide-[var(--border)] overflow-hidden rounded-md border border-[var(--border)] bg-[var(--card)]">
+                            {sortedModels.map((model) => {
+                              const fav = isModelFavorite(modelPrefs, selectedHarness, model.id);
+                              const hidden = isModelHidden(modelPrefs, selectedHarness, model.id);
                               return (
-                                <span
-                                  key={id}
-                                  className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-xs font-medium"
-                                  title={id}
+                                <div
+                                  key={model.id}
+                                  draggable
+                                  onDragStart={(e) => {
+                                    setDraggedModelId(model.id);
+                                    e.dataTransfer.effectAllowed = 'move';
+                                  }}
+                                  onDragOver={(e) => {
+                                    e.preventDefault();
+                                    e.dataTransfer.dropEffect = 'move';
+                                  }}
+                                  onDrop={(e) => {
+                                    e.preventDefault();
+                                    if (!draggedModelId || draggedModelId === model.id) return;
+                                    const ids = sortedModels.map((m) => m.id);
+                                    const fromIdx = ids.indexOf(draggedModelId);
+                                    const toIdx = ids.indexOf(model.id);
+                                    if (fromIdx === -1 || toIdx === -1) return;
+                                    ids.splice(fromIdx, 1);
+                                    ids.splice(toIdx, 0, draggedModelId);
+                                    setHarnessModelOrder(selectedHarness, ids);
+                                    setDraggedModelId(null);
+                                  }}
+                                  onDragEnd={() => setDraggedModelId(null)}
+                                  className={
+                                    'flex items-center gap-2.5 px-2.5 py-2 text-xs transition-colors hover:bg-[var(--side)] ' +
+                                    (draggedModelId === model.id ? 'opacity-50' : '')
+                                  }
                                 >
-                                  {name}
-                                </span>
+                                  <GripVertical
+                                    size={14}
+                                    className="shrink-0 cursor-grab text-[var(--muted-foreground)] active:cursor-grabbing"
+                                  />
+                                  <div className={`min-w-0 flex-1 ${hidden ? 'opacity-45' : ''}`}>
+                                    <div className={`truncate font-medium text-[var(--text)] ${hidden ? 'line-through' : ''}`}>{model.name}</div>
+                                    {model.name !== model.id && (
+                                      <div className="truncate text-[11px] text-[var(--muted-foreground)]">{model.id}</div>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    aria-label={hidden ? 'Show model in picker' : 'Hide model from picker'}
+                                    title={hidden ? 'Show in model picker' : 'Hide from model picker'}
+                                    onClick={() => toggleModelHidden(selectedHarness, model.id)}
+                                    className={
+                                      '!m-0 !border-0 !bg-transparent !p-1 inline-flex shrink-0 cursor-pointer items-center justify-center transition-colors ' +
+                                      (hidden ? 'text-[var(--text)]' : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
+                                    }
+                                  >
+                                    {hidden ? <Eye size={14} /> : <EyeOff size={14} />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={fav ? 'Unfavorite model' : 'Favorite model'}
+                                    title={fav ? 'Remove from favorites' : 'Add to favorites'}
+                                    onClick={() => toggleModelFav(selectedHarness, model.id)}
+                                    className={
+                                      '!m-0 !border-0 !bg-transparent !p-1 inline-flex shrink-0 cursor-pointer items-center justify-center transition-colors ' +
+                                      (fav ? 'text-[var(--accent)]' : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
+                                    }
+                                  >
+                                    <Star size={14} fill={fav ? 'currentColor' : 'none'} />
+                                  </button>
+                                </div>
                               );
                             })}
                           </div>
@@ -1362,17 +1563,28 @@ export function SettingsModal({
                                   type="button"
                                   className="harness-list-item"
                                   aria-pressed={isSelected}
-                                  onClick={() => setSelectedHarness(h)}
+                                  onClick={() =>
+                                    setSelectedHarness((cur) =>
+                                      cur === h && window.innerWidth <= 900 ? null : h,
+                                    )
+                                  }
                                 >
                                   <span className="harness-list-icon" aria-hidden="true">{label.slice(0, 1)}</span>
                                   <span className="harness-list-copy"><strong>{label}</strong><small>{sandbox?.status === 'running' ? 'Running' : 'Stopped'}</small></span>
                                   <span className={sandbox?.status === 'running' ? 'harness-status running' : 'harness-status'} aria-hidden="true" />
                                 </button>
-                                {isSelected && harnessDetailContent && (
-                                  <div className="harness-detail harness-detail-inline">
-                                    {harnessDetailContent}
+                                <div
+                                  className="harness-inline-collapse"
+                                  data-open={isSelected && Boolean(harnessDetailContent) ? 'true' : 'false'}
+                                >
+                                  <div>
+                                    {isSelected && harnessDetailContent && (
+                                      <div className="harness-detail harness-detail-inline">
+                                        {harnessDetailContent}
+                                      </div>
+                                    )}
                                   </div>
-                                )}
+                                </div>
                               </div>
                             );
                           })}
