@@ -1334,7 +1334,20 @@ export function SettingsModal({
                             </p>
                             {limits && (limits.summary || (limits.windows && limits.windows.length > 0)) && (
                               <div className="space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] p-2.5 text-xs">
-                                {limits.summary && <div className="font-medium text-[var(--text)]">{limits.summary}</div>}
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="font-medium text-[var(--text)]">{limits.summary || 'Usage'}</div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void run(async () => {
+                                        await ernesteApi.sandboxes.refreshUsage(selectedHarness);
+                                      })
+                                    }
+                                    className="!m-0 !border-0 !bg-transparent !p-0 text-[11px] font-normal text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]"
+                                  >
+                                    Refresh
+                                  </button>
+                                </div>
                                 {limits.windows?.map((w) => (
                                   <div key={w.label} className="space-y-1">
                                     <div className="flex items-center justify-between text-[var(--muted-foreground)]">

@@ -1948,6 +1948,13 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       if (conn.kind === 'antigravity') runtime.harnessAuth.clearAntigravityUsageCache(conn.id);
       return c.json({ harness: conn.id, ...result });
     })
+    .post('/api/sandboxes/:harness/usage/refresh', async (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      if (conn.kind === 'antigravity') runtime.harnessAuth.clearAntigravityUsageCache(conn.id);
+      const authInfo = await runtime.harnessAuth.checkStatus(conn.kind, conn.id).catch(() => null);
+      return c.json({ harness: conn.id, usageLimits: authInfo?.usageLimits ?? null });
+    })
     .get('/api/sandboxes/antigravity/usage-settings', (c) => {
       return c.json({ pollIntervalMinutes: getAntigravityPollMinutes() });
     })
