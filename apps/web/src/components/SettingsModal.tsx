@@ -27,7 +27,7 @@ import { accountChangedEvent } from './Sidebar';
 import { ConnectHarnessModal } from './ConnectHarnessModal';
 import { OpenWebUiImportModal } from './OpenWebUiImportModal';
 import { RouterModal } from './RouterModal';
-import { applyTheme, parseTheme, saveThemes, selectTheme, selectedTheme, storedThemes } from '../lib/themes';
+import { applyTheme, builtInThemes, parseTheme, saveThemes, selectTheme, selectedTheme, storedThemes } from '../lib/themes';
 
 type Item = {
   id: string;
@@ -1640,13 +1640,13 @@ export function SettingsModal({
                 )}
                 {themeError && <p role="alert">{themeError}</p>}
                 <div className="theme-grid">
-                  {[{ id: 'erneste', name: 'Erneste', appearance: 'dark' as const, colors: {} }, ...themes].map((item) => (
+                  {[{ id: 'erneste', name: 'Erneste', appearance: 'dark' as const, colors: {}, builtIn: true }, ...builtInThemes, ...themes].map((item) => (
                     <div className="theme-card" key={item.id}>
                       <button type="button" className="theme-card-select" aria-pressed={themeId === item.id} onClick={() => { setThemeId(item.id); selectTheme(item.id); }}>
                         <span className="theme-swatch" style={{ background: item.colors.accent || item.colors['button.background'] || '#d9622b' }} />
                         <span>{item.name}</span>
                       </button>
-                      {item.id !== 'erneste' && <button type="button" aria-label={`Remove ${item.name}`} onClick={() => { const next = themes.filter((entry) => entry.id !== item.id); saveThemes(next); setThemes(next); if (themeId === item.id) { setThemeId('erneste'); selectTheme('erneste'); } }}>×</button>}
+                      {!item.builtIn && <button type="button" aria-label={`Remove ${item.name}`} onClick={() => { const next = themes.filter((entry) => entry.id !== item.id); saveThemes(next); setThemes(next); if (themeId === item.id) { setThemeId('erneste'); selectTheme('erneste'); } }}>×</button>}
                     </div>
                   ))}
                 </div>
