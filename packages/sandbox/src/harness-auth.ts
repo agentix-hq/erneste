@@ -11,7 +11,7 @@ export async function loginHarness(
   runner: CommandRunner = defaultRunner,
 ) {
   const commands: Record<Harness, string[]> = {
-    antigravity: ["agy", "auth", "login", "--no-browser"],
+    antigravity: ["agy", "acp", "--login"],
     codex: ["codex", "login"],
     opencode: ["opencode", "auth", "login"],
     pi: ["pi", "login"],
@@ -47,6 +47,27 @@ export class HarnessAuth {
   constructor(private runner: CommandRunner = defaultRunner) {}
 
   async checkStatus(harness: Harness): Promise<HarnessAuthInfo> {
+    if (harness === "antigravity") {
+      const res = await this.runner.run([
+        "docker",
+        "exec",
+        "erneste-antigravity",
+        "sh",
+        "-c",
+        "GODEBUG=http2client=0 agy models 2>&1",
+      ]);
+      const output = (res.stdout || res.stderr || "").trim();
+      const authenticated =
+        res.exitCode === 0 &&
+        output.length > 0 &&
+        !/not logged in|unauthenticated|login required|sign in/i.test(output);
+      return {
+        authenticated,
+        authStatus: authenticated
+          ? "Logged in to Antigravity"
+          : output || "Not logged in — run Sign in to authenticate with Google",
+      };
+    }
     if (harness === "codex") {
       const res = await this.runner.run([
         "docker",
@@ -195,7 +216,7 @@ export class HarnessAuth {
         "erneste-antigravity",
         "sh",
         "-c",
-        "agy auth logout 2>/dev/null || true",
+        "rm -rf /home/agent/.config/agy /home/agent/.gemini /home/agent/.local/share/antigravity-cli",
       ]);
     }
     if (harness === "opencode") {

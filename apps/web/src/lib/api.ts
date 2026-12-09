@@ -326,6 +326,12 @@ export const ernesteApi = {
       readSuccess(rpc.api.sandboxes[':harness'].stop.$post({ param: { harness } })),
     login: (harness: HarnessType, apiKey?: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].login.$post({ param: { harness }, json: { apiKey } })),
+    startInteractiveLogin: (harness: HarnessType) =>
+      readSuccess(rpc.api.sandboxes[':harness'].login.start.$post({ param: { harness } })),
+    submitLoginInput: (harness: HarnessType, input: string) =>
+      readSuccess(rpc.api.sandboxes[':harness'].login.input.$post({ param: { harness }, json: { input } })),
+    cancelInteractiveLogin: (harness: HarnessType) =>
+      readSuccess(rpc.api.sandboxes[':harness'].login.cancel.$post({ param: { harness } })),
     logout: (harness: HarnessType) =>
       readSuccess(rpc.api.sandboxes[':harness'].logout.$post({ param: { harness } })),
     addFxProvider: (json: { name: string; baseUrl: string; apiKey?: string }) =>

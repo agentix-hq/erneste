@@ -1,10 +1,10 @@
-FROM erneste-sandbox-base:latest
+FROM erneste-base:latest
 ARG AGY_INSTALL_URL="https://antigravity.google/install.sh"
 ENV HOME=/home/agent \
     XDG_CONFIG_HOME=/home/agent/.config \
     XDG_DATA_HOME=/home/agent/.local/share \
-    PATH="/home/agent/.local/bin:${PATH}"
+    PATH="/home/agent/.local/bin:${PATH}" \
+    GODEBUG="http2client=0"
 RUN mkdir -p /home/agent/.local/bin /home/agent/.config/agy /home/agent/.local/share/keyrings \
  && curl -fsSL "${AGY_INSTALL_URL}" | sh || true
-ENTRYPOINT ["dbus-run-session", "--", "agy"]
-CMD ["acp"]
+CMD ["sleep", "infinity"]

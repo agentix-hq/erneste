@@ -6,7 +6,7 @@ import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { compactSessionForHandoff } from '@erneste/acp-bridge';
 import { handleMcpHttpRequest, type ApprovalChoice } from '@erneste/mcp-gateway';
-import { buildTurnOnePreamble, generateIdentityLayer, type ContextTier, type Harness } from '@erneste/sandbox';
+import { buildTurnOnePreamble, generateIdentityLayer, startInteractiveLogin, type ContextTier, type Harness, type HarnessLoginSession } from '@erneste/sandbox';
 import { createRuntime, type ErnesteRuntime } from './runtime';
 import { createAuth, createAuthHandler } from './auth';
 import { createDb, type ErnesteDb } from './db';
@@ -88,6 +88,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   const { broadcast } = runtime;
   const inboundOAuth = new InboundOAuthServer(db);
   const sseListeners = runtime.listeners;
+  const interactiveLogins = new Map<string, { session: HarnessLoginSession; output: string; done: boolean; exitCode: number | null; url?: string }>();
 
   const handleAuth = createAuthHandler(db, auth);
   const serializeSearchProvider = ({ tokenEnc, ...provider }: typeof schema.webSearchProviders.$inferSelect) => ({ ...provider, hasToken: Boolean(tokenEnc) });
@@ -1694,6 +1695,61 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     .post('/api/sandboxes/:harness/login', rpcInput<{ json: { apiKey?: string } }>(), async (c) => {
       const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
       const body = await c.req.json().catch(() => ({})); const result = await runtime.harnessAuth.login(harness, body.apiKey); addHarness(harness); return c.json({ harness, ...result });
+    })
+    .post('/api/sandboxes/:harness/login/start', async (c) => {
+      const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
+      const existing = interactiveLogins.get(harness);
+      if (existing) {
+        try { existing.session.cancel(); } catch {}
+        interactiveLogins.delete(harness);
+      }
+      const containerName = `erneste-${harness}`;
+      const session = startInteractiveLogin(harness, containerName);
+      const entry: {
+        session: HarnessLoginSession;
+        output: string;
+        done: boolean;
+        exitCode: number | null;
+        url?: string;
+      } = { session, output: '', done: false, exitCode: null };
+      const extractUrl = (text: string) => {
+        const match = text.match(/https:\/\/[^\s"'<>]+/);
+        if (match && !entry.url) entry.url = match[0];
+      };
+      session.onStdout((chunk) => { entry.output += chunk; extractUrl(entry.output); });
+      session.onStderr((chunk) => { entry.output += chunk; extractUrl(entry.output); });
+      session.exit.then((code) => { entry.done = true; entry.exitCode = code; }).catch(() => { entry.done = true; entry.exitCode = 1; });
+      interactiveLogins.set(harness, entry);
+      addHarness(harness);
+      const deadline = Date.now() + 2500;
+      while (!entry.done && !entry.url && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return c.json({ harness, active: !entry.done, output: entry.output, url: entry.url, exitCode: entry.exitCode });
+    })
+    .post('/api/sandboxes/:harness/login/input', rpcInput<{ json: { input: string } }>(), async (c) => {
+      const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
+      const entry = interactiveLogins.get(harness);
+      if (!entry || entry.done) return c.json({ error: 'No active login session for this harness' }, 400);
+      const body = await c.req.json().catch(() => ({}));
+      const input = String(body.input ?? '').trim();
+      if (!input) return c.json({ error: 'Input is required' }, 400);
+      entry.session.writeInput(input + '\n');
+      const deadline = Date.now() + 15000;
+      while (!entry.done && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      if (entry.done) interactiveLogins.delete(harness);
+      return c.json({ harness, active: !entry.done, output: entry.output, url: entry.url, exitCode: entry.exitCode });
+    })
+    .post('/api/sandboxes/:harness/login/cancel', async (c) => {
+      const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
+      const entry = interactiveLogins.get(harness);
+      if (entry) {
+        try { entry.session.cancel(); } catch {}
+        interactiveLogins.delete(harness);
+      }
+      return c.json({ harness, cancelled: true });
     })
     .post('/api/sandboxes/:harness/logout', async (c) => {
       const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);

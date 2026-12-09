@@ -183,9 +183,8 @@ test("idle reaper and native authentication construct container commands", async
     "-i",
     "erneste-antigravity",
     "agy",
-    "auth",
-    "login",
-    "--no-browser",
+    "acp",
+    "--login",
   ]);
   expect(calls).toContainEqual([
     "docker",

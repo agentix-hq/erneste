@@ -47,11 +47,12 @@ test("interactive login streams output and forwards input and cancellation", asy
     "docker",
     "exec",
     "-i",
+    "-e",
+    "GODEBUG=http2client=0",
     "instance",
     "agy",
-    "auth",
-    "login",
-    "--no-browser",
+    "acp",
+    "--login",
   ]);
   expect([stdout, stderr, input, killed]).toEqual([
     "login",

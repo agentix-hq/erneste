@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import { createRemoteMcpTokenProvider, getOAuthSecretKey } from './oauth-store';
 import { decryptSecret } from '@erneste/mcp-gateway';
 import {
+  AntigravityAdapter,
   CodexAdapter,
   createDefaultRegistry,
   DockerExecAcpTransport,
@@ -336,6 +337,13 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     'cdn.openai.com',
     'api.anthropic.com',
     'generativelanguage.googleapis.com',
+    'daily-cloudcode-pa.googleapis.com',
+    'cloudcode-pa.googleapis.com',
+    'aicode.googleapis.com',
+    'www.googleapis.com',
+    'oauth2.googleapis.com',
+    'accounts.google.com',
+    'antigravity.google',
     'openrouter.ai',
   ];
   const envEgressDomains = (process.env.ERNESTE_EGRESS_ALLOWLIST ?? '')
@@ -371,6 +379,20 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   const adapters =
     options.adapters ??
     createDefaultRegistry()
+      .register(
+        new AntigravityAdapter(
+          () =>
+            new DockerExecAcpTransport('erneste-antigravity', [
+              'env',
+              'GODEBUG=http2client=0',
+              'agy',
+              'acp',
+              '--stdio',
+              '--dangerously-skip-permissions',
+            ]),
+          '/home/agent',
+        ),
+      )
       .register(
         new CodexAdapter(
           () => new DockerExecAcpTransport('erneste-codex', ['codex-acp']),

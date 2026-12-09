@@ -59,7 +59,7 @@ export function startInteractiveLogin(
     }) as LoginProcess,
 ) {
   const commands: Record<Harness, string[]> = {
-    antigravity: ["agy", "auth", "login", "--no-browser"],
+    antigravity: ["agy", "acp", "--login"],
     codex: ["codex", "login"],
     opencode: ["opencode", "auth", "login"],
     pi: ["pi", "login"],
@@ -67,7 +67,8 @@ export function startInteractiveLogin(
   };
   if (!commands[harness].length)
     throw new Error("fx requires API key configuration");
+  const envArgs = harness === "antigravity" ? ["-e", "GODEBUG=http2client=0"] : [];
   return new HarnessLoginSession(
-    runner(["docker", "exec", "-i", containerName, ...commands[harness]]),
+    runner(["docker", "exec", "-i", ...envArgs, containerName, ...commands[harness]]),
   );
 }
