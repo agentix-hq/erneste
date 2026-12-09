@@ -10,7 +10,7 @@ import {
 } from './ui/dialog';
 import { Button } from './ui/button';
 
-type HarnessId = 'codex' | 'opencode' | 'antigravity' | 'fx' | 'pi';
+type HarnessId = 'codex' | 'opencode' | 'antigravity' | 'fx' | 'pi' | 'claude';
 
 const HARNESS_META: Record<
   HarnessId,
@@ -27,6 +27,12 @@ const HARNESS_META: Record<
     badge: 'P',
     description: 'Pi coding agent with Pi Durable checkpoints over ACP; MCP Gateway tools only.',
     defaultAuthHint: 'Configure provider API key or OAuth inside erneste-pi (persisted in erneste-auth-pi).',
+  },
+  claude: {
+    name: 'Claude Code',
+    badge: 'CL',
+    description: 'Claude Code via @anthropic-ai/claude-agent-sdk in a dedicated Docker sandbox; MCP Gateway tools only.',
+    defaultAuthHint: 'Sign in with Claude OAuth inside erneste-claude or provide an Anthropic API key.',
   },
   opencode: {
     name: 'OpenCode',
@@ -59,7 +65,7 @@ export function ConnectHarnessModal({
   onClose: () => void;
   onConnected: (harness: HarnessId) => Promise<void> | void;
 }) {
-  const available = (['codex', 'pi', 'opencode', 'antigravity', 'fx'] as const).filter(
+  const available = (['codex', 'claude', 'pi', 'opencode', 'antigravity', 'fx'] as const).filter(
     (h) => !sandboxes.some((item) => item.harness === h && item.added),
   );
   const [harness, setHarness] = useState<HarnessId>(available[0] ?? 'codex');
@@ -116,7 +122,7 @@ export function ConnectHarnessModal({
               Harness
             </div>
             <div className="grid grid-cols-2 gap-2">
-              {(['codex', 'pi', 'opencode', 'antigravity', 'fx'] as const).map((h) => {
+              {(['codex', 'claude', 'pi', 'opencode', 'antigravity', 'fx'] as const).map((h) => {
                 const alreadyAdded = sandboxes.some((item) => item.harness === h && item.added);
                 const selected = harness === h;
                 return (
@@ -174,7 +180,7 @@ export function ConnectHarnessModal({
               </span>
             </label>
             <p className="text-xs text-[var(--muted-foreground)]">{meta.defaultAuthHint}</p>
-            {(harness === 'fx' || harness === 'opencode' || harness === 'pi') && (
+            {(harness === 'fx' || harness === 'opencode' || harness === 'pi' || harness === 'claude') && (
               <div className="space-y-1">
                 <label htmlFor="connect-harness-apikey" className="block text-xs font-medium">
                   API Key {harness === 'fx' ? '(required for fx)' : '(optional)'}

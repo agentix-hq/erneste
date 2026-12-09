@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import { join } from "node:path";
 
-export type Harness = "opencode" | "antigravity" | "codex" | "fx" | "pi";
+export type Harness = "opencode" | "antigravity" | "codex" | "fx" | "pi" | "claude";
 export interface CommandResult {
   exitCode: number;
   stdout: string;

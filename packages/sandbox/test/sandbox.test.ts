@@ -75,6 +75,7 @@ test("docker command includes isolation and mounts", async () => {
       antigravity: "image",
       fx: "image",
       pi: "image",
+      claude: "image",
     },
   });
   await manager.startInstance("opencode", "agent", "/workspace");
@@ -92,7 +93,7 @@ test("docker command includes isolation and mounts", async () => {
     proxyHost: "proxy.example",
     addHostGateway: false,
     mcpUrl: "http://gateway:3000",
-    images: { opencode: "image", codex: "image", antigravity: "image", fx: "image", pi: "image" },
+    images: { opencode: "image", codex: "image", antigravity: "image", fx: "image", pi: "image", claude: "image" },
   });
   await custom.startInstance("fx", "agent", "/workspace");
   const customRun = calls.at(-1)!;
@@ -162,6 +163,7 @@ test("idle reaper and native authentication construct container commands", async
       antigravity: "image",
       fx: "image",
       pi: "image",
+      claude: "image",
     },
     idleTimeoutMs: 0,
   });

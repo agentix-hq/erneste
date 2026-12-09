@@ -63,6 +63,7 @@ export function startInteractiveLogin(
     codex: ["codex", "login"],
     opencode: ["opencode", "auth", "login"],
     pi: ["pi", "login"],
+    claude: ["claude", "login"],
     fx: [],
   };
   if (!commands[harness].length)

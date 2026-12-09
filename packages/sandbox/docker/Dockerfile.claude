@@ -1,0 +1,5 @@
+FROM erneste-base:latest
+RUN npm install -g @anthropic-ai/claude-code @anthropic-ai/claude-agent-sdk
+COPY claude-bridge.mjs /usr/local/bin/erneste-claude-bridge.mjs
+RUN chmod +x /usr/local/bin/erneste-claude-bridge.mjs
+ENTRYPOINT ["sleep", "infinity"]

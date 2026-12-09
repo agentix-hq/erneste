@@ -15,6 +15,7 @@ export async function loginHarness(
     codex: ["codex", "login"],
     opencode: ["opencode", "auth", "login"],
     pi: ["pi", "login"],
+    claude: ["claude", "login"],
     fx: [],
   };
   if (!commands[harness].length)
@@ -233,6 +234,93 @@ export class HarnessAuth {
         authStatus: output || (authenticated ? "Authenticated" : "Not logged in"),
       };
     }
+    if (harness === "claude") {
+      const apiKeyRes = await this.runner.run([
+        "docker",
+        "exec",
+        "erneste-claude",
+        "sh",
+        "-c",
+        "test -s /home/agent/.claude/erneste-api-key && echo 'API_KEY' || echo 'NONE'",
+      ]);
+      if (apiKeyRes.exitCode === 0 && apiKeyRes.stdout.trim() === "API_KEY") {
+        return {
+          authenticated: true,
+          authStatus: "Authenticated (Anthropic API Key)",
+        };
+      }
+      const oauthRes = await this.runner.run([
+        "docker",
+        "exec",
+        "erneste-claude",
+        "sh",
+        "-c",
+        "(claude auth status 2>&1 || true); test -s /home/agent/.claude/.credentials.json && echo 'OAUTH_CREDS_PRESENT'",
+      ]);
+      const output = (oauthRes.stdout || oauthRes.stderr || "").trim();
+      const authenticated =
+        (/logged in|authenticated|OAUTH_CREDS_PRESENT/i.test(output) &&
+          !/not logged in|unauthenticated/i.test(output)) ||
+        output.includes("OAUTH_CREDS_PRESENT");
+      let usageLimits: HarnessAuthInfo["usageLimits"];
+      if (authenticated) {
+        try {
+          const usageRes = await this.runner.run([
+            "docker",
+            "exec",
+            "erneste-claude",
+            "sh",
+            "-c",
+            `node -e '
+              const fs = require("fs");
+              const p = "/home/agent/.claude/.credentials.json";
+              if (!fs.existsSync(p)) process.exit(0);
+              const creds = JSON.parse(fs.readFileSync(p, "utf8"));
+              const token = creds?.claudeAiOauth?.accessToken;
+              if (!token) process.exit(0);
+              fetch("https://api.anthropic.com/api/oauth/usage", {
+                headers: { Authorization: "Bearer " + token, "anthropic-beta": "oauth-2025-04-20" }
+              }).then(r => r.ok ? r.json() : null).then(d => {
+                if (d) console.log(JSON.stringify(d));
+              }).catch(() => {});
+            '`,
+          ]);
+          if (usageRes.exitCode === 0 && usageRes.stdout.trim()) {
+            const data = JSON.parse(usageRes.stdout.trim());
+            const windows: HarnessUsageWindow[] = [];
+            if (typeof data?.five_hour?.utilization === "number") {
+              windows.push({
+                label: "5h limit",
+                usedPercent: Math.max(0, Math.min(100, Math.round(data.five_hour.utilization))),
+                resetsAt: data.five_hour.resets_at ?? undefined,
+              });
+            }
+            if (typeof data?.seven_day?.utilization === "number") {
+              windows.push({
+                label: "Weekly limit",
+                usedPercent: Math.max(0, Math.min(100, Math.round(data.seven_day.utilization))),
+                resetsAt: data.seven_day.resets_at ?? undefined,
+              });
+            }
+            if (windows.length) {
+              usageLimits = {
+                summary: "Claude Subscription Quota",
+                windows,
+              };
+            }
+          }
+        } catch {
+          // Best-effort OAuth quota fetch
+        }
+      }
+      return {
+        authenticated,
+        authStatus: authenticated
+          ? "Authenticated (Claude OAuth)"
+          : "Not logged in — run Sign in (OAuth) or provide an Anthropic API key",
+        usageLimits,
+      };
+    }
     return { authenticated: false, authStatus: "Login status unavailable" };
   }
 
@@ -270,6 +358,19 @@ export class HarnessAuth {
         "sh",
         "-c",
         `mkdir -p /home/agent/.pi && node -e 'const fs=require("fs"); fs.writeFileSync("/home/agent/.pi/auth.json", JSON.stringify({ apiKey: process.env.PI_API_KEY }, null, 2));'`,
+      ]);
+    }
+    if (harness === "claude" && apiKey) {
+      return this.runner.run([
+        "docker",
+        "exec",
+        "-i",
+        "-e",
+        `ANTHROPIC_API_KEY=${apiKey}`,
+        "erneste-claude",
+        "sh",
+        "-c",
+        `mkdir -p /home/agent/.claude && node -e 'const fs=require("fs"); fs.writeFileSync("/home/agent/.claude/erneste-api-key", process.env.ANTHROPIC_API_KEY || "", { mode: 0o600 });'`,
       ]);
     }
     return loginHarness(harness, this.runner);
@@ -314,6 +415,16 @@ export class HarnessAuth {
         "sh",
         "-c",
         "rm -f /home/agent/.pi/auth.json",
+      ]);
+    }
+    if (harness === "claude") {
+      return this.runner.run([
+        "docker",
+        "exec",
+        "erneste-claude",
+        "sh",
+        "-c",
+        "claude logout 2>/dev/null || true; rm -f /home/agent/.claude/erneste-api-key /home/agent/.claude/.credentials.json",
       ]);
     }
     return { exitCode: 0, stdout: "", stderr: "" };

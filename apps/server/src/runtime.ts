@@ -5,6 +5,7 @@ import { createRemoteMcpTokenProvider, getOAuthSecretKey } from './oauth-store';
 import { decryptSecret } from '@erneste/mcp-gateway';
 import {
   AntigravityAdapter,
+  ClaudeAdapter,
   CodexAdapter,
   createDefaultRegistry,
   DockerExecAcpTransport,
@@ -351,6 +352,10 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     'accounts.google.com',
     'antigravity.google',
     'openrouter.ai',
+    'api.anthropic.com',
+    'claude.ai',
+    'console.anthropic.com',
+    'auth.anthropic.com',
   ];
   const envEgressDomains = (process.env.ERNESTE_EGRESS_ALLOWLIST ?? '')
     .split(',')
@@ -379,6 +384,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
       codex: 'erneste-codex',
       fx: 'erneste-fx',
       pi: 'erneste-pi',
+      claude: 'erneste-claude',
     },
   });
 
@@ -408,6 +414,16 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
       .register(
         new PiAdapter(
           () => new DockerExecAcpTransport('erneste-pi', ['pi-acp', '--no-builtin-tools']),
+          '/home/agent',
+        ),
+      )
+      .register(
+        new ClaudeAdapter(
+          () =>
+            new DockerExecAcpTransport('erneste-claude', [
+              'node',
+              '/usr/local/bin/erneste-claude-bridge.mjs',
+            ]),
           '/home/agent',
         ),
       );

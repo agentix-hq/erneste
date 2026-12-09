@@ -230,3 +230,18 @@ export const routers = sqliteTable('routers', {
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
+
+export const usageRecords = sqliteTable('usage_records', {
+  id: text('id').primaryKey(),
+  sessionId: text('session_id').notNull(),
+  agentProfileId: text('agent_profile_id').notNull(),
+  harness: text('harness').notNull(),
+  model: text('model').notNull().default(''),
+  inputTokens: integer('input_tokens').notNull().default(0),
+  outputTokens: integer('output_tokens').notNull().default(0),
+  cacheReadInputTokens: integer('cache_read_input_tokens').notNull().default(0),
+  cacheCreationInputTokens: integer('cache_creation_input_tokens').notNull().default(0),
+  totalCostUsd: text('total_cost_usd'),
+  durationMs: integer('duration_ms'),
+  createdAt: text('created_at').notNull(),
+});
