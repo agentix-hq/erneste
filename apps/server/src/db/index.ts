@@ -385,8 +385,8 @@ function seedDefaults(db: ReturnType<typeof drizzle<typeof schema>>) {
   db.insert(schema.webSearchProviders)
     .values([
       { id: 'ws-searxng', kind: 'searxng', name: 'SearXNG (Self-Hosted)', endpoint: 'http://searxng.home.lab', active: true, createdAt: now },
-      { id: 'ws-firecrawl', kind: 'firecrawl', name: 'Firecrawl Free MCP', endpoint: 'https://mcp.firecrawl.dev', active: false, createdAt: now },
-      { id: 'ws-exa', kind: 'exa', name: 'Exa Free MCP', endpoint: 'https://mcp.exa.ai', active: false, createdAt: now },
+      { id: 'ws-firecrawl', kind: 'firecrawl', name: 'Firecrawl Free MCP', endpoint: 'https://mcp.firecrawl.dev/v2/mcp', active: false, createdAt: now },
+      { id: 'ws-exa', kind: 'exa', name: 'Exa Free MCP', endpoint: 'https://mcp.exa.ai/mcp', active: false, createdAt: now },
     ])
     .run();
 }
