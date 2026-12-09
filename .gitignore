@@ -1,9 +1,32 @@
-node_modules
-.cache//
+# Dependencies & build outputs
+node_modules/
+.cache/
 dist/
+coverage/
+
+# Environment & secrets
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.crt
+
+# Local databases
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
-coverage/
+
+# Erneste local runtime data & workspaces
+.erneste-workspaces/
+apps/server/agents/
+apps/server/data/
+
+# OS & editor & tool caches
+.DS_Store
+*.log
+.codegraph/
