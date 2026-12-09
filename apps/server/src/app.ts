@@ -89,6 +89,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   const inboundOAuth = new InboundOAuthServer(db);
   const sseListeners = runtime.listeners;
   const interactiveLogins = new Map<string, { session: HarnessLoginSession; output: string; done: boolean; exitCode: number | null; url?: string }>();
+  function getAntigravityPollMinutes(): number {
+    const row = db.select().from(schema.appSettings).where(eq(schema.appSettings.key, 'antigravity_usage_poll_minutes')).get();
+    const parsed = Number(row?.value);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 5;
+  }
+  runtime.harnessAuth.setAntigravityPollIntervalMinutes(getAntigravityPollMinutes());
 
   const handleAuth = createAuthHandler(db, auth);
   const serializeSearchProvider = ({ tokenEnc, ...provider }: typeof schema.webSearchProviders.$inferSelect) => ({ ...provider, hasToken: Boolean(tokenEnc) });
@@ -1583,8 +1589,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const body = await c.req.json();
       const name = String(body.name ?? '').trim();
       const defaultMcpEndpoints: Record<string, string> = {
-        firecrawl: 'https://mcp.firecrawl.dev',
-        exa: 'https://mcp.exa.ai',
+        firecrawl: 'https://mcp.firecrawl.dev/v2/mcp',
+        exa: 'https://mcp.exa.ai/mcp',
       };
       const rawEndpoint = String(body.endpoint ?? '').trim();
       const endpoint = rawEndpoint || defaultMcpEndpoints[String(body.kind ?? '')] || '';
@@ -1754,7 +1760,28 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     .post('/api/sandboxes/:harness/logout', async (c) => {
       const harness = c.req.param('harness'); if (!validHarness(harness)) return c.json({ error: 'Unknown harness' }, 400);
       const result = await runtime.harnessAuth.logout(harness);
+      if (harness === 'antigravity') runtime.harnessAuth.clearAntigravityUsageCache();
       return c.json({ harness, ...result });
+    })
+    .get('/api/sandboxes/antigravity/usage-settings', (c) => {
+      return c.json({ pollIntervalMinutes: getAntigravityPollMinutes() });
+    })
+    .patch('/api/sandboxes/antigravity/usage-settings', rpcInput<{ json: { pollIntervalMinutes: number } }>(), async (c) => {
+      const body = await c.req.json().catch(() => ({}));
+      const minutes = Number(body.pollIntervalMinutes);
+      if (!Number.isFinite(minutes) || minutes < 0 || minutes > 1440) {
+        return c.json({ error: 'pollIntervalMinutes must be between 0 and 1440' }, 400);
+      }
+      const now = new Date().toISOString();
+      db.insert(schema.appSettings)
+        .values({ key: 'antigravity_usage_poll_minutes', value: String(minutes), updatedAt: now })
+        .onConflictDoUpdate({
+          target: schema.appSettings.key,
+          set: { value: String(minutes), updatedAt: now },
+        })
+        .run();
+      runtime.harnessAuth.setAntigravityPollIntervalMinutes(minutes);
+      return c.json({ pollIntervalMinutes: minutes });
     })
 
     // Interactive Open WebUI API Import
