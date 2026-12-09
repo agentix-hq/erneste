@@ -159,17 +159,19 @@ export function ConnectHarnessModal({
             <div className="text-xs font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
               Sandbox & Auth Properties
             </div>
-            <label className="flex items-center gap-2.5 text-sm">
+            <label className="!m-0 !flex !flex-row cursor-pointer items-center gap-2.5 text-sm">
               <input
                 type="checkbox"
+                className="!m-0 !h-4 !w-4 shrink-0 cursor-pointer accent-[var(--accent)]"
                 checked={autoStart}
                 onChange={(e) => setAutoStart(e.target.checked)}
               />
               <span>Start Docker sandbox automatically on connect</span>
             </label>
-            <label className="flex items-center gap-2.5 text-sm">
+            <label className="!m-0 !flex !flex-row cursor-pointer items-center gap-2.5 text-sm">
               <input
                 type="checkbox"
+                className="!m-0 !h-4 !w-4 shrink-0 cursor-pointer accent-[var(--accent)]"
                 checked={runAuth}
                 onChange={(e) => setRunAuth(e.target.checked)}
               />
