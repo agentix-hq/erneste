@@ -1212,5 +1212,5 @@ footer span {
 .tool-status { flex: 0 0 auto; }
 .tool-status.completed, .tool-status.success { color: #10c99b; }
 .tool-status.failed, .tool-status.error { color: #e98c83; }
-.tool-activity-item pre { max-height: 300px; overflow: auto; margin: 4px 0 8px 22px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--side); color: var(--text); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-activity-item pre { max-height: 300px; overflow: auto; margin: 4px 0 8px 0; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--side); color: var(--text); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .tool-activity summary > svg:last-child { transition: none; } }

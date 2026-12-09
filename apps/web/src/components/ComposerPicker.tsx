@@ -23,7 +23,7 @@ export function ComposerPicker({
   onChange,
   profileMode = false,
 }: {
-  session: Pick<Session, 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId'>;
+  session: Pick<Session, 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId' | 'routedToAgentId'>;
   sandboxes: Sandbox[];
   routers?: RouterConfig[];
   onChange: (changes: Partial<Session>) => void;
@@ -34,7 +34,7 @@ export function ComposerPicker({
   const [showingFavorites, setShowingFavorites] = useState(false);
   const { prefs: modelPrefs, toggleFavorite } = useModelPrefs();
   const enabledRouters = routers.filter((r) => r.enabled);
-  const activeRouter = !profileMode && session.routerId
+  const activeRouter = !profileMode && session.routerId && !session.routedToAgentId
     ? enabledRouters.find((r) => r.id === session.routerId)
     : undefined;
   const isDefaultProfile = profileMode && session.harness === 'default';

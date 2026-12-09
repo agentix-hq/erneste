@@ -778,6 +778,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                   currentSession = {
                     ...currentSession,
                     agentProfileId: targetAgent.id,
+                    routerId: null,
                     routedToAgentId: targetAgent.id,
                     harness: nextHarness,
                     model: nextModel,
@@ -787,6 +788,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                   db.update(schema.chatSessions)
                     .set({
                       agentProfileId: targetAgent.id,
+                      routerId: null,
                       routedToAgentId: targetAgent.id,
                       harness: nextHarness,
                       model: nextModel,
@@ -801,6 +803,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                       routerName: routerRow.name,
                       targetAgentId: targetAgent.id,
                       targetAgentName: targetAgent.name,
+                      harness: nextHarness,
+                      model: nextModel,
                       fallback: usedFallback,
                     }),
                   });
@@ -922,9 +926,37 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             : '';
           const prompt = [preamble, availableToolsBlock, handoff?.content, historyBlock, content].filter(Boolean).join('\n\n');
           const harnessSession = active.id;
+          const streamedToolCalls = new Map<string, Record<string, unknown>>();
+          let activeThoughtKey: string | null = null;
+          let thoughtCount = 0;
           for await (const event of adapter.sendPrompt(harnessSession, prompt)) {
             if (event.type === 'error') throw new Error(event.message);
             if (event.type === 'text_delta') replyText += event.text;
+            if (event.type === 'thinking_delta') {
+              if (!activeThoughtKey) {
+                activeThoughtKey = `thought-${++thoughtCount}`;
+                streamedToolCalls.set(activeThoughtKey, {
+                  kind: 'thought',
+                  toolCallId: activeThoughtKey,
+                  text: '',
+                });
+              }
+              const prev = streamedToolCalls.get(activeThoughtKey)!;
+              streamedToolCalls.set(activeThoughtKey, {
+                ...prev,
+                text: String(prev.text ?? '') + event.text,
+              });
+            }
+            if (event.type === 'tool_call_start' || event.type === 'tool_call_result') {
+              if (event.type === 'tool_call_start') activeThoughtKey = null;
+              const key = String(event.id);
+              const details = event.data;
+              const fields =
+                typeof details === 'object' && details !== null
+                  ? (details as Record<string, unknown>)
+                  : { details };
+              streamedToolCalls.set(key, { ...streamedToolCalls.get(key), ...fields });
+            }
             if (event.type === 'session_title') {
               emittedTitle = true;
               db.update(schema.chatSessions)
@@ -950,7 +982,14 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             }
             if (event.type !== 'done') await stream.writeSSE({ event: event.type, data: JSON.stringify(event.type === 'text_delta' ? { delta: event.text } : event) });
           }
-          const assistantMsg = { id: `msg-${crypto.randomUUID()}`, sessionId: id, role: 'assistant', content: replyText, createdAt: new Date().toISOString() };
+          const assistantMsg = {
+            id: `msg-${crypto.randomUUID()}`,
+            sessionId: id,
+            role: 'assistant',
+            content: replyText,
+            toolCallsJson: streamedToolCalls.size ? JSON.stringify([...streamedToolCalls.values()]) : null,
+            createdAt: new Date().toISOString(),
+          };
           db.insert(schema.messages).values(assistantMsg).run();
 
           // Direct API Title Generation fallback (only when Harness Default didn't emit session_title)
