@@ -1,5 +1,6 @@
 {
   "name": "erneste",
+  "license": "MIT",
   "private": true,
   "workspaces": ["apps/*", "packages/*"],
   "scripts": { "dev": "bun --filter @erneste/server dev", "build": "bun --filter '*' build", "test": "bun test", "typecheck": "tsc --noEmit" },
