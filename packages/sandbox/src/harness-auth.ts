@@ -9,6 +9,7 @@ import {
 export async function loginHarness(
   harness: Harness,
   runner: CommandRunner = defaultRunner,
+  connectionId?: string,
 ) {
   const commands: Record<Harness, string[]> = {
     antigravity: ["agy", "acp", "--login"],
@@ -20,11 +21,12 @@ export async function loginHarness(
   };
   if (!commands[harness].length)
     throw new Error("fx requires API key configuration");
+  const container = `erneste-${connectionId ?? harness}`;
   return runner.run([
     "docker",
     "exec",
     "-i",
-    `erneste-${harness}`,
+    container,
     ...commands[harness],
   ]);
 }
@@ -45,24 +47,29 @@ export interface HarnessAuthInfo {
 }
 
 export class HarnessAuth {
-  private agyUsageCache: { fetchedAt: number; limits?: HarnessAuthInfo["usageLimits"] } | null = null;
-  private agyPollIntervalMs = 5 * 60 * 1000;
+  private agyUsageCache = new Map<string, { fetchedAt: number; limits?: HarnessAuthInfo["usageLimits"] }>();
+  private agyPollIntervalMs = new Map<string, number>();
 
   constructor(private runner: CommandRunner = defaultRunner) {}
 
-  setAntigravityPollIntervalMinutes(minutes: number) {
-    this.agyPollIntervalMs = minutes <= 0 ? Number.POSITIVE_INFINITY : minutes * 60 * 1000;
-    this.agyUsageCache = null;
+  setAntigravityPollIntervalMinutes(minutes: number, connectionId = "antigravity") {
+    this.agyPollIntervalMs.set(
+      connectionId,
+      minutes <= 0 ? Number.POSITIVE_INFINITY : minutes * 60 * 1000,
+    );
+    this.agyUsageCache.delete(connectionId);
   }
 
-  clearAntigravityUsageCache() {
-    this.agyUsageCache = null;
+  clearAntigravityUsageCache(connectionId = "antigravity") {
+    this.agyUsageCache.delete(connectionId);
   }
 
-  private async fetchAntigravityUsage(): Promise<HarnessAuthInfo["usageLimits"]> {
+  private async fetchAntigravityUsage(connectionId = "antigravity"): Promise<HarnessAuthInfo["usageLimits"]> {
     const now = Date.now();
-    if (this.agyUsageCache && now - this.agyUsageCache.fetchedAt < this.agyPollIntervalMs) {
-      return this.agyUsageCache.limits;
+    const cached = this.agyUsageCache.get(connectionId);
+    const pollMs = this.agyPollIntervalMs.get(connectionId) ?? 5 * 60 * 1000;
+    if (cached && now - cached.fetchedAt < pollMs) {
+      return cached.limits;
     }
     try {
       const usageRes = await this.runner.run([
@@ -70,7 +77,7 @@ export class HarnessAuth {
         "exec",
         "-e",
         "GODEBUG=http2client=0",
-        "erneste-antigravity",
+        `erneste-${connectionId}`,
         "agy",
         "usage",
         "--json",
@@ -113,21 +120,23 @@ export class HarnessAuth {
         const limits: HarnessAuthInfo["usageLimits"] | undefined = windows.length
           ? { summary: "Antigravity Quota", windows }
           : undefined;
-        this.agyUsageCache = { fetchedAt: now, limits };
+        this.agyUsageCache.set(connectionId, { fetchedAt: now, limits });
         return limits;
       }
     } catch {
       // ignore usage fetch failures
     }
-    return this.agyUsageCache?.limits;
+    return this.agyUsageCache.get(connectionId)?.limits;
   }
 
-  async checkStatus(harness: Harness): Promise<HarnessAuthInfo> {
+  async checkStatus(harness: Harness, connectionId?: string): Promise<HarnessAuthInfo> {
+    const id = connectionId ?? harness;
+    const container = `erneste-${id}`;
     if (harness === "antigravity") {
       const res = await this.runner.run([
         "docker",
         "exec",
-        "erneste-antigravity",
+        container,
         "sh",
         "-c",
         "GODEBUG=http2client=0 agy models 2>&1",
@@ -137,7 +146,7 @@ export class HarnessAuth {
         res.exitCode === 0 &&
         output.length > 0 &&
         !/not logged in|unauthenticated|login required|sign in/i.test(output);
-      const usageLimits = authenticated ? await this.fetchAntigravityUsage() : undefined;
+      const usageLimits = authenticated ? await this.fetchAntigravityUsage(id) : undefined;
       return {
         authenticated,
         authStatus: authenticated
@@ -150,7 +159,7 @@ export class HarnessAuth {
       const res = await this.runner.run([
         "docker",
         "exec",
-        "erneste-codex",
+        container,
         "codex",
         "login",
         "status",
@@ -164,7 +173,7 @@ export class HarnessAuth {
           const usageRes = await this.runner.run([
             "docker",
             "exec",
-            "erneste-codex",
+            container,
             "sh",
             "-c",
             `node -e '
@@ -222,7 +231,7 @@ export class HarnessAuth {
       const res = await this.runner.run([
         "docker",
         "exec",
-        "erneste-pi",
+        container,
         "sh",
         "-c",
         "test -s /home/agent/.pi/auth.json && echo 'Authenticated (Pi sandbox)' || echo 'Not logged in'",
@@ -238,7 +247,7 @@ export class HarnessAuth {
       const apiKeyRes = await this.runner.run([
         "docker",
         "exec",
-        "erneste-claude",
+        container,
         "sh",
         "-c",
         "test -s /home/agent/.claude/erneste-api-key && echo 'API_KEY' || echo 'NONE'",
@@ -252,7 +261,7 @@ export class HarnessAuth {
       const oauthRes = await this.runner.run([
         "docker",
         "exec",
-        "erneste-claude",
+        container,
         "sh",
         "-c",
         "(claude auth status 2>&1 || true); test -s /home/agent/.claude/.credentials.json && echo 'OAUTH_CREDS_PRESENT'",
@@ -268,7 +277,7 @@ export class HarnessAuth {
           const usageRes = await this.runner.run([
             "docker",
             "exec",
-            "erneste-claude",
+            container,
             "sh",
             "-c",
             `node -e '
@@ -324,7 +333,9 @@ export class HarnessAuth {
     return { authenticated: false, authStatus: "Login status unavailable" };
   }
 
-  async login(harness: Harness, apiKey?: string) {
+  async login(harness: Harness, apiKey?: string, connectionId?: string) {
+    const id = connectionId ?? harness;
+    const container = `erneste-${id}`;
     if (harness === "fx") {
       if (!apiKey) throw new Error("fx requires an API key");
       return this.runner.run([
@@ -333,15 +344,15 @@ export class HarnessAuth {
         "-i",
         "-e",
         `FX_API_KEY=${apiKey}`,
-        "erneste-fx",
+        container,
         "fx",
       ]);
     }
-    if (harness === "codex" && this.runner === defaultRunner) {
+    if (harness === "codex" && this.runner === defaultRunner && id === "codex") {
       const localCodexAuth = path.join(os.homedir(), ".codex", "auth.json");
       if (existsSync(localCodexAuth)) {
-        await this.runner.run(["docker", "exec", "erneste-codex", "mkdir", "-p", "/home/agent/.codex"]);
-        const cp = await this.runner.run(["docker", "cp", localCodexAuth, "erneste-codex:/home/agent/.codex/auth.json"]);
+        await this.runner.run(["docker", "exec", container, "mkdir", "-p", "/home/agent/.codex"]);
+        const cp = await this.runner.run(["docker", "cp", localCodexAuth, `${container}:/home/agent/.codex/auth.json`]);
         if (cp.exitCode === 0) {
           return { exitCode: 0, stdout: "Authenticated using local ~/.codex/auth.json", stderr: "" };
         }
@@ -354,7 +365,7 @@ export class HarnessAuth {
         "-i",
         "-e",
         `PI_API_KEY=${apiKey}`,
-        "erneste-pi",
+        container,
         "sh",
         "-c",
         `mkdir -p /home/agent/.pi && node -e 'const fs=require("fs"); fs.writeFileSync("/home/agent/.pi/auth.json", JSON.stringify({ apiKey: process.env.PI_API_KEY }, null, 2));'`,
@@ -367,31 +378,34 @@ export class HarnessAuth {
         "-i",
         "-e",
         `ANTHROPIC_API_KEY=${apiKey}`,
-        "erneste-claude",
+        container,
         "sh",
         "-c",
         `mkdir -p /home/agent/.claude && node -e 'const fs=require("fs"); fs.writeFileSync("/home/agent/.claude/erneste-api-key", process.env.ANTHROPIC_API_KEY || "", { mode: 0o600 });'`,
       ]);
     }
-    return loginHarness(harness, this.runner);
+    return loginHarness(harness, this.runner, id);
   }
 
-  async logout(harness: Harness) {
+  async logout(harness: Harness, connectionId?: string) {
+    const id = connectionId ?? harness;
+    const container = `erneste-${id}`;
     if (harness === "codex") {
       return this.runner.run([
         "docker",
         "exec",
-        "erneste-codex",
+        container,
         "sh",
         "-c",
         "codex logout 2>/dev/null || true; rm -f /home/agent/.codex/auth.json",
       ]);
     }
     if (harness === "antigravity") {
+      this.agyUsageCache.delete(id);
       return this.runner.run([
         "docker",
         "exec",
-        "erneste-antigravity",
+        container,
         "sh",
         "-c",
         "rm -rf /home/agent/.config/agy /home/agent/.gemini /home/agent/.local/share/antigravity-cli",
@@ -401,7 +415,7 @@ export class HarnessAuth {
       return this.runner.run([
         "docker",
         "exec",
-        "erneste-opencode",
+        container,
         "sh",
         "-c",
         "opencode auth logout 2>/dev/null || true",
@@ -411,7 +425,7 @@ export class HarnessAuth {
       return this.runner.run([
         "docker",
         "exec",
-        "erneste-pi",
+        container,
         "sh",
         "-c",
         "rm -f /home/agent/.pi/auth.json",
@@ -421,7 +435,7 @@ export class HarnessAuth {
       return this.runner.run([
         "docker",
         "exec",
-        "erneste-claude",
+        container,
         "sh",
         "-c",
         "claude logout 2>/dev/null || true; rm -f /home/agent/.claude/erneste-api-key /home/agent/.claude/.credentials.json",

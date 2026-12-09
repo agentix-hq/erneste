@@ -13,6 +13,9 @@ export class AllowlistEgressProxy {
       log?: (message: string) => void;
     },
   ) {}
+  setAllowedDomains(domains: string[]) {
+    this.options.allowedDomains = [...new Set(domains)];
+  }
   private allowed(host: string, port: number) {
     host = host.toLowerCase();
     return (

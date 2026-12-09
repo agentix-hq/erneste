@@ -7,13 +7,16 @@ import { ClaudeAdapter } from "./claude";
 import type { HarnessAdapter, HarnessType } from "../types";
 export const FX_MODEL_CATALOG = ["Local Default", "Qwen 3 32B", "Llama 4 Scout"];
 export class HarnessAdapterRegistry {
-  private adapters = new Map<HarnessType, HarnessAdapter>();
-  register(adapter: HarnessAdapter) {
-    this.adapters.set(adapter.harness, adapter);
+  private adapters = new Map<string, HarnessAdapter>();
+  register(adapter: HarnessAdapter, key?: string) {
+    this.adapters.set(key ?? adapter.harness, adapter);
     return this;
   }
-  get(harness: HarnessType) {
+  get(harness: string) {
     return this.adapters.get(harness);
+  }
+  delete(key: string) {
+    return this.adapters.delete(key);
   }
   list() {
     return [...this.adapters.values()];
