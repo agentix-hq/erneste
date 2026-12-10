@@ -1,6 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { and, desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
+import { serveStatic } from 'hono/bun';
 import { createMiddleware } from 'hono/factory';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
@@ -2678,6 +2681,25 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         return c.json({ error: 'invalid_grant', error_description: err instanceof Error ? err.message : String(err) }, 400);
       }
     });
+
+  // Serve built React/Vite Web UI when present (all-in-one Docker / production mode)
+  const webDistDir = resolve(process.env.ERNESTE_WEB_DIST ?? resolve(import.meta.dir, '../../web/dist'));
+  if (existsSync(resolve(webDistDir, 'index.html'))) {
+    app.use('/assets/*', serveStatic({ root: webDistDir }));
+    app.get('*', async (c, next) => {
+      const p = c.req.path;
+      if (p.startsWith('/api/') || p === '/api' || p.startsWith('/.well-known/') || p.startsWith('/oauth/')) {
+        return next();
+      }
+      const candidate = resolve(webDistDir, p.replace(/^\/+/, ''));
+      if (p !== '/' && candidate.startsWith(webDistDir) && existsSync(candidate)) {
+        return new Response(Bun.file(candidate));
+      }
+      return new Response(Bun.file(resolve(webDistDir, 'index.html')), {
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    });
+  }
 
   return routes;
 }
