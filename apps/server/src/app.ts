@@ -1,3 +1,4 @@
+import { voiceRoutes } from './voice';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -86,6 +87,8 @@ type Credentials = { email: string; password: string };
 export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime } = {}) {
   const app = new Hono();
   const auth = createAuth(db);
+  const voice = voiceRoutes(db, auth);
+  app.use('/api/voice/*', async (c) => voice.fetch(c.req.raw));
   const requireAuth = options.requireAuth ?? true;
   const runtime = options.runtime ?? createRuntime(db);
   const { broadcast } = runtime;
@@ -196,6 +199,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       if (!session) return c.json({ error: 'Unauthorized' }, 401);
       return next();
     })
+
 
     // Cross-tab SSE event stream
     .get('/api/events', (c) =>

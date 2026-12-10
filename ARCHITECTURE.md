@@ -31,3 +31,11 @@ flowchart LR
 1. **API Authentication**: Better Auth session middleware protects `/api/*` (exempting `/api/health`, `/api/auth/*`, and `/api/mcp` which validates per-profile scoped Bearer tokens hashed with SHA-256).
 2. **Sandbox Egress**: Containers attach to a `docker network --internal` and route outbound HTTP/HTTPS traffic through `AllowlistEgressProxy`, which permits only the Erneste MCP Gateway and configured model API domains and rejects all other hosts with `403 Forbidden`.
 3. **Permission Layer**: Every tool execution passes through `evaluatePolicy` + `ApprovalManager` (`allow` / `ask` / `deny`) with audit logging and fail-closed timeouts.
+
+## Voice
+
+The Web UI captures a finished recording and converts it to mono 16 kHz, 16-bit PCM WAV. The authenticated `/api/voice` routes validate the recording and send either a multipart OpenAI-compatible transcription request or Wyoming PCM audio events. Wyoming model discovery uses `describe` and `info`. The server applies time and size limits and keeps audio in memory for the request.
+
+The operator controls the server-wide provider in SQLite app settings. The OpenAI-compatible API key uses the existing secret encryption and requires a deployment-specific `ERNESTE_SECRET_KEY`. Multi-user deployments identify the operator by `ERNESTE_VOICE_ADMIN_USER_ID`. Other signed-in users can transcribe through the saved provider and receive a status without endpoint or credential details. The server allows LAN providers and refuses HTTP redirects.
+
+Read aloud uses browser speech synthesis with a browser-local voice preference. Automatic selection uses local voices.

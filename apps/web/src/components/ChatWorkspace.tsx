@@ -1,3 +1,6 @@
+import { Mic, Square } from 'lucide-react';
+import { useDictation, voiceRequest, type VoiceStatus } from '../lib/voice';
+import { AssistantSpeech } from './AssistantSpeech';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Paperclip, Route } from 'lucide-react';
 import { ernesteApi, type Agent, type Approval, type Message, type RouterConfig, type Sandbox, type Session } from '../lib/api';
@@ -8,7 +11,6 @@ import { ComposerPicker } from './ComposerPicker';
 import { Marker, MarkerContent, MarkerIcon } from './ui/marker';
 import { HatIcon } from './HatIcon';
 import { SessionActions } from './SessionActions';
-import { MarkdownRenderer as Markdown } from './MarkdownRenderer';
 function formatDuration(seconds: number): string {
   if (seconds < 60) return `${seconds}s`;
   const mins = Math.floor(seconds / 60);
@@ -440,6 +442,44 @@ export function ChatWorkspace({
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    const refresh = () => {
+      void voiceRequest<VoiceStatus>('settings').then(({ enabled }) => {
+        if (mounted) setVoiceEnabled(enabled);
+      }).catch(() => { if (mounted) setVoiceEnabled(false); });
+    };
+    refresh();
+    window.addEventListener('erneste:voice-settings', refresh);
+    return () => {
+      mounted = false;
+      window.removeEventListener('erneste:voice-settings', refresh);
+    };
+  }, []);
+  const dictation = useDictation((transcript) => {
+    const input = textarea.current;
+    if (!input) return;
+    const { value, selectionStart } = input;
+    const before = value.slice(0, selectionStart);
+    const after = value.slice(selectionStart);
+    const prefix = before && !/\s$/.test(before) ? ' ' : '';
+    const suffix = after && !/^\s|^[.,!?;:]/.test(after) ? ' ' : '';
+    const inserted = prefix + transcript + suffix;
+    setText(before + inserted + after);
+    requestAnimationFrame(() => {
+      if (textarea.current !== input) return;
+      input.focus();
+      input.setSelectionRange(selectionStart + inserted.length, selectionStart + inserted.length);
+      input.style.height = 'auto';
+      input.style.height = `${input.scrollHeight}px`;
+    });
+  });
+  const showMic = voiceEnabled || dictation.state !== 'idle';
+  const micLabel = {
+    idle: 'Start dictation', permission: 'Waiting for microphone permission…',
+    recording: 'Finish dictation', loading: 'Transcribing…',
+  }[dictation.state];
   useEffect(() => {
     const viewport = bottom.current?.closest(
       '[data-radix-scroll-area-viewport]',
@@ -504,6 +544,10 @@ export function ChatWorkspace({
           ))}
         </div>
       )}
+      {showMic && <div role="status" className="px-3 text-xs">
+        {dictation.error || (dictation.state === 'recording' ? 'Recording…' :
+          dictation.state !== 'idle' ? micLabel : '')}
+      </div>}
       <div className="composer-toolbar">
         <div>
           <input
@@ -531,6 +575,14 @@ export function ChatWorkspace({
         </div>
         <div className="composer-actions">
           <ComposerPicker session={session} sandboxes={sandboxes} routers={routers} onChange={onChange} />
+          {showMic && (
+            <button type="button" aria-label={micLabel} aria-description="Finished recordings are sent to the configured transcription provider."
+              title={dictation.supported ? micLabel + ' · Audio is sent to the configured provider' : 'Microphone recording requires a supported browser and secure connection'}
+              disabled={!dictation.supported || dictation.state === 'permission' || dictation.state === 'loading'}
+              onClick={() => void dictation.toggle()}>
+              {dictation.state === 'recording' ? <Square size={17} /> : <Mic size={17} />}
+            </button>
+          )}
           <button
             className="composer-send"
             aria-label="Send message"
@@ -741,7 +793,7 @@ export function ChatWorkspace({
                 !m.thinkingText ? (
                   <WaitingMarker sending={sending} startingSandbox={startingSandbox} />
                 ) : (
-                  <Markdown text={m.content} />
+                  <AssistantSpeech text={m.content} complete={!((busy || sending) && index === messages.length - 1)} />
                 )}
                 <div
                   className={
