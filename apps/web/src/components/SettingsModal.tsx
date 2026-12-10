@@ -1,3 +1,4 @@
+import { ComposioApps } from './ComposioApps';
 import { useEffect, useState } from 'react';
 import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff } from 'lucide-react';
 import { isModelFavorite, isModelHidden, sortModelsForHarness, useModelPrefs } from '../lib/model-prefs';
@@ -1761,6 +1762,7 @@ export function SettingsModal({
                 </div>
               </TabsContent>
               <TabsContent value="Tools" className="space-y-2">
+                <ComposioApps />
                 <div className="tools-section-heading"><h3>MCP servers</h3><button type="button" aria-label="Add MCP server" onClick={() => setAddingMcp(true)}><Plus size={18} /></button></div>
                 {mcps.length === 0 && <p>No MCP servers added.</p>}
                 {mcps.length > 0 && (

@@ -59,6 +59,13 @@ describe('Phase 2: Context-Tier Output Truncation & Code Mode', () => {
     })) as any;
     expect(chunk.chunk.length).toBe(1_904);
     expect(chunk.nextOffset).toBeNull();
+    await expect(gw.execute({ ...ctx, sessionId: 'other-session' }, 'read_output_chunk', {
+      outputHandle: res.outputHandle,
+    })).rejects.toThrow('Unknown or expired outputHandle');
+    await expect(gw.execute({ ...ctx, profileId: 'other-profile' }, 'read_output_chunk', {
+      outputHandle: res.outputHandle,
+    })).rejects.toThrow('Unknown or expired outputHandle');
+
   });
 
   test('Code Mode chains allowed tools and enforces deny policy on nested calls', async () => {

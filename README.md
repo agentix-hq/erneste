@@ -22,3 +22,20 @@ A harness-agnostic meta-harness, Docker-sandboxed runtime, and MCP Gateway putti
 - [GLOSSARY.md](./GLOSSARY.md) — Canonical domain terminology
 - [plans/active/erneste-mvp.md](./plans/active/erneste-mvp.md) — MVP specification & vertical implementation slices
 - [ARCHITECTURE-TODO.md](./ARCHITECTURE-TODO.md) — Post-MVP roadmap (Code Mode, OAuth 2.1, Parakeet dictation, voice prompting)
+
+
+## Composio Apps (optional)
+
+In a single-operator deployment, set `COMPOSIO_API_KEY` on the Erneste server
+and restart it. In **Settings → Tools → Composio Apps**, choose **Add Composio app**
+and search the live catalog available to the project. Open the hosted sign-in
+link and use **Check connection** after completing it. Apps without
+authentication can be added directly. If an app has no managed authentication,
+create an auth configuration for it in Composio and enter its auth config ID.
+Local-only toolkits require a separate local runner.
+
+A connected app exposes no actions until you use **Choose actions**. The
+selected actions appear in the existing Agent Profile tool permissions, which
+still decide whether discovery and execution are allowed. **Disconnect** removes
+the app's actions from Erneste. To revoke the external OAuth connection as well,
+remove it in Composio or in the provider account.
