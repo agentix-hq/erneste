@@ -1,0 +1,23 @@
+services:
+  erneste:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: erneste:latest
+    container_name: erneste
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+      - "8080:8080"
+    environment:
+      PORT: "3001"
+      ERNESTE_DB_PATH: /data/erneste.sqlite
+      ERNESTE_WEB_ORIGIN: http://localhost:3001
+      ERNESTE_PROXY_BIND_HOST: "0.0.0.0"
+      ERNESTE_PROXY_URL: http://host.docker.internal:8080
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - erneste-data:/data
+
+volumes:
+  erneste-data:
