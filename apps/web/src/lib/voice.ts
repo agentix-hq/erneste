@@ -5,6 +5,16 @@ export type VoiceSettings =
   | { provider: 'openai'; baseUrl: string; model: string; hasKey?: boolean; apiKey?: string }
   | { provider: 'wyoming'; host: string; port: number; model?: string };
 
+export type VoiceInputProvider =
+  | { id: string; name: string; active: boolean; provider: 'browser'; lang?: string }
+  | { id: string; name: string; active: boolean; provider: 'openai'; baseUrl: string; model: string; hasKey?: boolean; apiKey?: string }
+  | { id: string; name: string; active: boolean; provider: 'wyoming'; host: string; port: number; model?: string };
+
+export type VoiceOutputProvider =
+  | { id: string; name: string; active: boolean; provider: 'browser'; voiceURI?: string }
+  | { id: string; name: string; active: boolean; provider: 'openai'; baseUrl: string; model: string; voice?: string; hasKey?: boolean; apiKey?: string }
+  | { id: string; name: string; active: boolean; provider: 'wyoming'; host: string; port: number; voice?: string };
+
 export async function voiceRequest<T>(operation: string, init?: RequestInit): Promise<T> {
   const response = await fetch('/api/voice/' + operation, {
     ...init, credentials: 'same-origin', headers: { 'X-Erneste-Voice': '1', ...init?.headers },
@@ -14,7 +24,38 @@ export async function voiceRequest<T>(operation: string, init?: RequestInit): Pr
   return result;
 }
 
-export type VoiceStatus = { enabled: boolean; canConfigure: boolean; settings?: VoiceSettings };
+export type VoiceStatus = {
+  enabled: boolean;
+  canConfigure: boolean;
+  activeProvider?: 'browser' | 'openai' | 'wyoming' | null;
+  activeLang?: string;
+  settings?: VoiceSettings;
+  providers?: VoiceInputProvider[];
+  outputProviders?: VoiceOutputProvider[];
+};
+
+type BrowserSpeechRecognition = {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+};
+
+function getSpeechRecognitionCtor(): (new () => BrowserSpeechRecognition) | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const w = window as unknown as {
+    SpeechRecognition?: new () => BrowserSpeechRecognition;
+    webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition;
+}
+
+export const speechRecognitionSupported = Boolean(getSpeechRecognitionCtor());
 
 async function toWav(recording: Blob) {
   // Offline decoding resamples to 16 kHz. Rendering into one channel applies the browser's downmix.
@@ -55,11 +96,33 @@ let activeDictation: AbortController | null = null;
 export function useDictation(onText: (text: string) => void, seconds = 55) {
   const [state, setState] = useState<'idle' | 'permission' | 'recording' | 'loading'>('idle');
   const [error, setError] = useState('');
+  const [activeProvider, setActiveProvider] = useState<'browser' | 'openai' | 'wyoming' | null>(null);
+  const [activeLang, setActiveLang] = useState<string | undefined>(undefined);
   const current = useRef<AbortController | null>(null);
   const finish = useRef<(() => void) | null>(null);
-  const supported = Boolean(window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === 'function' &&
+  const mediaSupported = Boolean(window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === 'function' &&
     typeof MediaRecorder !== 'undefined' && typeof OfflineAudioContext !== 'undefined');
-  useEffect(() => () => current.current?.abort(), []);
+  const supported = activeProvider === 'browser' ? speechRecognitionSupported : mediaSupported;
+
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () => {
+      void voiceRequest<VoiceStatus>('settings')
+        .then((status) => {
+          if (cancelled) return;
+          setActiveProvider(status.activeProvider ?? null);
+          setActiveLang(status.activeLang);
+        })
+        .catch(() => {});
+    };
+    refresh();
+    window.addEventListener('erneste:voice-settings', refresh);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('erneste:voice-settings', refresh);
+      current.current?.abort();
+    };
+  }, []);
 
   async function toggle() {
     if (finish.current) {
@@ -75,6 +138,88 @@ export function useDictation(onText: (text: string) => void, seconds = 55) {
     activeDictation = controller;
     current.current = controller;
     setError('');
+
+    if (activeProvider === 'browser') {
+      const Ctor = getSpeechRecognitionCtor();
+      if (!Ctor) {
+        current.current = null;
+        if (activeDictation === controller) activeDictation = null;
+        setError('Web Speech API is not supported in this browser.');
+        return;
+      }
+      setState('recording');
+      try {
+        const transcript = await new Promise<string>((resolve, reject) => {
+          const recognition = new Ctor();
+          recognition.continuous = true;
+          recognition.interimResults = false;
+          recognition.lang = activeLang || navigator.language || 'en-US';
+          const parts: string[] = [];
+          let settled = false;
+          const stop = () => {
+            finish.current = null;
+            try { recognition.stop(); } catch {}
+          };
+          const timeout = window.setTimeout(stop, seconds * 1000);
+          const cleanup = () => {
+            clearTimeout(timeout);
+            controller.signal.removeEventListener('abort', abort);
+            finish.current = null;
+          };
+          const abort = () => {
+            cleanup();
+            try { recognition.abort(); } catch {}
+            if (!settled) {
+              settled = true;
+              reject(controller.signal.reason);
+            }
+          };
+          recognition.onresult = (event) => {
+            for (let i = 0; i < event.results.length; i++) {
+              const res = event.results[i];
+              if (res?.isFinal && res[0]?.transcript) {
+                parts.push(res[0].transcript.trim());
+              }
+            }
+          };
+          recognition.onerror = (event) => {
+            cleanup();
+            if (!settled) {
+              settled = true;
+              reject(new Error(
+                event.error === 'not-allowed'
+                  ? 'Microphone permission was denied.'
+                  : `Speech recognition error: ${event.error}`,
+              ));
+            }
+          };
+          recognition.onend = () => {
+            cleanup();
+            if (!settled) {
+              settled = true;
+              resolve(parts.join(' ').trim());
+            }
+          };
+          controller.signal.addEventListener('abort', abort, { once: true });
+          finish.current = stop;
+          recognition.start();
+        });
+        if (!controller.signal.aborted) {
+          if (transcript) onText(transcript);
+          else setError('No speech was detected.');
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : 'Dictation failed.');
+        }
+      } finally {
+        current.current = null;
+        if (activeDictation === controller) activeDictation = null;
+        if (!controller.signal.aborted) setState('idle');
+      }
+      return;
+    }
+
     setState('permission');
     let stream: MediaStream | undefined;
     try {
