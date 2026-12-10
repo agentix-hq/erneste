@@ -180,7 +180,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     // Session auth middleware for all other /api/* routes
     .use('/api/*', async (c, next) => {
       const path = c.req.path;
-      if (path === '/api/health' || path.startsWith('/api/auth/') || path === '/api/mcp') {
+      if (
+        path === '/api/health' ||
+        path.startsWith('/api/auth/') ||
+        path === '/api/mcp' ||
+        /^\/api\/tools\/remote-mcps\/[^/]+\/oauth\/callback$/.test(path)
+      ) {
         return next();
       }
       if (!requireAuth) return next();
@@ -1212,8 +1217,9 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const existing = db.select().from(schema.remoteMcps).where(eq(schema.remoteMcps.id, id)).get();
       if (!existing) return c.json({ error: 'Remote MCP not found' }, 404);
       try {
-        const origin = new URL(c.req.url).origin;
-        const redirectUri = `${origin}/api/tools/remote-mcps/${encodeURIComponent(id)}/oauth/callback`;
+        const reqOrigin = c.req.header('origin')?.trim();
+        const origin = (reqOrigin && /^https?:\/\//i.test(reqOrigin) ? reqOrigin : null) || process.env.ERNESTE_WEB_ORIGIN || new URL(c.req.url).origin;
+        const redirectUri = `${origin.replace(/\/+$/, '')}/api/tools/remote-mcps/${encodeURIComponent(id)}/oauth/callback`;
         const discovery = await discoverMcpOAuth(existing.url);
         const prev = parseStoredOAuth(existing.oauthJson);
         let clientId = prev.clientId;
@@ -1947,6 +1953,30 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const result = await runtime.harnessAuth.logout(conn.kind, conn.id);
       if (conn.kind === 'antigravity') runtime.harnessAuth.clearAntigravityUsageCache(conn.id);
       return c.json({ harness: conn.id, ...result });
+    })
+    .get('/api/sandboxes/:harness/logs', rpcInput<{ query: { tail?: string } }>(), async (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const rawTail = Number(c.req.query('tail') ?? 100);
+      const tail = Number.isFinite(rawTail) ? Math.max(10, Math.min(2000, Math.floor(rawTail))) : 100;
+      const proc = Bun.spawn(['docker', 'logs', '--tail', String(tail), `erneste-${conn.id}`], {
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      const logs = [stdout, stderr].filter(Boolean).join('\n').trim();
+      return c.json({ harness: conn.id, tail, exitCode, logs: logs || '(no logs yet)' });
+    })
+    .post('/api/sandboxes/:harness/usage/refresh', async (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      if (conn.kind === 'antigravity') runtime.harnessAuth.clearAntigravityUsageCache(conn.id);
+      const authInfo = await runtime.harnessAuth.checkStatus(conn.kind, conn.id).catch(() => null);
+      return c.json({ harness: conn.id, usageLimits: authInfo?.usageLimits ?? null });
     })
     .get('/api/sandboxes/antigravity/usage-settings', (c) => {
       return c.json({ pollIntervalMinutes: getAntigravityPollMinutes() });

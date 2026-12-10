@@ -178,6 +178,23 @@ export function SettingsModal({
   const [draggedModelId, setDraggedModelId] = useState<string | null>(null);
   const [sandboxActionState, setSandboxActionState] = useState<Record<string, 'starting' | 'failed'>>({});
   const [creatingToken, setCreatingToken] = useState(false);
+  const [refreshingUsage, setRefreshingUsage] = useState(false);
+  const [logsOpen, setLogsOpen] = useState<Record<string, boolean>>({});
+  const [logsTail, setLogsTail] = useState<number>(100);
+  const [sandboxLogs, setSandboxLogs] = useState<Record<string, string>>({});
+  const [loadingLogs, setLoadingLogs] = useState(false);
+
+  async function fetchSandboxLogs(harnessId: string, tail: number) {
+    setLoadingLogs(true);
+    try {
+      const res = await ernesteApi.sandboxes.logs(harnessId, tail);
+      setSandboxLogs((cur) => ({ ...cur, [harnessId]: res.logs }));
+    } catch (err) {
+      setSandboxLogs((cur) => ({ ...cur, [harnessId]: String(err) }));
+    } finally {
+      setLoadingLogs(false);
+    }
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -1250,105 +1267,180 @@ export function SettingsModal({
                                   : sb?.status === 'running'
                                     ? 'Running'
                                     : 'Stopped';
-                            const dotColor =
-                              statusLabel === 'Running'
-                                ? 'bg-emerald-500'
-                                : statusLabel === 'Starting'
-                                  ? 'bg-amber-500 animate-pulse'
-                                  : statusLabel === 'Failed'
-                                    ? 'bg-red-500'
-                                    : 'bg-[var(--muted-foreground)]';
+                            const isLogsOpen = Boolean(logsOpen[selectedHarness]);
                             return (
                               <>
-                                <div className="mb-3 flex items-center justify-between gap-2">
-                                  <h4 className="!m-0">Sandbox Status</h4>
-                                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text)]">
-                                    <span className={`inline-block size-2 rounded-full ${dotColor}`} aria-hidden="true" />
-                                    {statusLabel}
-                                  </span>
-                                </div>
-                                <div className="harness-actions">
-                                  <Button
-                                    variant="secondary"
-                                    disabled={sb?.status === 'running' || actionState === 'starting'}
-                                    onClick={() =>
-                                      void run(async () => {
-                                        setSandboxActionState((cur) => ({ ...cur, [selectedHarness]: 'starting' }));
-                                        try {
-                                          await ernesteApi.sandboxes.start(selectedHarness);
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <h4 className="!m-0">Sandbox {statusLabel}</h4>
+                                  <div className="harness-actions">
+                                    <Button
+                                      variant="secondary"
+                                      disabled={sb?.status === 'running' || actionState === 'starting'}
+                                      onClick={() =>
+                                        void run(async () => {
+                                          setSandboxActionState((cur) => ({ ...cur, [selectedHarness]: 'starting' }));
+                                          try {
+                                            await ernesteApi.sandboxes.start(selectedHarness);
+                                            setSandboxActionState((cur) => {
+                                              const next = { ...cur };
+                                              delete next[selectedHarness];
+                                              return next;
+                                            });
+                                          } catch (err) {
+                                            setSandboxActionState((cur) => ({ ...cur, [selectedHarness]: 'failed' }));
+                                            throw err;
+                                          }
+                                        })
+                                      }
+                                    >
+                                      Start
+                                    </Button>
+                                    <Button
+                                      variant="secondary"
+                                      disabled={sb?.status !== 'running'}
+                                      onClick={() =>
+                                        void run(async () => {
+                                          await ernesteApi.sandboxes.stop(selectedHarness);
                                           setSandboxActionState((cur) => {
                                             const next = { ...cur };
                                             delete next[selectedHarness];
                                             return next;
                                           });
-                                        } catch (err) {
-                                          setSandboxActionState((cur) => ({ ...cur, [selectedHarness]: 'failed' }));
-                                          throw err;
-                                        }
-                                      })
-                                    }
-                                  >
-                                    Start
-                                  </Button>
-                                  <Button
-                                    variant="secondary"
-                                    disabled={sb?.status !== 'running'}
-                                    onClick={() =>
-                                      void run(async () => {
-                                        await ernesteApi.sandboxes.stop(selectedHarness);
-                                        setSandboxActionState((cur) => {
-                                          const next = { ...cur };
-                                          delete next[selectedHarness];
-                                          return next;
-                                        });
-                                      })
-                                    }
-                                  >
-                                    Stop
-                                  </Button>
+                                        })
+                                      }
+                                    >
+                                      Stop
+                                    </Button>
+                                    <Button
+                                      variant="secondary"
+                                      onClick={() => {
+                                        const nextOpen = !isLogsOpen;
+                                        setLogsOpen((cur) => ({ ...cur, [selectedHarness]: nextOpen }));
+                                        if (nextOpen) void fetchSandboxLogs(selectedHarness, logsTail);
+                                      }}
+                                    >
+                                      Logs
+                                    </Button>
+                                  </div>
                                 </div>
+                                {isLogsOpen && (
+                                  <div className="mt-3 space-y-2">
+                                    <div className="flex items-center justify-between gap-2 text-xs">
+                                      <select
+                                        aria-label="Log lines"
+                                        value={String(logsTail)}
+                                        onChange={(e) => {
+                                          const nextTail = Number(e.target.value);
+                                          setLogsTail(nextTail);
+                                          void fetchSandboxLogs(selectedHarness, nextTail);
+                                        }}
+                                        className="!m-0 h-auto w-auto rounded-md border border-[var(--border)] bg-[var(--card)] !px-2.5 !py-1 !pr-7 text-xs leading-normal text-[var(--text)]"
+                                      >
+                                        <option value="50">Last 50 lines</option>
+                                        <option value="100">Last 100 lines</option>
+                                        <option value="250">Last 250 lines</option>
+                                        <option value="500">Last 500 lines</option>
+                                      </select>
+                                      <button
+                                        type="button"
+                                        disabled={loadingLogs}
+                                        onClick={() => void fetchSandboxLogs(selectedHarness, logsTail)}
+                                        className="!m-0 !border-0 !bg-transparent !p-0 text-[11px] text-[var(--muted-foreground)] hover:text-[var(--text)] disabled:opacity-50"
+                                      >
+                                        {loadingLogs ? 'Loading...' : 'Refresh'}
+                                      </button>
+                                    </div>
+                                    <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-[var(--border)] bg-[var(--card)] p-2.5 text-[11px] text-[var(--muted-foreground)]">
+                                      {sandboxLogs[selectedHarness] ?? (loadingLogs ? 'Loading logs...' : '(no logs yet)')}
+                                    </pre>
+                                  </div>
+                                )}
                               </>
                             );
                           })()}
                         </div>
                     <div className="harness-detail-section">
-                      <h4>Authentication</h4>
                       {(() => {
                         const sb = sandboxes.find((item) => item.harness === selectedHarness);
                         const authed = Boolean(sb?.authenticated);
                         const limits = sb?.usageLimits;
+                        const authLabel = authed
+                          ? /api/i.test(sb?.authStatus ?? '')
+                            ? 'Logged in (API)'
+                            : 'Logged in (OAuth)'
+                          : sb?.status === 'running'
+                            ? 'Not signed in'
+                            : 'Sandbox stopped';
                         return (
-                          <div className="space-y-2">
-                            <p className="flex items-center gap-2">
-                              <span
-                                className={`inline-block size-2 rounded-full ${authed ? 'bg-emerald-500' : 'bg-amber-500'}`}
-                                aria-hidden="true"
-                              />
-                              <span>
-                                {authed
-                                  ? sb?.authStatus || 'Authenticated'
-                                  : sb?.status === 'running'
-                                    ? sb?.authStatus || 'Not signed in'
-                                    : 'Start sandbox to verify login'}
+                          <div className="space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <h4 className="!m-0">Authentication</h4>
+                              <span className="text-xs font-medium text-[var(--text)]">
+                                {authLabel}
                               </span>
-                            </p>
+                            </div>
                             {limits && (limits.summary || (limits.windows && limits.windows.length > 0)) && (
                               <div className="space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] p-2.5 text-xs">
-                                {limits.summary && <div className="font-medium text-[var(--text)]">{limits.summary}</div>}
-                                {limits.windows?.map((w) => (
-                                  <div key={w.label} className="space-y-1">
-                                    <div className="flex items-center justify-between text-[var(--muted-foreground)]">
-                                      <span>{w.label}</span>
-                                      <span>{w.usedPercent ?? 0}% used</span>
-                                    </div>
-                                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border)]">
-                                      <div
-                                        className="h-full rounded-full bg-[var(--accent)]"
-                                        style={{ width: `${Math.min(100, Math.max(0, w.usedPercent ?? 0))}%` }}
-                                      />
-                                    </div>
-                                  </div>
-                                ))}
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="font-medium text-[var(--text)]">{limits.summary || 'Usage'}</div>
+                                  <button
+                                    type="button"
+                                    disabled={refreshingUsage}
+                                    onClick={() =>
+                                      void run(async () => {
+                                        setRefreshingUsage(true);
+                                        try {
+                                          await ernesteApi.sandboxes.refreshUsage(selectedHarness);
+                                          await onRefresh();
+                                        } finally {
+                                          setRefreshingUsage(false);
+                                        }
+                                      })
+                                    }
+                                    className="!m-0 !border-0 !bg-transparent !p-0 text-[11px] font-normal text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)] disabled:opacity-50"
+                                  >
+                                    {refreshingUsage ? 'Refreshing...' : 'Refresh'}
+                                  </button>
+                                </div>
+                                <div className={`space-y-1.5 transition-opacity ${refreshingUsage ? 'opacity-40' : ''}`}>
+                                  {limits.windows?.map((w) => {
+                                    let resetLabel = '';
+                                    if (w.resetsAt) {
+                                      const diffMs = new Date(w.resetsAt).getTime() - Date.now();
+                                      if (Number.isFinite(diffMs) && diffMs > 0) {
+                                        const totalMins = Math.round(diffMs / 60000);
+                                        const days = Math.floor(totalMins / (60 * 24));
+                                        const hours = Math.floor((totalMins % (60 * 24)) / 60);
+                                        const mins = totalMins % 60;
+                                        resetLabel =
+                                          days > 0
+                                            ? `resets in ${days}d${hours > 0 ? ` ${hours}h` : ''}`
+                                            : hours > 0
+                                              ? `resets in ${hours}h${mins > 0 ? ` ${mins}m` : ''}`
+                                              : `resets in ${Math.max(1, mins)}m`;
+                                      }
+                                    }
+                                    return (
+                                      <div key={w.label} className="space-y-1">
+                                        <div className="flex items-center justify-between gap-2 text-[var(--muted-foreground)]">
+                                          <span className="min-w-0 truncate">
+                                            {w.label}
+                                            {resetLabel && (
+                                              <span className="ml-1.5 text-[11px] opacity-60">· {resetLabel}</span>
+                                            )}
+                                          </span>
+                                          <span className="shrink-0">{w.usedPercent ?? 0}% used</span>
+                                        </div>
+                                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border)]">
+                                          <div
+                                            className={`h-full rounded-full transition-colors ${refreshingUsage ? 'bg-[var(--muted-foreground)]' : 'bg-[var(--accent)]'}`}
+                                            style={{ width: `${Math.min(100, Math.max(0, w.usedPercent ?? 0))}%` }}
+                                          />
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
                               </div>
                             )}
                             {selectedKind === 'antigravity' && (
