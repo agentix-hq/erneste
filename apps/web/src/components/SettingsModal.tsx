@@ -45,6 +45,7 @@ type Item = {
   hasToken?: boolean;
   status?: string;
   exposedToolsJson?: string;
+  tokenType?: string;
   tokenPrefix?: string;
   agentProfileId?: string;
   createdAt?: string;
@@ -180,6 +181,7 @@ export function SettingsModal({
   const [draggedModelId, setDraggedModelId] = useState<string | null>(null);
   const [sandboxActionState, setSandboxActionState] = useState<Record<string, 'starting' | 'failed'>>({});
   const [creatingToken, setCreatingToken] = useState(false);
+  const [tokenType, setTokenType] = useState<'api' | 'mcp'>('api');
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const [logsOpen, setLogsOpen] = useState<Record<string, boolean>>({});
   const [logsTail, setLogsTail] = useState<number>(100);
@@ -239,6 +241,10 @@ export function SettingsModal({
   useEffect(() => {
     localStorage.setItem('theme', theme);
     applyTheme(theme, themeId, themes);
+    const customThemes = themes.filter((t) => !t.builtIn);
+    void ernesteApi.theme
+      .save({ scheme: theme, themeId, customThemes })
+      .catch(() => {});
   }, [theme, themeId, themes]);
   async function load() {
     try {
@@ -371,14 +377,6 @@ export function SettingsModal({
       aria-label={labelText}
       checked={checked}
       onCheckedChange={change}
-      style={{
-        width: 40,
-        height: 22,
-        borderRadius: 12,
-        background: checked ? 'var(--accent)' : 'var(--border)',
-        position: 'relative',
-        padding: 2,
-      }}
     />
   );
   const localVitePreview =
@@ -564,7 +562,7 @@ export function SettingsModal({
             overflow: 'hidden',
           }}
         >
-          <style>{`.settingsmodal [role=switch] > span { display:block; width:18px; height:18px; border-radius:50%; background:white; transition:transform .15s; } .settingsmodal [role=switch][data-state=checked] > span { transform:translateX(18px); } .settingsnav [role=tab][data-state=active] { background:var(--card); }`}</style>
+          <style>{`.settingsnav [role=tab][data-state=active] { background:var(--card); }`}</style>
           <Tabs
             value={activeTab}
             onValueChange={setActiveTab}
@@ -659,89 +657,126 @@ export function SettingsModal({
                   }}><span>Delete account</span><span aria-hidden="true">›</span></button>
                 </div>
                 <div className="mt-6 mb-2 flex items-center justify-between gap-2">
-                  <h3 className="!m-0">External MCP Gateway Bearer Tokens</h3>
+                  <h3 className="!m-0">External Tokens</h3>
                   <button
                     type="button"
-                    aria-label="Create bearer token"
-                    title="Create bearer token"
-                    onClick={() => setCreatingToken((open) => !open)}
+                    aria-label="Create external token"
+                    title="Create external token"
+                    onClick={() => setCreatingToken(true)}
                     className="!m-0 inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--card)] !p-0 text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]"
                   >
                     <Plus size={15} />
                   </button>
                 </div>
-                {tokens.length === 0 && !creatingToken && (
+                {tokens.length === 0 && (
                   <p className="py-4 text-center text-xs text-[var(--muted-foreground)]">
                     No tokens created. Create one to get started.
                   </p>
                 )}
-                {tokens.map((t) => (
-                  <div className="settingrow" key={t.id}>
-                    <span>
-                      {t.label} · <code>{t.tokenPrefix}</code>
-                      <br />
-                      <small>
-                        {agents.find((a) => a.id === t.agentProfileId)?.name ||
-                          t.agentProfileId}{' '}
-                        · {date(t.createdAt)}
-                      </small>
-                    </span>
-                    <Button
-                      variant="secondary"
-                      onClick={() =>
-                        void run(() => ernesteApi.bearerTokens.delete(t.id))
-                      }
-                    >
-                      Revoke
-                    </Button>
-                  </div>
-                ))}
-                {creatingToken && (
-                  <div className="mt-2 space-y-2 rounded-lg border border-[var(--border)] bg-[var(--card)] p-3">
-                    <Input
-                      aria-label="Token label"
-                      placeholder="Token label"
-                      value={label}
-                      onChange={(e) => setLabel(e.target.value)}
-                    />
-                    <select
-                      aria-label="Agent profile"
-                      value={agentId}
-                      onChange={(e) => setAgentId(e.target.value)}
-                    >
-                      <option value="">Select an Agent Profile</option>
-                      {agents.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="flex items-center justify-end gap-2">
+                {tokens.map((t) => {
+                  const isApi = t.tokenType === 'api';
+                  return (
+                    <div className="settingrow" key={t.id}>
+                      <span>
+                        <span className="inline-flex items-center gap-2">
+                          <span>{t.label}</span>
+                          <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
+                            {isApi ? 'API Token' : 'MCP Gateway'}
+                          </Badge>
+                          <code>{t.tokenPrefix}</code>
+                        </span>
+                        <br />
+                        <small>
+                          {isApi
+                            ? 'User API access'
+                            : agents.find((a) => a.id === t.agentProfileId)?.name ||
+                              t.agentProfileId}{' '}
+                          · {date(t.createdAt)}
+                        </small>
+                      </span>
                       <Button
                         variant="secondary"
-                        onClick={() => setCreatingToken(false)}
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        disabled={!agentId || !label.trim()}
                         onClick={() =>
-                          void run(async () => {
-                            const r = await ernesteApi.bearerTokens.create({
-                              agentProfileId: agentId,
-                              label,
-                            });
-                            setSecret(r.secret);
-                            setLabel('');
-                            setCreatingToken(false);
-                          })
+                          void run(() => ernesteApi.bearerTokens.delete(t.id))
                         }
                       >
-                        Create token
+                        Revoke
                       </Button>
                     </div>
-                  </div>
-                )}
+                  );
+                })}
+                <Dialog open={creatingToken} onOpenChange={setCreatingToken}>
+                  <DialogPortal>
+                    <DialogOverlay className="overlay nested-overlay" />
+                    <DialogContent className="modal nested-dialog space-y-3" aria-describedby={undefined}>
+                      <DialogTitle>Create external token</DialogTitle>
+                      <label className="block space-y-1">
+                        <span>Token type</span>
+                        <select
+                          aria-label="Token type"
+                          value={tokenType}
+                          onChange={(e) => setTokenType(e.target.value as 'api' | 'mcp')}
+                        >
+                          <option value="api">API Token (User)</option>
+                          <option value="mcp">MCP Gateway Bearer Token</option>
+                        </select>
+                      </label>
+                      <label className="block space-y-1">
+                        <span>Label</span>
+                        <Input
+                          aria-label="Token label"
+                          placeholder={tokenType === 'api' ? 'e.g. CLI integration' : 'e.g. External MCP client'}
+                          value={label}
+                          onChange={(e) => setLabel(e.target.value)}
+                        />
+                      </label>
+                      {tokenType === 'mcp' && (
+                        <label className="block space-y-1">
+                          <span>Agent Profile</span>
+                          <select
+                            aria-label="Agent profile"
+                            value={agentId}
+                            onChange={(e) => setAgentId(e.target.value)}
+                          >
+                            <option value="">Select an Agent Profile</option>
+                            {agents.map((a) => (
+                              <option key={a.id} value={a.id}>
+                                {a.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      <div className="flex items-center justify-end gap-2 pt-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => setCreatingToken(false)}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="button"
+                          disabled={!label.trim() || (tokenType === 'mcp' && !agentId)}
+                          onClick={() =>
+                            void run(async () => {
+                              const r = await ernesteApi.bearerTokens.create({
+                                tokenType,
+                                ...(tokenType === 'mcp' ? { agentProfileId: agentId } : {}),
+                                label: label.trim(),
+                              });
+                              setSecret(r.secret);
+                              setLabel('');
+                              setCreatingToken(false);
+                            })
+                          }
+                        >
+                          Create token
+                        </Button>
+                      </div>
+                    </DialogContent>
+                  </DialogPortal>
+                </Dialog>
                 {secret && (
                   <div>
                     <p>Copy this token now; it will not be shown again.</p>

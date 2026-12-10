@@ -168,6 +168,8 @@ CREATE TABLE IF NOT EXISTS connectors (
 );
 CREATE TABLE IF NOT EXISTS bearer_tokens (
   id TEXT PRIMARY KEY,
+  token_type TEXT NOT NULL DEFAULT 'mcp',
+  user_id TEXT,
   agent_profile_id TEXT NOT NULL,
   label TEXT NOT NULL,
   token_prefix TEXT NOT NULL,
@@ -259,6 +261,13 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   }
   if (!pluginCols.some((c) => c.name === 'proxy_ref')) {
     sqlite.exec('ALTER TABLE plugins ADD COLUMN proxy_ref TEXT');
+  }
+  const tokenCols = sqlite.query('PRAGMA table_info(bearer_tokens)').all() as { name: string }[];
+  if (!tokenCols.some((c) => c.name === 'token_type')) {
+    sqlite.exec("ALTER TABLE bearer_tokens ADD COLUMN token_type TEXT NOT NULL DEFAULT 'mcp'");
+  }
+  if (!tokenCols.some((c) => c.name === 'user_id')) {
+    sqlite.exec('ALTER TABLE bearer_tokens ADD COLUMN user_id TEXT');
   }
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS harness_connections (

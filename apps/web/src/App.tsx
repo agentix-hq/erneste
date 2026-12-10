@@ -13,7 +13,7 @@ import {
 } from './lib/api';
 import { Sidebar } from './components/Sidebar';
 import { HatIcon } from './components/HatIcon';
-import { applyTheme, selectedTheme } from './lib/themes';
+import { applyTheme, saveThemes, selectTheme, selectedTheme, type AppTheme } from './lib/themes';
 import { Pin, Route } from 'lucide-react';
 import { ChatWorkspace, type RoutingStatus } from './components/ChatWorkspace';
 import { SettingsModal } from './components/SettingsModal';
@@ -205,6 +205,19 @@ export default function App() {
   useEffect(() => {
     const applyAppearance = () => applyTheme(localStorage.getItem('theme') || 'Dark', selectedTheme());
     applyAppearance();
+    void ernesteApi.theme
+      .get()
+      .then((res) => {
+        if (!res.theme) return;
+        const { scheme, themeId, customThemes } = res.theme;
+        if (Array.isArray(customThemes) && customThemes.length > 0) {
+          saveThemes(customThemes as AppTheme[]);
+        }
+        if (scheme) localStorage.setItem('theme', scheme);
+        if (themeId) selectTheme(themeId);
+        else applyAppearance();
+      })
+      .catch(() => {});
     const media = window.matchMedia('(prefers-color-scheme: light)');
     media.addEventListener('change', applyAppearance);
     function openSearch(event: KeyboardEvent) {
