@@ -1,4 +1,10 @@
 //! Erneste's native mobile shell.
+pub mod account_view;
+pub mod chat_view;
+pub mod sessions_view;
+pub mod talk_view;
+pub mod transcripts_view;
+
 use rune::tok::type_;
 use rune::{
     col, el, row, secret_input, text, text_input, App, AppSpec, Cx, El, SecretInput, TextEdit,
@@ -19,6 +25,14 @@ pub enum SessionView {
 }
 
 pub struct State {
+    pub sessions: sessions_view::SessionsViewState,
+    pub chat: chat_view::ChatViewState,
+    pub transcripts: transcripts_view::TranscriptsViewState,
+    pub voice: talk_view::VoiceLoopState,
+    pub selected_agent: Option<String>,
+    pub server_auth: account_view::ServerAuthState,
+    pub voice_settings: account_view::VoiceSettingsState,
+    pub android_integrations: account_view::AndroidIntegrationsState,
     pub tab: Tab,
     pub session_view: SessionView,
     pub appearance: Appearance,
@@ -31,6 +45,14 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            sessions: Default::default(),
+            chat: Default::default(),
+            transcripts: Default::default(),
+            voice: Default::default(),
+            selected_agent: None,
+            server_auth: Default::default(),
+            voice_settings: Default::default(),
+            android_integrations: Default::default(),
             tab: Tab::Talk,
             session_view: SessionView::Sessions,
             appearance: Appearance::System,
@@ -137,6 +159,10 @@ fn onboarding(s: &State, t: Tokens) -> El {
                 .fill(color(t.canvas))
                 .on_secret_edit(|s: &mut State| &mut s.password),
         )
+        .child(button("Sign in", "sign-in", true, t).on_press(|s: &mut State| {
+            s.server_auth.server_url = s.server.text.clone();
+            s.onboarding = false;
+        }))
 }
 /// A reusable, themed pill selector with Rune Kit's accessible segment behavior.
 pub fn segmented_control(
@@ -149,21 +175,6 @@ pub fn segmented_control(
         .fit()
         .on_pick(on_pick)
         .build(&rune_theme_erneste::kit(t))
-}
-fn sessions_toggle(s: &State, t: Tokens) -> El {
-    segmented_control(
-        &["Sessions", "Agents"],
-        usize::from(s.session_view == SessionView::Agents),
-        t,
-        |s: &mut State, index, _| {
-            s.session_view = if index == 0 {
-                SessionView::Sessions
-            } else {
-                SessionView::Agents
-            };
-        },
-    )
-    .key("sessions-toggle")
 }
 
 fn account(s: &State, t: Tokens) -> El {
@@ -194,6 +205,15 @@ fn account(s: &State, t: Tokens) -> El {
     }
     themes
 }
+fn open_session(s: &mut State, id: String) {
+    s.chat = Default::default();
+    if let Some(item) = s.sessions.sessions.iter().find(|item| item.session.id == id) {
+        s.chat.picker = chat_view::ComposerPickerState::from_session(&item.session);
+        s.chat.session = Some(item.session.clone());
+    }
+    s.sessions.dispatch(sessions_view::SessionsAction::OpenSession(id));
+    s.tab = Tab::Sessions;
+}
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = THEMES[s.theme].resolve(s.appearance, cx.system_dark());
     if s.onboarding {
@@ -208,24 +228,47 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     content = match s.tab {
         Tab::Talk => content
             .child(title("Talk", t.text))
-            .child(label("Quick Assist", t.muted)),
-        Tab::Transcripts => content
-            .child(title("Transcripts", t.text))
-            .child(label("Your voice sessions will appear here.", t.muted)),
-        Tab::Sessions => content.child(sessions_toggle(s, t)).child(label(
-            if s.session_view == SessionView::Sessions {
-                "Sessions"
+            .child(talk_view::agent_rail_picker(&s.sessions.agents, s.selected_agent.as_deref(), t, |s, id| s.selected_agent = id))
+            .child(talk_view::voice_waveform(0.0, t))
+            .child(talk_view::voice_loop_button(s.voice, t, |s| s.voice.toggle()))
+            .child(talk_view::live_caption_card(s.voice, "", None, t, |s| { s.voice.toggle_mute(); }, |s| { s.voice.barge_in(); })),
+        Tab::Transcripts => {
+            let mut c = content.child(title("Transcripts", t.text)).child(transcripts_view::transcript_list(
+                &s.transcripts, t, |s, id| s.transcripts.selected_id = Some(id),
+                |s| s.transcripts.archived_expanded = !s.transcripts.archived_expanded));
+            if let Some(entry) = s.transcripts.selected() {
+                c = c.child(transcripts_view::prompt_transcript_sheet(entry, t, |_s, _id| {}, |s, id| {
+                    s.transcripts.selected_id = None;
+                    open_session(s, id);
+                }, |s| s.transcripts.selected_id = None));
+            }
+            c
+        }
+        Tab::Sessions => {
+            if matches!(&s.sessions.pending_action, Some(sessions_view::SessionsAction::OpenSession(_))) {
+                let c = content.child(button("Back", "chat-back", false, t).on_press(|s: &mut State| {
+                    s.sessions.pending_action = None;
+                    s.chat = Default::default();
+                }));
+                c.child(chat_view::session_chat_screen(&s.chat, t, |s: &mut State| &mut s.chat))
             } else {
-                "Agent Profiles"
-            },
-            t.text,
-        )),
+                let mut c = content.child(sessions_view::sessions_header(&s.sessions, t, |s: &mut State| &mut s.sessions));
+                c = c.child(match s.sessions.sub_tab {
+                    sessions_view::SessionsSubTab::Sessions => sessions_view::session_list(&s.sessions, t, |s: &mut State| &mut s.sessions, open_session),
+                    sessions_view::SessionsSubTab::Agents => sessions_view::agent_grid_list(&s.sessions.agents, t, |s: &mut State| &mut s.sessions),
+                });
+                if let Some(sheet) = sessions_view::session_actions_sheet(&s.sessions, t, |s: &mut State| &mut s.sessions) { c = c.child(sheet); }
+                if let Some(sheet) = sessions_view::command_palette_sheet(&s.sessions, t, |s: &mut State| &mut s.sessions, open_session) { c = c.child(sheet); }
+                c
+            }
+        }
         Tab::Account => content.child(title("Account", t.text)).child(
-            account(s, t)
-                .scroll(rune::ScrollSpec::default())
-                .shrink()
-                .min_h(0.0),
-        ),
+            col().gap(12.0)
+                .child(account_view::server_auth_card(&s.server_auth, t, |s| s.onboarding = true, |s| s.onboarding = true))
+                .child(account_view::voice_settings_card(&s.voice_settings, t, |s, v| s.voice_settings.stt = v, |s, v| s.voice_settings.tts = v, |s, v| s.voice_settings.auto_read_aloud = v))
+                .child(account_view::android_integrations_card(&s.android_integrations, t, |_s| {}, |_s, _v| {}))
+                .child(account(s, t))
+                .scroll(rune::ScrollSpec::default()).shrink().min_h(0.0)),
     };
     let mut nav = row()
         .key("bottom-navigation")
