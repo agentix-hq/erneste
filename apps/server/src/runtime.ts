@@ -1,3 +1,4 @@
+import { createComposioApps } from './composio';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -193,7 +194,8 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
       listConnectors: async () => db.select().from(schema.connectors).all(),
     }),
   );
-  const localSources = [pluginHost, connectorHub.asGatewayTransport()];
+  const composioApps = createComposioApps(db);
+  const localSources = [pluginHost, connectorHub.asGatewayTransport(), composioApps.transport];
   const sources: ConnectorToolTransport[] = [...localSources];
   const searchProviders: WebSearchProvider[] = [];
   const webSearchRouter = new WebSearchRouter(searchProviders);
@@ -471,6 +473,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     pluginHost,
     approvalManager,
     connectorHub,
+    composioApps,
     remoteMcpRegistry,
     webSearchRouter,
     gateway,

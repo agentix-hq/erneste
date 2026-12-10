@@ -11,6 +11,7 @@ services:
       - "8080:8080"
     environment:
       PORT: "3001"
+      COMPOSIO_API_KEY: "${COMPOSIO_API_KEY:-}"
       ERNESTE_DB_PATH: /data/erneste.sqlite
       ERNESTE_WEB_ORIGIN: http://localhost:3001
       ERNESTE_PROXY_BIND_HOST: "0.0.0.0"

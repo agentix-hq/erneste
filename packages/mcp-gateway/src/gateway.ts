@@ -35,19 +35,19 @@ export function trimSchema(value: unknown, tier: ContextTier): unknown {
   );
 }
 export class McpGateway {
-  private outputHandles = new Map<string, string>();
+  private outputHandles = new Map<string, { text: string; profileId: string; sessionId: string }>();
   constructor(
     private sources: ConnectorToolTransport[],
     private approvals: ApprovalManager,
     private search: WebSearchProvider,
   ) {}
-  private capOutput(value: unknown, tier: ContextTier): unknown {
-    const limit = OUTPUT_TIER_LIMITS[tier];
+  private capOutput(value: unknown, ctx: GatewayContext): unknown {
+    const limit = OUTPUT_TIER_LIMITS[ctx.tier];
     const serialized =
       typeof value === 'string' ? value : JSON.stringify(value);
     if (!serialized || serialized.length <= limit) return value;
-    const outputHandle = `out-${crypto.randomUUID().slice(0, 8)}`;
-    this.outputHandles.set(outputHandle, serialized);
+    const outputHandle = `out-${crypto.randomUUID()}`;
+    this.outputHandles.set(outputHandle, { text: serialized, profileId: ctx.profileId, sessionId: ctx.sessionId });
     if (this.outputHandles.size > 100) {
       const oldest = this.outputHandles.keys().next().value;
       if (oldest) this.outputHandles.delete(oldest);
@@ -60,9 +60,12 @@ export class McpGateway {
       nextOffset: limit,
     };
   }
-  read_output_chunk(outputHandle: string, offset = 0, limit = 4_096) {
-    const full = this.outputHandles.get(outputHandle);
-    if (full === undefined) throw new Error('Unknown or expired outputHandle');
+  private readOutputChunk(ctx: GatewayContext, outputHandle: string, offset = 0, limit = 4_096) {
+    const entry = this.outputHandles.get(outputHandle);
+    if (!entry || entry.profileId !== ctx.profileId || entry.sessionId !== ctx.sessionId) {
+      throw new Error('Unknown or expired outputHandle');
+    }
+    const full = entry.text;
     const safeOffset = Math.max(0, Math.min(offset, full.length));
     const safeLimit = Math.max(1, Math.min(limit, 65_536));
     const chunk = full.slice(safeOffset, safeOffset + safeLimit);
@@ -129,7 +132,8 @@ export class McpGateway {
     args: Record<string, unknown>,
   ) {
     if (name === 'read_output_chunk') {
-      return this.read_output_chunk(
+      return this.readOutputChunk(
+        ctx,
         String(args.outputHandle ?? ''),
         Number(args.offset ?? 0),
         Number(args.limit ?? OUTPUT_TIER_LIMITS[ctx.tier]),
@@ -146,7 +150,7 @@ export class McpGateway {
       throw new Error('Permission denied');
     for (const source of this.sources)
       if ((await source.tools()).some((t) => t.name === name))
-        return this.capOutput(await source.execute(name, args), ctx.tier);
+        return this.capOutput(await source.execute(name, args), ctx);
     throw new Error('Unknown tool');
   }
   async executeCode(
@@ -159,7 +163,7 @@ export class McpGateway {
       (toolName, args) => this.execute(ctx, toolName, args),
       timeoutMs,
     );
-    return this.capOutput(result, ctx.tier);
+    return this.capOutput(result, ctx);
   }
   async web_search(ctx: GatewayContext, query: string) {
     if (
@@ -170,6 +174,6 @@ export class McpGateway {
       }))
     )
       throw new Error('Permission denied');
-    return this.capOutput(await this.search.search(query), ctx.tier);
+    return this.capOutput(await this.search.search(query), ctx);
   }
 }

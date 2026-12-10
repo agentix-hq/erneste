@@ -1160,7 +1160,15 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         };
       });
 
+      const login = await auth.api.getSession({ headers: c.req.raw.headers });
+      const composioSources = runtime.composioApps.status(login?.user.id).apps
+        .filter((app) => app.state === 'connected' && app.actions.length)
+        .map((app) => ({
+          id: 'composio-' + app.slug, kind: 'mcp' as const, name: 'Composio: ' + app.label,
+          wildcard: 'composio.' + app.slug.toLowerCase() + '.*', tools: app.actions.map((a) => a.toolName),
+        }));
       const sources = [
+        ...composioSources,
         ...mcpSources,
         ...pluginSources,
         ...connectorSources,
@@ -1173,6 +1181,55 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         },
       ];
       return c.json({ sources });
+    })
+    .get('/api/tools/composio', async (c) => {
+      const login = await auth.api.getSession({ headers: c.req.raw.headers });
+      return c.json(runtime.composioApps.status(login?.user.id));
+    })
+    .get('/api/tools/composio/:resource', async (c) => {
+      const login = await auth.api.getSession({ headers: c.req.raw.headers });
+      if (!login || !runtime.composioApps.status(login.user.id).configured) {
+        return c.json({ error: 'Composio requires a configured single-operator deployment.' }, 403);
+      }
+      const search = (c.req.query('search') ?? '').slice(0, 100);
+      const cursor = (c.req.query('cursor') ?? '').slice(0, 1024);
+      try {
+        switch (c.req.param('resource')) {
+          case 'catalog': return c.json(await runtime.composioApps.catalog(login.user.id, search, cursor));
+          case 'actions': return c.json(await runtime.composioApps.actions(login.user.id, c.req.query('app') ?? '', cursor, search));
+          default: return c.json({ error: 'Unknown resource.' }, 404);
+        }
+      } catch {
+        return c.json({ error: 'Could not load the Composio catalog.' }, 502);
+      }
+    })
+    .post('/api/tools/composio/:action', async (c) => {
+      if (c.req.header('content-type')?.split(';')[0] !== 'application/json') {
+        return c.json({ error: 'JSON requests are required.' }, 415);
+      }
+      const login = await auth.api.getSession({ headers: c.req.raw.headers });
+      if (!login || !runtime.composioApps.status(login.user.id).configured) {
+        return c.json({ error: 'Composio requires a configured single-operator deployment.' }, 403);
+      }
+      const body = await c.req.json().catch(() => null);
+      if (!body || typeof body.app !== 'string' || (body.authConfig !== undefined
+          && (typeof body.authConfig !== 'string' || !/^ac_[a-zA-Z0-9_-]{1,125}$/.test(body.authConfig)))) {
+        return c.json({ error: 'Invalid app or auth config.' }, 400);
+      }
+      try {
+        const id = login.user.id;
+        switch (c.req.param('action')) {
+          case 'connect': return c.json(await runtime.composioApps.connect(id, body.app, body.authConfig));
+          case 'verify': return c.json(await runtime.composioApps.verify(id, body.app));
+          case 'disconnect': return c.json(await runtime.composioApps.disconnect(id, body.app));
+          case 'select':
+            if (typeof body.action !== 'string' || typeof body.selected !== 'boolean') return c.json({ error: 'Invalid action.' }, 400);
+            return c.json(await runtime.composioApps.select(id, body.app, body.action, body.selected));
+          default: return c.json({ error: 'Unknown action.' }, 404);
+        }
+      } catch {
+        return c.json({ error: 'Could not update the Composio app. Check its configuration and connection.' }, 502);
+      }
     })
     .get('/api/tools/remote-mcps', (c) =>
       c.json({
