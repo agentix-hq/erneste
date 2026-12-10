@@ -188,6 +188,8 @@ export const connectors = sqliteTable('connectors', {
 
 export const bearerTokens = sqliteTable('bearer_tokens', {
   id: text('id').primaryKey(),
+  tokenType: text('token_type').notNull().default('mcp'),
+  userId: text('user_id'),
   agentProfileId: text('agent_profile_id').notNull(),
   label: text('label').notNull(),
   tokenPrefix: text('token_prefix').notNull(),

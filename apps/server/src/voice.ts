@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import { createConnection } from 'node:net';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { createAuth } from './auth';
 import type { ErnesteDb } from './db';
-import { appSettings, user } from './db/schema';
+import { appSettings, bearerTokens, user } from './db/schema';
 import { decryptSecret, encryptSecret } from '../../../packages/mcp-gateway/src/index';
 import { getOAuthSecretKey } from './oauth-store';
 
@@ -12,24 +13,69 @@ const format = { rate: 16000, width: 2, channels: 1 };
 const audioLimit = 60 * format.rate * format.width + 44;
 const responseLimit = 256 * 1024;
 const field = z.string().trim().min(1).max(256);
-const configSchema = z.discriminatedUnion('provider', [
+const httpUrl = z.string().max(2048).url().refine((value) => {
+  const url = new URL(value);
+  return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash;
+});
+const apiKeyField = z.string().max(4096).regex(/^[!-~]*$/).optional();
+const hostField = field.regex(/^[a-zA-Z0-9._:-]+$/);
+const portField = z.number().int().min(1).max(65535);
+
+const legacyConfigSchema = z.discriminatedUnion('provider', [
   z.object({ provider: z.literal('off') }),
+  z.object({ provider: z.literal('openai'), model: field, baseUrl: httpUrl, apiKey: apiKeyField }),
+  z.object({ provider: z.literal('wyoming'), model: field.optional(), host: hostField, port: portField }),
+]);
+
+const inputProviderSchema = z.discriminatedUnion('provider', [
   z.object({
-    provider: z.literal('openai'), model: field,
-    baseUrl: z.string().max(2048).url().refine((value) => {
-      const url = new URL(value);
-      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash;
-    }),
-    apiKey: z.string().max(4096).regex(/^[!-~]*$/).optional(),
+    id: field, name: field, active: z.boolean(),
+    provider: z.literal('browser'), lang: z.string().trim().max(32).optional(),
   }),
   z.object({
-    provider: z.literal('wyoming'), model: field.optional(),
-    host: field.regex(/^[a-zA-Z0-9._:-]+$/), port: z.number().int().min(1).max(65535),
+    id: field, name: field, active: z.boolean(),
+    provider: z.literal('openai'), model: field, baseUrl: httpUrl, apiKey: apiKeyField,
+  }),
+  z.object({
+    id: field, name: field, active: z.boolean(),
+    provider: z.literal('wyoming'), model: field.optional(), host: hostField, port: portField,
   }),
 ]);
-type Config = z.infer<typeof configSchema>;
-type Stored = Exclude<Config, { provider: 'openai' }> |
-  (Omit<Extract<Config, { provider: 'openai' }>, 'apiKey'> & { keyEnc?: string });
+
+const outputProviderSchema = z.discriminatedUnion('provider', [
+  z.object({
+    id: field, name: field, active: z.boolean(),
+    provider: z.literal('browser'), voiceURI: z.string().max(512).optional(),
+  }),
+  z.object({
+    id: field, name: field, active: z.boolean(),
+    provider: z.literal('openai'), model: field, voice: field.optional(), baseUrl: httpUrl, apiKey: apiKeyField,
+  }),
+  z.object({
+    id: field, name: field, active: z.boolean(),
+    provider: z.literal('wyoming'), voice: field.optional(), host: hostField, port: portField,
+  }),
+]);
+
+const multiConfigSchema = z.object({
+  providers: z.array(inputProviderSchema).max(32),
+  outputProviders: z.array(outputProviderSchema).max(32).optional(),
+});
+
+type InputProviderInput = z.infer<typeof inputProviderSchema>;
+type StoredInputProvider =
+  | Extract<InputProviderInput, { provider: 'browser' | 'wyoming' }>
+  | (Omit<Extract<InputProviderInput, { provider: 'openai' }>, 'apiKey'> & { keyEnc?: string });
+
+type OutputProviderInput = z.infer<typeof outputProviderSchema>;
+type StoredOutputProvider =
+  | Extract<OutputProviderInput, { provider: 'browser' | 'wyoming' }>
+  | (Omit<Extract<OutputProviderInput, { provider: 'openai' }>, 'apiKey'> & { keyEnc?: string });
+
+type Stored =
+  | { provider: 'off' }
+  | { provider: 'openai'; model: string; baseUrl: string; keyEnc?: string }
+  | { provider: 'wyoming'; model?: string; host: string; port: number };
 
 async function read(body: ReadableStream<Uint8Array> | null, limit: number, signal: AbortSignal) {
   if (!body) return Buffer.alloc(0);
@@ -131,14 +177,28 @@ async function transcribe(config: Exclude<Stored, { provider: 'off' }>, audio: B
     form.set('file', new Blob([new Uint8Array(audio)], { type: 'audio/wav' }), 'recording.wav');
     form.set('model', config.model);
     if (language) form.set('language', language);
-    const base = config.baseUrl.replace(/\/+$/, '').replace(/\/v1$/, '');
+    const base = config.baseUrl
+      .replace(/\/+$/, '')
+      .replace(/\/v1\/audio\/transcriptions$/, '')
+      .replace(/\/v1$/, '');
     const response = await fetch(base + '/v1/audio/transcriptions', {
       method: 'POST', body: form, signal, redirect: 'error',
       headers: config.keyEnc ? { Authorization: 'Bearer ' + decryptSecret(config.keyEnc, getOAuthSecretKey()) } : {},
     });
     if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error('Transcription rejected');
+      const errBody = await read(response.body, 4096, signal).then((b) => b.toString().trim()).catch(() => '');
+      let detail = '';
+      if (errBody) {
+        try {
+          const parsed = JSON.parse(errBody);
+          const msg = parsed?.error?.message ?? parsed?.message ?? parsed?.error;
+          const code = parsed?.error?.code;
+          detail = [code, typeof msg === 'string' ? msg : ''].filter(Boolean).join(': ');
+        } catch {
+          detail = errBody.slice(0, 200);
+        }
+      }
+      throw new Error(`Provider returned HTTP ${response.status}${detail ? ` (${detail})` : ''}`);
     }
     const body = (await read(response.body, responseLimit, signal)).toString().trim();
     if (response.headers.get('content-type')?.includes('json') || body.startsWith('{')) {
@@ -160,51 +220,202 @@ async function transcribe(config: Exclude<Stored, { provider: 'off' }>, audio: B
   return z.object({ text: z.string() }).parse(result).text.trim();
 }
 
+function toLegacySettings(provider?: StoredInputProvider): Stored {
+  if (!provider || provider.provider === 'browser') return { provider: 'off' };
+  if (provider.provider === 'openai') {
+    const { baseUrl, model, keyEnc } = provider;
+    return { provider: 'openai', baseUrl, model, ...(keyEnc ? { keyEnc } : {}) };
+  }
+  const { host, port, model } = provider;
+  return { provider: 'wyoming', host, port, ...(model ? { model } : {}) };
+}
+
+function serializeInputProvider(provider: StoredInputProvider) {
+  if (provider.provider === 'openai') {
+    const { keyEnc, ...rest } = provider;
+    return { ...rest, hasKey: Boolean(keyEnc) };
+  }
+  return provider;
+}
+
+function serializeOutputProvider(provider: StoredOutputProvider) {
+  if (provider.provider === 'openai') {
+    const { keyEnc, ...rest } = provider;
+    return { ...rest, hasKey: Boolean(keyEnc) };
+  }
+  return provider;
+}
+
+const defaultOutputProviders: StoredOutputProvider[] = [
+  { id: 'browser-default', name: 'Browser speech', active: true, provider: 'browser', voiceURI: '' },
+];
+
 export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) {
-  const load = (): Stored => {
+  const loadInputs = (): StoredInputProvider[] => {
     const row = db.select().from(appSettings).where(eq(appSettings.key, 'voice_input')).get();
-    return row ? JSON.parse(row.value) : { provider: 'off' };
+    if (!row) return [];
+    const parsed = JSON.parse(row.value);
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed && typeof parsed === 'object' && 'providers' in parsed && Array.isArray(parsed.providers)) {
+      return parsed.providers;
+    }
+    if (parsed && typeof parsed === 'object' && parsed.provider && parsed.provider !== 'off') {
+      const name = parsed.provider === 'wyoming' ? 'Wyoming' : 'OpenAI-compatible';
+      return [{ id: 'default', name, active: true, ...parsed }];
+    }
+    return [];
   };
+
+  const loadOutputs = (): StoredOutputProvider[] => {
+    const row = db.select().from(appSettings).where(eq(appSettings.key, 'voice_output')).get();
+    if (!row) return defaultOutputProviders;
+    const parsed = JSON.parse(row.value);
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed && typeof parsed === 'object' && 'providers' in parsed && Array.isArray(parsed.providers)) {
+      return parsed.providers;
+    }
+    return defaultOutputProviders;
+  };
+
   return new Hono().all('/api/voice/:operation', async (c) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
-    if (!session) return c.json({ error: 'Unauthorized' }, 401);
-    if (c.req.method !== 'GET' && (!c.req.header('X-Erneste-Voice') ||
+    let userId: string | undefined = session?.user?.id;
+    let viaBearer = false;
+    if (!userId) {
+      const authHeader = c.req.header('Authorization') ?? '';
+      if (authHeader.toLowerCase().startsWith('bearer ')) {
+        const raw = authHeader.slice(7).trim();
+        if (raw) {
+          const tokenHash = createHash('sha256').update(raw).digest('hex');
+          const found = db.select().from(bearerTokens).where(eq(bearerTokens.tokenHash, tokenHash)).get();
+          if (found && found.tokenType === 'api') {
+            if (!found.userId || db.select({ id: user.id }).from(user).where(eq(user.id, found.userId)).get()) {
+              userId = found.userId ?? 'api-token';
+              viaBearer = true;
+            }
+          }
+        }
+      }
+    }
+    if (!userId) return c.json({ error: 'Unauthorized' }, 401);
+    if (!viaBearer && c.req.method !== 'GET' && (!c.req.header('X-Erneste-Voice') ||
       c.req.header('Sec-Fetch-Site') === 'cross-site')) return c.json({ error: 'Forbidden' }, 403);
     const configuredAdmin = process.env.ERNESTE_VOICE_ADMIN_USER_ID;
     const canConfigure = configuredAdmin
-      ? session.user.id === configuredAdmin
+      ? userId === configuredAdmin
       : process.env.ERNESTE_ALLOW_MULTI_USER !== '1' &&
         db.select({ id: user.id }).from(user).limit(2).all().length === 1;
     const operation = c.req.param('operation');
-    const config = load();
-    const enabled = config.provider !== 'off';
+    const inputProviders = loadInputs();
+    const activeInput = inputProviders.find((p) => p.active);
+    const config = toLegacySettings(activeInput);
+    const enabled = Boolean(activeInput);
+    const activeProvider = activeInput?.provider ?? null;
+    const activeLang = activeInput?.provider === 'browser' ? activeInput.lang : undefined;
     c.header('Cache-Control', 'no-store');
     if (operation === 'settings' && c.req.method === 'GET') {
-      if (!canConfigure) return c.json({ enabled, canConfigure });
-      if (config.provider === 'openai') {
-        const { keyEnc, ...settings } = config;
-        return c.json({ enabled, canConfigure, settings: { ...settings, hasKey: Boolean(keyEnc) } });
-      }
-      return c.json({ enabled, canConfigure, settings: config });
+      if (!canConfigure) return c.json({ enabled, canConfigure, activeProvider, ...(activeLang ? { activeLang } : {}) });
+      const outputProviders = loadOutputs();
+      const legacy = config.provider === 'openai'
+        ? { provider: 'openai' as const, baseUrl: config.baseUrl, model: config.model, hasKey: Boolean(config.keyEnc) }
+        : config;
+      return c.json({
+        enabled,
+        canConfigure,
+        activeProvider,
+        ...(activeLang ? { activeLang } : {}),
+        settings: legacy,
+        providers: inputProviders.map(serializeInputProvider),
+        outputProviders: outputProviders.map(serializeOutputProvider),
+      });
     }
     if (operation === 'settings' && c.req.method === 'PUT') {
       if (!canConfigure) return c.json({ error: 'Forbidden' }, 403);
       try {
-        const raw = await read(c.req.raw.body, 8192, AbortSignal.timeout(5000));
-        const input = configSchema.parse(JSON.parse(raw.toString()));
+        const raw = await read(c.req.raw.body, 32768, AbortSignal.timeout(5000));
+        const body = JSON.parse(raw.toString());
+        const now = new Date().toISOString();
+        if (body && typeof body === 'object' && 'providers' in body) {
+          const parsed = multiConfigSchema.parse(body);
+          const prevInputs = new Map(loadInputs().map((p) => [p.id, p]));
+          let seenActiveInput = false;
+          const nextInputs: StoredInputProvider[] = [];
+          for (const item of parsed.providers) {
+            const active = item.active && !seenActiveInput;
+            if (active) seenActiveInput = true;
+            if (item.provider === 'openai') {
+              const { apiKey, ...fields } = item;
+              if (apiKey && !process.env.ERNESTE_SECRET_KEY?.trim()) {
+                return c.json({ error: 'Set ERNESTE_SECRET_KEY on the server before saving an API key.' }, 400);
+              }
+              const prev = prevInputs.get(item.id);
+              const keyEnc = apiKey
+                ? encryptSecret(apiKey, getOAuthSecretKey())
+                : apiKey === undefined && prev?.provider === 'openai' && fields.baseUrl === prev.baseUrl
+                  ? prev.keyEnc
+                  : undefined;
+              nextInputs.push({ ...fields, active, ...(keyEnc ? { keyEnc } : {}) });
+            } else {
+              nextInputs.push({ ...item, active });
+            }
+          }
+          const inRow = { key: 'voice_input', value: JSON.stringify({ providers: nextInputs }), updatedAt: now };
+          db.insert(appSettings).values(inRow).onConflictDoUpdate({ target: appSettings.key, set: inRow }).run();
+
+          if (parsed.outputProviders !== undefined) {
+            const prevOutputs = new Map(loadOutputs().map((p) => [p.id, p]));
+            let seenActiveOutput = false;
+            const nextOutputs: StoredOutputProvider[] = [];
+            for (const item of parsed.outputProviders) {
+              const active = item.active && !seenActiveOutput;
+              if (active) seenActiveOutput = true;
+              if (item.provider === 'openai') {
+                const { apiKey, ...fields } = item;
+                if (apiKey && !process.env.ERNESTE_SECRET_KEY?.trim()) {
+                  return c.json({ error: 'Set ERNESTE_SECRET_KEY on the server before saving an API key.' }, 400);
+                }
+                const prev = prevOutputs.get(item.id);
+                const keyEnc = apiKey
+                  ? encryptSecret(apiKey, getOAuthSecretKey())
+                  : apiKey === undefined && prev?.provider === 'openai' && fields.baseUrl === prev.baseUrl
+                    ? prev.keyEnc
+                    : undefined;
+                nextOutputs.push({ ...fields, active, ...(keyEnc ? { keyEnc } : {}) });
+              } else {
+                nextOutputs.push({ ...item, active });
+              }
+            }
+            const outRow = { key: 'voice_output', value: JSON.stringify({ providers: nextOutputs }), updatedAt: now };
+            db.insert(appSettings).values(outRow).onConflictDoUpdate({ target: appSettings.key, set: outRow }).run();
+          }
+          return c.json({ saved: true });
+        }
+
+        const input = legacyConfigSchema.parse(body);
         let settings: Stored = input;
         if (input.provider === 'openai') {
           const { apiKey, ...fields } = input;
           if (apiKey && !process.env.ERNESTE_SECRET_KEY?.trim()) {
             return c.json({ error: 'Set ERNESTE_SECRET_KEY on the server before saving an API key.' }, 400);
           }
-          const previous = load();
-          settings = { ...fields, keyEnc: apiKey
-            ? encryptSecret(apiKey, getOAuthSecretKey())
-            : apiKey === undefined && previous.provider === 'openai' && fields.baseUrl === previous.baseUrl
-              ? previous.keyEnc : undefined };
+          settings = {
+            ...fields,
+            keyEnc: apiKey
+              ? encryptSecret(apiKey, getOAuthSecretKey())
+              : apiKey === undefined && config.provider === 'openai' && fields.baseUrl === config.baseUrl
+                ? config.keyEnc
+                : undefined,
+          };
         }
-        const row = { key: 'voice_input', value: JSON.stringify(settings), updatedAt: new Date().toISOString() };
+        const nextInputs: StoredInputProvider[] = settings.provider === 'off'
+          ? []
+          : [{
+              id: 'default',
+              name: settings.provider === 'wyoming' ? 'Wyoming' : 'OpenAI-compatible',
+              active: true,
+              ...settings,
+            }];
+        const row = { key: 'voice_input', value: JSON.stringify({ providers: nextInputs }), updatedAt: now };
         db.insert(appSettings).values(row).onConflictDoUpdate({ target: appSettings.key, set: row }).run();
         return c.json({ saved: true });
       } catch {
@@ -214,9 +425,49 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
     if (c.req.method !== 'POST' || !['test', 'transcribe'].includes(operation)) {
       return c.json({ error: 'Not found' }, 404);
     }
-    if (!enabled) return c.json({ error: 'Voice input is disabled. See Settings → Voice.' }, 409);
     if (operation === 'test' && !canConfigure) return c.json({ error: 'Forbidden' }, 403);
     const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(25_000)]);
+    let targetConfig = config;
+    if (operation === 'test') {
+      try {
+        const raw = await read(c.req.raw.body, 8192, signal);
+        if (raw.length > 0) {
+          const parsed = z.object({
+            providerId: field.optional(),
+            config: z.discriminatedUnion('provider', [
+              z.object({ provider: z.literal('browser'), lang: z.string().trim().max(32).optional() }),
+              z.object({ provider: z.literal('openai'), model: field, baseUrl: httpUrl, apiKey: apiKeyField }),
+              z.object({ provider: z.literal('wyoming'), model: field.optional(), host: hostField, port: portField }),
+            ]).optional(),
+          }).parse(JSON.parse(raw.toString()));
+          if (parsed.config) {
+            if (parsed.config.provider === 'browser') return c.json({ ok: true, browser: true });
+            if (parsed.config.provider === 'openai') {
+              const { apiKey, ...fields } = parsed.config;
+              const existing = parsed.providerId ? inputProviders.find((p) => p.id === parsed.providerId) : undefined;
+              const keyEnc = apiKey
+                ? encryptSecret(apiKey, getOAuthSecretKey())
+                : apiKey === undefined && existing?.provider === 'openai' && fields.baseUrl === existing.baseUrl
+                  ? existing.keyEnc
+                  : undefined;
+              targetConfig = { ...fields, ...(keyEnc ? { keyEnc } : {}) };
+            } else {
+              targetConfig = parsed.config;
+            }
+          } else if (parsed.providerId) {
+            const found = inputProviders.find((p) => p.id === parsed.providerId);
+            if (!found) return c.json({ error: 'Voice provider not found' }, 404);
+            if (found.provider === 'browser') return c.json({ ok: true, browser: true });
+            targetConfig = toLegacySettings(found);
+          }
+        } else if (activeInput?.provider === 'browser') {
+          return c.json({ ok: true, browser: true });
+        }
+      } catch {
+        return c.json({ error: 'Invalid test request' }, 400);
+      }
+    }
+    if (targetConfig.provider === 'off') return c.json({ error: 'Voice input is disabled. See Settings → Voice.' }, 409);
     let audio: Buffer;
     const language = c.req.header('X-Erneste-Language');
     if (language && !/^[a-z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/.test(language)) {
@@ -235,13 +486,14 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
       return c.json({ error: 'Recording could not be uploaded or exceeded the size limit' }, 400);
     }
     try {
-      if (operation === 'test' && config.provider === 'wyoming') {
-        return c.json({ models: await models(config, signal) });
+      if (operation === 'test' && targetConfig.provider === 'wyoming') {
+        return c.json({ models: await models(targetConfig, signal) });
       }
-      const text = await transcribe(config, audio, signal, language);
+      const text = await transcribe(targetConfig, audio, signal, language);
       return operation === 'test' ? c.json({ ok: true }) : c.json({ text });
-    } catch {
-      return c.json({ error: signal.aborted ? 'Voice provider timed out' : 'Voice provider could not complete the request' }, signal.aborted ? 504 : 502);
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? err.message : 'Voice provider could not complete the request';
+      return c.json({ error: signal.aborted ? 'Voice provider timed out' : detail }, signal.aborted ? 504 : 502);
     }
   });
 }

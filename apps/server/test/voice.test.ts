@@ -69,7 +69,7 @@ test('OpenAI settings are authenticated and transcription sends normalized multi
   const old = process.env.ERNESTE_VOICE_ADMIN_USER_ID;
   process.env.ERNESTE_VOICE_ADMIN_USER_ID = 'a-different-user';
   try {
-    expect(await (await request('settings')).json()).toEqual({ enabled: true, canConfigure: false });
+    expect(await (await request('settings')).json()).toEqual({ enabled: true, canConfigure: false, activeProvider: 'openai' });
     expect((await request('settings', 'PUT', JSON.stringify(settings))).status).toBe(403);
     expect((await request('test', 'POST')).status).toBe(403);
     expect((await request('transcribe', 'POST', recording())).status).toBe(200);
@@ -120,4 +120,58 @@ test('Wyoming describes models, selects the sole model and exchanges framed PCM 
   expect(events[2]?.data).toEqual({ name: 'sole-model' });
   expect(events[3]?.data).toEqual({ rate: 16000, width: 2, channels: 1 });
   expect(events[4]?.payload).toEqual(Buffer.from([1, 2]));
+});
+
+test('Multiple voice input and output providers persist, enforce single active, and support testing by providerId', async () => {
+  const { request } = await setup();
+  const payload = {
+    providers: [
+      { id: 'wyoming-1', name: 'Office Whisper', active: true, provider: 'wyoming', host: '127.0.0.1', port: 10300 },
+      { id: 'wyoming-2', name: 'Lab Whisper', active: true, provider: 'wyoming', host: '127.0.0.1', port: 10301 },
+    ],
+    outputProviders: [
+      { id: 'browser-1', name: 'Browser Default', active: true, provider: 'browser', voiceURI: '' },
+      { id: 'wyoming-tts-1', name: 'Piper TTS', active: false, provider: 'wyoming', host: '127.0.0.1', port: 10200, voice: 'en_US-lessac' },
+    ],
+  };
+  expect((await request('settings', 'PUT', JSON.stringify(payload))).status).toBe(200);
+  const stored = await (await request('settings')).json();
+  expect(stored.enabled).toBe(true);
+  expect(stored.providers).toHaveLength(2);
+  expect(stored.providers[0].active).toBe(true);
+  expect(stored.providers[1].active).toBe(false);
+  expect(stored.outputProviders).toHaveLength(2);
+  expect(stored.outputProviders[1].name).toBe('Piper TTS');
+  expect((await request('test', 'POST', JSON.stringify({ providerId: 'missing-id' }))).status).toBe(404);
+});
+
+test('POST /api/voice/transcribe accepts user API Bearer tokens without session cookies', async () => {
+  const { app, request } = await setup();
+  const server = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    async fetch() {
+      return Response.json({ text: 'from bearer token' });
+    },
+  });
+  cleanup.push(() => { void server.stop(true); });
+  expect((await request('settings', 'PUT', JSON.stringify({
+    provider: 'openai', baseUrl: server.url.href, model: 'parakeet-ultra',
+  }))).status).toBe(200);
+
+  const created = await app.request('/api/settings/tokens', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tokenType: 'api', label: 'Mini CLI' }),
+  });
+  expect(created.status).toBe(201);
+  const { secret } = await created.json() as { secret: string };
+  expect(secret.startsWith('ern_api_')).toBe(true);
+
+  const response = await app.request('/api/voice/transcribe', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${secret}` },
+    body: recording(),
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ text: 'from bearer token' });
 });

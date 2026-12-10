@@ -424,10 +424,15 @@ export const ernesteApi = {
   },
   bearerTokens: {
     list: () => readSuccess(rpc.api.settings.tokens.$get()),
-    create: (json: { agentProfileId: string; label: string }) =>
+    create: (json: { tokenType?: 'mcp' | 'api'; agentProfileId?: string; label: string }) =>
       readSuccess(rpc.api.settings.tokens.$post({ json })),
     delete: (id: string) =>
       readSuccess(rpc.api.settings.tokens[':id'].$delete({ param: idParam(id) })),
+  },
+  theme: {
+    get: () => readSuccess(rpc.api.settings.theme.$get()),
+    save: (json: { scheme: string; themeId: string; customThemes?: unknown[] }) =>
+      readSuccess(rpc.api.settings.theme.$put({ json })),
   },
   search: (q: string, signal?: AbortSignal) =>
     readSuccess(rpc.api.search.$get({ query: { q } }, { init: { signal } })),

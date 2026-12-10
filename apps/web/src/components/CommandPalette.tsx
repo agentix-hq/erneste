@@ -5,25 +5,19 @@ import {
   MessageSquare,
   Moon,
   Plus,
-  Search,
   Settings,
   Wrench,
 } from 'lucide-react';
 import { ernesteApi } from '../lib/api';
 import {
-  Dialog,
-  DialogPortal,
-  DialogOverlay,
-  DialogContent,
-  DialogTitle,
-} from './ui/dialog';
-import {
   Command,
+  CommandDialog,
   CommandInput,
   CommandList,
   CommandItem,
   CommandEmpty,
   CommandGroup,
+  CommandSeparator,
 } from './ui/command';
 
 type SearchState = {
@@ -54,8 +48,10 @@ const quickActions = [
     run: () => {
       const root = document.documentElement;
       const theme = root.dataset.theme === 'light' ? 'Dark' : 'Light';
+      const themeId = selectedTheme();
       localStorage.setItem('theme', theme);
-      applyTheme(theme, selectedTheme());
+      applyTheme(theme, themeId);
+      void ernesteApi.theme.save({ scheme: theme, themeId }).catch(() => {});
     },
   },
 ];
@@ -129,87 +125,70 @@ export function CommandPalette({
     action.label.toLowerCase().includes(normalizedQuery),
   );
 
+  const hasGroups = groups.some((g) => g.rows?.length);
+
   return (
-    <Dialog
+    <CommandDialog
       open
+      title="Workspace search"
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
-      <DialogPortal>
-        <DialogOverlay className="overlay" />
-        <DialogContent
-          aria-describedby={undefined}
-          className="modal dialogcontent"
-        >
-          <DialogTitle className="sr-only">Workspace search</DialogTitle>
-          <Command label="Workspace search" shouldFilter={false}>
-            <div className="searchinput border-b border-[var(--border)] pb-2">
-              <Search
-                size={18}
-                aria-hidden="true"
-                className="shrink-0 text-[var(--muted)]"
-              />
-              <CommandInput
-                autoFocus
-                placeholder="Search sessions, agents, and tools…"
-                value={query}
-                onValueChange={setQuery}
-              />
-              <kbd>ESC</kbd>
-            </div>
-            <CommandList className="results">
-              <CommandEmpty>
-                {!currentSearch
-                  ? 'Searching…'
-                  : currentSearch.failed
-                    ? 'Search unavailable.'
-                    : 'No results.'}
-              </CommandEmpty>
-              {groups.map(({ label, Icon, rows, select }) =>
-                rows?.length ? (
-                  <CommandGroup heading={label} key={label}>
-                    {rows.map((row) => (
-                      <CommandItem
-                        key={row.id}
-                        value={`${label}:${row.id}`}
-                        onSelect={() => {
-                          onClose();
-                          select(row.id);
-                        }}
-                      >
-                        <span className="flex items-center gap-2">
-                          <Icon size={15} aria-hidden="true" />
-                          {row.label}
-                        </span>
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                ) : null,
-              )}
-              {actions.length > 0 && (
-                <CommandGroup heading="Quick Actions">
-                  {actions.map(({ label, Icon, run }) => (
-                    <CommandItem
-                      key={label}
-                      value={label}
-                      onSelect={() => {
-                        onClose();
-                        run();
-                      }}
-                    >
-                      <span className="flex items-center gap-2">
-                        <Icon size={15} aria-hidden="true" />
-                        {label}
-                      </span>
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              )}
-            </CommandList>
-          </Command>
-        </DialogContent>
-      </DialogPortal>
-    </Dialog>
+      <Command label="Workspace search" shouldFilter={false}>
+        <CommandInput
+          autoFocus
+          placeholder="Search sessions, agents, and tools…"
+          value={query}
+          onValueChange={setQuery}
+        />
+        <CommandList>
+          <CommandEmpty>
+            {!currentSearch
+              ? 'Searching…'
+              : currentSearch.failed
+                ? 'Search unavailable.'
+                : 'No results.'}
+          </CommandEmpty>
+          {groups.map(({ label, Icon, rows, select }) =>
+            rows?.length ? (
+              <CommandGroup heading={label} key={label}>
+                {rows.map((row) => (
+                  <CommandItem
+                    key={row.id}
+                    value={`${label}:${row.id}`}
+                    onSelect={() => {
+                      onClose();
+                      select(row.id);
+                    }}
+                  >
+                    <Icon aria-hidden="true" />
+                    <span>{row.label}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            ) : null,
+          )}
+          {hasGroups && actions.length > 0 && <CommandSeparator />}
+          {actions.length > 0 && (
+            <CommandGroup heading="Quick Actions">
+              {actions.map(({ label, Icon, run }) => (
+                <CommandItem
+                  key={label}
+                  value={label}
+                  onSelect={() => {
+                    onClose();
+                    run();
+                  }}
+                >
+                  <Icon aria-hidden="true" />
+                  <span>{label}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          )}
+        </CommandList>
+      </Command>
+    </CommandDialog>
   );
 }

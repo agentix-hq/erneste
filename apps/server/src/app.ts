@@ -196,8 +196,24 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       }
       if (!requireAuth) return next();
       const session = await auth.api.getSession({ headers: c.req.raw.headers });
-      if (!session) return c.json({ error: 'Unauthorized' }, 401);
-      return next();
+      if (session) return next();
+      const authHeader = c.req.header('Authorization') ?? '';
+      if (authHeader.toLowerCase().startsWith('bearer ')) {
+        const raw = authHeader.slice(7).trim();
+        if (raw) {
+          const found = db
+            .select()
+            .from(schema.bearerTokens)
+            .where(eq(schema.bearerTokens.tokenHash, hashToken(raw)))
+            .get();
+          if (found && found.tokenType === 'api') {
+            if (!found.userId || db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.id, found.userId)).get()) {
+              return next();
+            }
+          }
+        }
+      }
+      return c.json({ error: 'Unauthorized' }, 401);
     })
 
 
@@ -2527,13 +2543,17 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       return c.json({ tokens });
     })
 
-    .post('/api/settings/tokens', rpcInput<{ json: { agentProfileId?: string; label?: string } }>(), async (c) => {
+    .post('/api/settings/tokens', rpcInput<{ json: { tokenType?: 'mcp' | 'api'; agentProfileId?: string; label?: string } }>(), async (c) => {
       const body = await c.req.json();
-      const rawToken = `ern_mcp_${randomBytes(20).toString('hex')}`;
+      const tokenType = body.tokenType === 'api' ? 'api' : 'mcp';
+      const session = await auth.api.getSession({ headers: c.req.raw.headers });
+      const rawToken = `${tokenType === 'api' ? 'ern_api_' : 'ern_mcp_'}${randomBytes(20).toString('hex')}`;
       const record = {
         id: `tok-${crypto.randomUUID().slice(0, 8)}`,
-        agentProfileId: String(body.agentProfileId ?? 'agent-research'),
-        label: String(body.label ?? 'External Agent'),
+        tokenType,
+        userId: session?.user?.id ?? null,
+        agentProfileId: tokenType === 'api' ? '' : String(body.agentProfileId ?? 'agent-research'),
+        label: String(body.label ?? (tokenType === 'api' ? 'External API Token' : 'External Agent')),
         tokenPrefix: rawToken.slice(0, 14),
         tokenHash: hashToken(rawToken),
         createdAt: new Date().toISOString(),
@@ -2547,6 +2567,63 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       db.delete(schema.bearerTokens).where(eq(schema.bearerTokens.id, c.req.param('id'))).run();
       return c.json({ deleted: true });
     })
+
+    // Per-user Theme Preference
+    .get('/api/settings/theme', async (c) => {
+      const session = await auth.api.getSession({ headers: c.req.raw.headers });
+      let userId = session?.user?.id;
+      if (!userId) {
+        const authHeader = c.req.header('Authorization') ?? '';
+        if (authHeader.toLowerCase().startsWith('bearer ')) {
+          const raw = authHeader.slice(7).trim();
+          const found = raw
+            ? db.select().from(schema.bearerTokens).where(eq(schema.bearerTokens.tokenHash, hashToken(raw))).get()
+            : undefined;
+          if (found?.tokenType === 'api' && found.userId) userId = found.userId;
+        }
+      }
+      const key = `user_theme:${userId ?? 'default'}`;
+      const row = db.select().from(schema.appSettings).where(eq(schema.appSettings.key, key)).get();
+      if (!row) return c.json({ theme: null });
+      try {
+        return c.json({ theme: JSON.parse(row.value) as { scheme: string; themeId: string; customThemes?: unknown[] } });
+      } catch {
+        return c.json({ theme: null });
+      }
+    })
+
+    .put(
+      '/api/settings/theme',
+      rpcInput<{ json: { scheme: string; themeId: string; customThemes?: unknown[] } }>(),
+      async (c) => {
+        const session = await auth.api.getSession({ headers: c.req.raw.headers });
+        let userId = session?.user?.id;
+        if (!userId) {
+          const authHeader = c.req.header('Authorization') ?? '';
+          if (authHeader.toLowerCase().startsWith('bearer ')) {
+            const raw = authHeader.slice(7).trim();
+            const found = raw
+              ? db.select().from(schema.bearerTokens).where(eq(schema.bearerTokens.tokenHash, hashToken(raw))).get()
+              : undefined;
+            if (found?.tokenType === 'api' && found.userId) userId = found.userId;
+          }
+        }
+        const body = await c.req.json();
+        const scheme = typeof body.scheme === 'string' && ['Dark', 'Light', 'System'].includes(body.scheme)
+          ? body.scheme
+          : 'Dark';
+        const themeId = typeof body.themeId === 'string' && body.themeId.trim() ? body.themeId.trim() : 'erneste';
+        const payload = {
+          scheme,
+          themeId,
+          ...(Array.isArray(body.customThemes) ? { customThemes: body.customThemes } : {}),
+        };
+        const key = `user_theme:${userId ?? 'default'}`;
+        const row = { key, value: JSON.stringify(payload), updatedAt: new Date().toISOString() };
+        db.insert(schema.appSettings).values(row).onConflictDoUpdate({ target: schema.appSettings.key, set: row }).run();
+        return c.json({ saved: true, theme: payload });
+      },
+    )
 
     // Global Raycast-style Search (Cmd+K)
     .get('/api/search', rpcInput<{ query: { q?: string } }>(), (c) => {
