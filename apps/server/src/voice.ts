@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import { createConnection } from 'node:net';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { createAuth } from './auth';
 import type { ErnesteDb } from './db';
-import { appSettings, user } from './db/schema';
+import { appSettings, bearerTokens, user } from './db/schema';
 import { decryptSecret, encryptSecret } from '../../../packages/mcp-gateway/src/index';
 import { getOAuthSecretKey } from './oauth-store';
 
@@ -278,12 +279,30 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
 
   return new Hono().all('/api/voice/:operation', async (c) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
-    if (!session) return c.json({ error: 'Unauthorized' }, 401);
-    if (c.req.method !== 'GET' && (!c.req.header('X-Erneste-Voice') ||
+    let userId: string | undefined = session?.user?.id;
+    let viaBearer = false;
+    if (!userId) {
+      const authHeader = c.req.header('Authorization') ?? '';
+      if (authHeader.toLowerCase().startsWith('bearer ')) {
+        const raw = authHeader.slice(7).trim();
+        if (raw) {
+          const tokenHash = createHash('sha256').update(raw).digest('hex');
+          const found = db.select().from(bearerTokens).where(eq(bearerTokens.tokenHash, tokenHash)).get();
+          if (found && found.tokenType === 'api') {
+            if (!found.userId || db.select({ id: user.id }).from(user).where(eq(user.id, found.userId)).get()) {
+              userId = found.userId ?? 'api-token';
+              viaBearer = true;
+            }
+          }
+        }
+      }
+    }
+    if (!userId) return c.json({ error: 'Unauthorized' }, 401);
+    if (!viaBearer && c.req.method !== 'GET' && (!c.req.header('X-Erneste-Voice') ||
       c.req.header('Sec-Fetch-Site') === 'cross-site')) return c.json({ error: 'Forbidden' }, 403);
     const configuredAdmin = process.env.ERNESTE_VOICE_ADMIN_USER_ID;
     const canConfigure = configuredAdmin
-      ? session.user.id === configuredAdmin
+      ? userId === configuredAdmin
       : process.env.ERNESTE_ALLOW_MULTI_USER !== '1' &&
         db.select({ id: user.id }).from(user).limit(2).all().length === 1;
     const operation = c.req.param('operation');

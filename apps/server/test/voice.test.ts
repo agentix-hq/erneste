@@ -144,3 +144,34 @@ test('Multiple voice input and output providers persist, enforce single active, 
   expect(stored.outputProviders[1].name).toBe('Piper TTS');
   expect((await request('test', 'POST', JSON.stringify({ providerId: 'missing-id' }))).status).toBe(404);
 });
+
+test('POST /api/voice/transcribe accepts user API Bearer tokens without session cookies', async () => {
+  const { app, request } = await setup();
+  const server = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    async fetch() {
+      return Response.json({ text: 'from bearer token' });
+    },
+  });
+  cleanup.push(() => { void server.stop(true); });
+  expect((await request('settings', 'PUT', JSON.stringify({
+    provider: 'openai', baseUrl: server.url.href, model: 'parakeet-ultra',
+  }))).status).toBe(200);
+
+  const created = await app.request('/api/settings/tokens', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tokenType: 'api', label: 'Mini CLI' }),
+  });
+  expect(created.status).toBe(201);
+  const { secret } = await created.json() as { secret: string };
+  expect(secret.startsWith('ern_api_')).toBe(true);
+
+  const response = await app.request('/api/voice/transcribe', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${secret}` },
+    body: recording(),
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ text: 'from bearer token' });
+});
