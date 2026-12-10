@@ -1,3 +1,5 @@
+import { VoiceSettings } from './VoiceSettings';
+import { Mic } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff } from 'lucide-react';
 import { isModelFavorite, isModelHidden, sortModelsForHarness, useModelPrefs } from '../lib/model-prefs';
@@ -572,7 +574,7 @@ export function SettingsModal({
               <DialogTitle>Settings</DialogTitle>
               <TabsList aria-label="Settings sections">
                 {([
-                  ['Account', UserRound], ['Appearance', Palette], ['Sessions', MessageSquare],
+                  ['Account', UserRound], ['Appearance', Palette], ['Voice', Mic], ['Sessions', MessageSquare],
                   ['Routers', Route], ['Direct API', Cpu],
                   ['Harnesses', Boxes], ['Tools', Wrench], ['Connectors', Cable], ['More', Ellipsis],
                 ] as const).map(([label, Icon]) => (
@@ -1716,6 +1718,7 @@ export function SettingsModal({
                   })()}
                 </div>
               </TabsContent>
+              <TabsContent value="Voice"><VoiceSettings /></TabsContent>
               <TabsContent value="Appearance">
                 <h3>Color scheme</h3>
                 <div className="scheme-grid">

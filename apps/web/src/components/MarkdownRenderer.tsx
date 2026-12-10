@@ -24,7 +24,7 @@ function CodeBlock({
   }
 
   return (
-    <div className="my-2 overflow-hidden rounded-lg border border-[var(--border)] bg-[#141413]">
+    <div data-code-block className="my-2 overflow-hidden rounded-lg border border-[var(--border)] bg-[#141413]">
       <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-xs text-[var(--muted-foreground)]">
         <span className="font-mono">{language || 'text'}</span>
         <div className="flex items-center gap-1.5">
@@ -101,7 +101,7 @@ export function MarkdownRenderer({ text, depth = 0 }: { text: string; depth?: nu
           thead: ({ children }) => <thead className="bg-[var(--card)] text-xs uppercase tracking-wide text-[var(--muted-foreground)]">{children}</thead>,
           th: ({ children }) => <th className="border-b border-[var(--border)] px-3 py-2 font-medium">{children}</th>,
           td: ({ children }) => <td className="border-b border-[var(--border)]/60 px-3 py-2 align-top">{children}</td>,
-          pre: ({ children }) => <>{children}</>,
+          pre: ({ children }) => <div data-code-block>{children}</div>,
           code: ({ className, children, ...props }) => {
             const match = /language-([^\s]+)/.exec(className || '');
             const content = String(children ?? '').replace(/\n$/, '');
