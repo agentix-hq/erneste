@@ -34,7 +34,27 @@ const validTier = (value: unknown): value is ContextTier =>
 const rpcInput = <Input extends { json?: object; query?: object }>() =>
   createMiddleware<{}, string, { in: Input }>(async (_c, next) => next());
 
-import { MetaCapabilitySchema, type MetaCapability, type SessionStatus } from '@erneste/shared';
+import {
+  AgentModelOverrideSchema,
+  MetaCapabilitySchema,
+  ProviderWarmupConfigSchema,
+  RouterLocalityPolicySchema,
+  resolveEffectiveExecutionModel,
+  resolveEffectiveRouterModel,
+  type ConfiguredProviderInfo,
+  type MetaCapability,
+  type ProviderWarmupConfig,
+  type RouterPresetConfig,
+  type SessionStatus,
+} from '@erneste/shared';
+import { modelPreloadManager } from './model-preload';
+import {
+  executeTestPipelineRun,
+  getTestPipelineRun,
+  listTestPipelineRuns,
+  rerunTestPipeline,
+  validateTestPipelineSuite,
+} from './test-pipelines';
 import {
   buildAuthorizationUrl,
   decryptSecret,
@@ -84,8 +104,70 @@ function parseMetaCapabilities(raw: string | null | undefined): MetaCapability[]
 function serializeAgent(row: typeof schema.agentProfiles.$inferSelect) {
   return { ...row, metaCapabilities: parseMetaCapabilities(row.metaCapabilitiesJson) };
 }
+
+function parseWarmupConfig(raw: string | null | undefined): ProviderWarmupConfig {
+  try {
+    const parsed = JSON.parse(raw || '{}');
+    const checked = ProviderWarmupConfigSchema.safeParse(parsed);
+    if (checked.success) return checked.data;
+  } catch {}
+  return { enabled: false, driver: 'none' };
+}
+
+function loadConfiguredProviders(db: ErnesteDb): ConfiguredProviderInfo[] {
+  return db
+    .select()
+    .from(schema.directApiProviders)
+    .all()
+    .map((p) => {
+      let models: string[] = [];
+      try {
+        const parsed = JSON.parse(p.modelsJson || '[]');
+        if (Array.isArray(parsed)) models = parsed.map(String);
+      } catch {}
+      return {
+        id: p.id,
+        kind: p.kind === 'jev' ? 'jev' : 'openai',
+        name: p.name,
+        baseUrl: p.baseUrl,
+        enabled: p.enabled,
+        models,
+        warmupConfig: p.kind === 'openai' ? parseWarmupConfig(p.warmupConfigJson) : { enabled: false, driver: 'none' },
+      };
+    });
+}
+
+function serializeRouterPreset(row: typeof schema.routerPresets.$inferSelect): RouterPresetConfig {
+  let agentModelOverrides: RouterPresetConfig['agentModelOverrides'] = {};
+  try {
+    const parsed = JSON.parse(row.agentModelOverridesJson || '{}');
+    if (parsed && typeof parsed === 'object') {
+      const result: RouterPresetConfig['agentModelOverrides'] = {};
+      for (const [agentId, val] of Object.entries(parsed as Record<string, unknown>)) {
+        const checked = AgentModelOverrideSchema.safeParse(val);
+        if (checked.success) result[agentId] = checked.data;
+      }
+      agentModelOverrides = result;
+    }
+  } catch {}
+  const policyChecked = RouterLocalityPolicySchema.safeParse(row.policy);
+  return {
+    id: row.id,
+    routerId: row.routerId,
+    name: row.name,
+    routingProviderId: row.routingProviderId ?? null,
+    routingHarness: row.routingHarness ?? null,
+    routingModel: row.routingModel,
+    policy: policyChecked.success ? policyChecked.data : 'any',
+    agentModelOverrides,
+    isDefault: row.isDefault,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
 type SessionInput = Partial<Pick<typeof schema.chatSessions.$inferSelect,
-  'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId' | 'projectId' | 'archived'>>;
+  'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId' | 'presetId' | 'projectId' | 'archived'>>;
 type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>>;
 type Credentials = { email: string; password: string };
 
@@ -212,6 +294,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             .where(eq(schema.bearerTokens.tokenHash, hashToken(raw)))
             .get();
           if (found && found.tokenType === 'api') {
+            if (found.scope === 'test' && !path.startsWith('/api/test-pipelines')) {
+              return c.json(
+                { error: 'Forbidden: test-scoped API token is restricted to /api/test-pipelines/*' },
+                403,
+              );
+            }
             if (!found.userId || db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.id, found.userId)).get()) {
               return next();
             }
@@ -680,6 +768,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               ? false
               : true,
         routerId: body.routerId ? String(body.routerId) : null,
+        presetId: body.presetId ? String(body.presetId) : null,
         routedToAgentId: null,
         createdAt: now,
         updatedAt: now,
@@ -723,6 +812,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         ...(body.thinkingLevel !== undefined ? { thinkingLevel: String(body.thinkingLevel) } : {}),
         contextTier: nextTier,
         ...(body.guardianReview !== undefined ? { guardianReview: Boolean(body.guardianReview) } : {}),
+        ...(body.routerId !== undefined ? { routerId: body.routerId ? String(body.routerId) : null } : {}),
+        ...(body.presetId !== undefined ? { presetId: body.presetId ? String(body.presetId) : null } : {}),
         updatedAt: new Date().toISOString(),
       };
       db.update(schema.chatSessions).set(updated).where(eq(schema.chatSessions.id, id)).run();
@@ -996,9 +1087,43 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               .where(eq(schema.routers.id, currentSession.routerId))
               .get();
             if (routerRow && routerRow.enabled) {
+              const allProviders = loadConfiguredProviders(db);
+              const presetRow = currentSession.presetId
+                ? db
+                    .select()
+                    .from(schema.routerPresets)
+                    .where(
+                      and(
+                        eq(schema.routerPresets.id, currentSession.presetId),
+                        eq(schema.routerPresets.routerId, routerRow.id),
+                      ),
+                    )
+                    .get()
+                : db
+                    .select()
+                    .from(schema.routerPresets)
+                    .where(
+                      and(
+                        eq(schema.routerPresets.routerId, routerRow.id),
+                        eq(schema.routerPresets.isDefault, true),
+                      ),
+                    )
+                    .get();
+              const activePreset = presetRow ? serializeRouterPreset(presetRow) : null;
+              const resolvedRouter = resolveEffectiveRouterModel({
+                router: routerRow,
+                preset: activePreset,
+                providers: allProviders,
+              });
+
               await stream.writeSSE({
                 event: 'routing_started',
-                data: JSON.stringify({ routerId: routerRow.id, routerName: routerRow.name }),
+                data: JSON.stringify({
+                  routerId: routerRow.id,
+                  routerName: routerRow.name,
+                  presetId: activePreset?.id ?? null,
+                  presetName: activePreset?.name ?? null,
+                }),
               });
               const allAgents = db.select().from(schema.agentProfiles).all();
               let whitelist: string[] = [];
@@ -1014,16 +1139,16 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               let usedFallback = false;
               if (candidates.length > 0) {
                 try {
-                  if (routerRow.engineType === 'jev' && routerRow.directProviderId) {
+                  if (resolvedRouter.engineType === 'jev' && resolvedRouter.providerId) {
                     const dp = db
                       .select()
                       .from(schema.directApiProviders)
-                      .where(eq(schema.directApiProviders.id, routerRow.directProviderId))
+                      .where(eq(schema.directApiProviders.id, resolvedRouter.providerId))
                       .get();
                     if (dp && dp.enabled) {
                       const jevRes = await runJevChoice({
                         baseUrl: dp.baseUrl,
-                        model: dp.modelId || 'jev-latest',
+                        model: resolvedRouter.model || dp.modelId || 'jev-latest',
                         apiKey: dp.apiKeyEnc ? decryptSecret(dp.apiKeyEnc, getOAuthSecretKey()) : undefined,
                         allowInsecureTls: dp.allowInsecureTls,
                         state: content,
@@ -1034,16 +1159,16 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                       });
                       chosenId = parseRoutedAgentId(jevRes.selected, candidates);
                     }
-                  } else if (routerRow.engineType === 'direct-openai' && routerRow.directProviderId) {
+                  } else if (resolvedRouter.engineType === 'direct-openai' && resolvedRouter.providerId) {
                     const dp = db
                       .select()
                       .from(schema.directApiProviders)
-                      .where(eq(schema.directApiProviders.id, routerRow.directProviderId))
+                      .where(eq(schema.directApiProviders.id, resolvedRouter.providerId))
                       .get();
                     if (dp && dp.enabled) {
                       const rawOut = await runOpenAiChatCompletion({
                         baseUrl: dp.baseUrl,
-                        model: routerRow.model,
+                        model: resolvedRouter.model,
                         apiKey: dp.apiKeyEnc ? decryptSecret(dp.apiKeyEnc, getOAuthSecretKey()) : undefined,
                         allowInsecureTls: dp.allowInsecureTls,
                         prompt: buildRouterPrompt(content, candidates, routerRow.instructions),
@@ -1051,11 +1176,11 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                       chosenId = parseRoutedAgentId(rawOut, candidates);
                     }
                   } else {
-                    const routerAdapter = runtime.adapters.get(routerRow.harness as Harness);
+                    const routerAdapter = runtime.adapters.get(resolvedRouter.harness as Harness);
                     if (routerAdapter) {
                       const rWorkspace = runtime.getAgentWorkspaceDir(currentSession.agentProfileId);
                       const rSessId = await routerAdapter.startSession(rWorkspace, []);
-                      if (routerRow.model) await routerAdapter.setModel?.(rSessId, routerRow.model);
+                      if (resolvedRouter.model) await routerAdapter.setModel?.(rSessId, resolvedRouter.model);
                       let out = '';
                       for await (const ev of routerAdapter.sendPrompt(
                         rSessId,
@@ -1079,14 +1204,26 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                 }
                 const targetAgent = allAgents.find((a) => a.id === chosenId);
                 if (targetAgent) {
-                  const nextHarness =
-                    targetAgent.defaultHarness && targetAgent.defaultHarness !== 'default'
-                      ? targetAgent.defaultHarness
-                      : currentSession.harness;
-                  const nextModel =
-                    targetAgent.defaultModel && targetAgent.defaultModel !== 'default'
-                      ? targetAgent.defaultModel
-                      : currentSession.model;
+                  const resolution = resolveEffectiveExecutionModel({
+                    preset: activePreset,
+                    targetAgent,
+                    providers: allProviders,
+                    fallbackHarness: currentSession.harness,
+                    fallbackModel: currentSession.model,
+                  });
+                  if (!resolution.ok) {
+                    await stream.writeSSE({
+                      event: 'error',
+                      data: JSON.stringify({
+                        code: resolution.error.code,
+                        error: resolution.error.message,
+                        agentId: resolution.error.agentId,
+                      }),
+                    });
+                    return;
+                  }
+                  const nextHarness = resolution.resolved.harness;
+                  const nextModel = resolution.resolved.model;
                   currentSession = {
                     ...currentSession,
                     agentProfileId: targetAgent.id,
@@ -1113,10 +1250,13 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                     data: JSON.stringify({
                       routerId: routerRow.id,
                       routerName: routerRow.name,
+                      presetId: activePreset?.id ?? null,
+                      presetName: activePreset?.name ?? null,
                       targetAgentId: targetAgent.id,
                       targetAgentName: targetAgent.name,
                       harness: nextHarness,
                       model: nextModel,
+                      modelSource: resolution.resolved.source,
                       fallback: usedFallback,
                     }),
                   });
@@ -3047,6 +3187,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           hasApiKey: Boolean(p.apiKeyEnc),
           allowInsecureTls: p.allowInsecureTls,
           models,
+          warmupConfig: p.kind === 'openai' ? parseWarmupConfig(p.warmupConfigJson) : { enabled: false, driver: 'none' },
           enabled: p.enabled,
           createdAt: p.createdAt,
         };
@@ -3063,6 +3204,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           modelId?: string;
           apiKey?: string;
           allowInsecureTls?: boolean;
+          warmupConfig?: ProviderWarmupConfig;
           enabled?: boolean;
         };
       }>(),
@@ -3082,6 +3224,10 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             timeoutMs: 6_000,
           }).catch(() => []);
         }
+        const warmupConfig: ProviderWarmupConfig =
+          kind === 'openai' && body.warmupConfig
+            ? ProviderWarmupConfigSchema.parse(body.warmupConfig)
+            : { enabled: false, driver: 'none' };
         const record = {
           id: `dapi-${crypto.randomUUID().slice(0, 8)}`,
           kind,
@@ -3091,6 +3237,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           apiKeyEnc: apiKey ? encryptSecret(apiKey, getOAuthSecretKey()) : null,
           allowInsecureTls: Boolean(body.allowInsecureTls),
           modelsJson: JSON.stringify(models),
+          warmupConfigJson: JSON.stringify(warmupConfig),
           enabled: body.enabled ?? true,
           createdAt: new Date().toISOString(),
         };
@@ -3106,6 +3253,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               hasApiKey: Boolean(record.apiKeyEnc),
               allowInsecureTls: record.allowInsecureTls,
               models,
+              warmupConfig,
               enabled: record.enabled,
               createdAt: record.createdAt,
             },
@@ -3123,6 +3271,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           modelId?: string | null;
           apiKey?: string | null;
           allowInsecureTls?: boolean;
+          warmupConfig?: ProviderWarmupConfig;
           enabled?: boolean;
         };
       }>(),
@@ -3131,6 +3280,10 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         const body = await c.req.json();
         const existing = db.select().from(schema.directApiProviders).where(eq(schema.directApiProviders.id, id)).get();
         if (!existing) return c.json({ error: 'Direct API provider not found' }, 404);
+        const nextWarmup =
+          body.warmupConfig !== undefined && existing.kind === 'openai'
+            ? JSON.stringify(ProviderWarmupConfigSchema.parse(body.warmupConfig))
+            : existing.warmupConfigJson;
         const updated = {
           ...existing,
           ...(body.name !== undefined ? { name: String(body.name).trim() || existing.name } : {}),
@@ -3140,6 +3293,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             ? { apiKeyEnc: body.apiKey ? encryptSecret(String(body.apiKey).trim(), getOAuthSecretKey()) : null }
             : {}),
           ...(body.allowInsecureTls !== undefined ? { allowInsecureTls: Boolean(body.allowInsecureTls) } : {}),
+          warmupConfigJson: nextWarmup,
           ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
         };
         db.update(schema.directApiProviders).set(updated).where(eq(schema.directApiProviders.id, id)).run();
@@ -3316,8 +3470,307 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       },
     )
     .delete('/api/routers/:id', (c) => {
-      db.delete(schema.routers).where(eq(schema.routers.id, c.req.param('id'))).run();
+      const id = c.req.param('id');
+      db.delete(schema.routerPresets).where(eq(schema.routerPresets.routerId, id)).run();
+      db.delete(schema.routers).where(eq(schema.routers.id, id)).run();
       return c.json({ deleted: true });
+    })
+
+    // Router Presets (#12)
+    .get('/api/routers/:id/presets', (c) => {
+      const routerId = c.req.param('id');
+      const rows = db
+        .select()
+        .from(schema.routerPresets)
+        .where(eq(schema.routerPresets.routerId, routerId))
+        .all();
+      return c.json({ presets: rows.map(serializeRouterPreset) });
+    })
+    .post(
+      '/api/routers/:id/presets',
+      rpcInput<{
+        json: {
+          name: string;
+          routingProviderId?: string | null;
+          routingHarness?: string | null;
+          routingModel?: string;
+          policy?: 'any' | 'local_only';
+          agentModelOverrides?: Record<string, { providerId?: string | null; harness?: string | null; model: string }>;
+          isDefault?: boolean;
+        };
+      }>(),
+      async (c) => {
+        const routerId = c.req.param('id');
+        const routerRow = db.select().from(schema.routers).where(eq(schema.routers.id, routerId)).get();
+        if (!routerRow) return c.json({ error: 'Router not found' }, 404);
+        const body = await c.req.json();
+        const name = String(body.name ?? '').trim();
+        if (!name) return c.json({ error: 'Preset name is required' }, 400);
+        const policy = body.policy === 'local_only' ? 'local_only' : 'any';
+        const isDefault = Boolean(body.isDefault);
+        if (isDefault) {
+          db.update(schema.routerPresets)
+            .set({ isDefault: false })
+            .where(eq(schema.routerPresets.routerId, routerId))
+            .run();
+        }
+        const now = new Date().toISOString();
+        const record = {
+          id: `preset-${crypto.randomUUID().slice(0, 8)}`,
+          routerId,
+          name,
+          routingProviderId: body.routingProviderId ? String(body.routingProviderId) : null,
+          routingHarness: body.routingHarness ? String(body.routingHarness) : null,
+          routingModel: String(body.routingModel ?? ''),
+          policy,
+          agentModelOverridesJson: JSON.stringify(body.agentModelOverrides ?? {}),
+          isDefault,
+          createdAt: now,
+          updatedAt: now,
+        };
+        db.insert(schema.routerPresets).values(record).run();
+        return c.json({ preset: serializeRouterPreset(record) }, 201);
+      },
+    )
+    .patch(
+      '/api/routers/:id/presets/:presetId',
+      rpcInput<{
+        json: {
+          name?: string;
+          routingProviderId?: string | null;
+          routingHarness?: string | null;
+          routingModel?: string;
+          policy?: 'any' | 'local_only';
+          agentModelOverrides?: Record<string, { providerId?: string | null; harness?: string | null; model: string }>;
+          isDefault?: boolean;
+        };
+      }>(),
+      async (c) => {
+        const routerId = c.req.param('id');
+        const presetId = c.req.param('presetId');
+        const existing = db
+          .select()
+          .from(schema.routerPresets)
+          .where(and(eq(schema.routerPresets.id, presetId), eq(schema.routerPresets.routerId, routerId)))
+          .get();
+        if (!existing) return c.json({ error: 'Router preset not found' }, 404);
+        const body = await c.req.json();
+        if (body.isDefault === true) {
+          db.update(schema.routerPresets)
+            .set({ isDefault: false })
+            .where(eq(schema.routerPresets.routerId, routerId))
+            .run();
+        }
+        const updated = {
+          ...existing,
+          ...(body.name !== undefined ? { name: String(body.name).trim() || existing.name } : {}),
+          ...(body.routingProviderId !== undefined
+            ? { routingProviderId: body.routingProviderId ? String(body.routingProviderId) : null }
+            : {}),
+          ...(body.routingHarness !== undefined
+            ? { routingHarness: body.routingHarness ? String(body.routingHarness) : null }
+            : {}),
+          ...(body.routingModel !== undefined ? { routingModel: String(body.routingModel) } : {}),
+          ...(body.policy !== undefined ? { policy: body.policy === 'local_only' ? 'local_only' : 'any' } : {}),
+          ...(body.agentModelOverrides !== undefined
+            ? { agentModelOverridesJson: JSON.stringify(body.agentModelOverrides ?? {}) }
+            : {}),
+          ...(body.isDefault !== undefined ? { isDefault: Boolean(body.isDefault) } : {}),
+          updatedAt: new Date().toISOString(),
+        };
+        db.update(schema.routerPresets).set(updated).where(eq(schema.routerPresets.id, presetId)).run();
+        return c.json({ preset: serializeRouterPreset(updated) });
+      },
+    )
+    .delete('/api/routers/:id/presets/:presetId', (c) => {
+      const routerId = c.req.param('id');
+      const presetId = c.req.param('presetId');
+      db.delete(schema.routerPresets)
+        .where(and(eq(schema.routerPresets.id, presetId), eq(schema.routerPresets.routerId, routerId)))
+        .run();
+      return c.json({ deleted: true });
+    })
+
+    // Local Model Preloading (#14)
+    .get('/api/models/preload/status', (c) => {
+      const routerId = c.req.query('routerId');
+      const presetId = c.req.query('presetId');
+      let providerId = c.req.query('providerId') ?? null;
+      let model = c.req.query('model') ?? '';
+      const allProviders = loadConfiguredProviders(db);
+
+      if (routerId) {
+        const routerRow = db.select().from(schema.routers).where(eq(schema.routers.id, routerId)).get();
+        if (!routerRow) return c.json({ error: 'Router not found' }, 404);
+        const presetRow = presetId
+          ? db
+              .select()
+              .from(schema.routerPresets)
+              .where(and(eq(schema.routerPresets.id, presetId), eq(schema.routerPresets.routerId, routerId)))
+              .get()
+          : db
+              .select()
+              .from(schema.routerPresets)
+              .where(and(eq(schema.routerPresets.routerId, routerId), eq(schema.routerPresets.isDefault, true)))
+              .get();
+        const resolved = resolveEffectiveRouterModel({
+          router: routerRow,
+          preset: presetRow ? serializeRouterPreset(presetRow) : null,
+          providers: allProviders,
+        });
+        if (!resolved.canPreload || !resolved.providerId) {
+          return c.json({
+            canPreload: false,
+            skipReason: resolved.skipReason ?? 'unsupported',
+            providerId: resolved.providerId,
+            model: resolved.model,
+            state: { status: 'idle', updatedAt: new Date().toISOString() },
+          });
+        }
+        providerId = resolved.providerId;
+        model = resolved.model;
+      }
+
+      if (!providerId || !model) {
+        return c.json({
+          canPreload: false,
+          skipReason: 'missing_target',
+          providerId,
+          model,
+          state: { status: 'idle', updatedAt: new Date().toISOString() },
+        });
+      }
+      const provider = allProviders.find((p) => p.id === providerId);
+      const canPreload = Boolean(provider?.warmupConfig?.enabled && provider.warmupConfig.driver !== 'none');
+      const state = modelPreloadManager.getState(providerId, model);
+      return c.json({
+        canPreload,
+        skipReason: canPreload ? undefined : 'warmup_disabled',
+        providerId,
+        model,
+        state,
+      });
+    })
+    .post(
+      '/api/models/preload',
+      rpcInput<{
+        json: {
+          providerId?: string;
+          model?: string;
+          routerId?: string;
+          presetId?: string;
+        };
+      }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const allProviders = loadConfiguredProviders(db);
+        let providerId: string | null = body.providerId ? String(body.providerId) : null;
+        let model = body.model ? String(body.model) : '';
+
+        if (body.routerId) {
+          const routerRow = db
+            .select()
+            .from(schema.routers)
+            .where(eq(schema.routers.id, String(body.routerId)))
+            .get();
+          if (!routerRow) return c.json({ error: 'Router not found' }, 404);
+          const presetRow = body.presetId
+            ? db
+                .select()
+                .from(schema.routerPresets)
+                .where(
+                  and(
+                    eq(schema.routerPresets.id, String(body.presetId)),
+                    eq(schema.routerPresets.routerId, routerRow.id),
+                  ),
+                )
+                .get()
+            : db
+                .select()
+                .from(schema.routerPresets)
+                .where(
+                  and(
+                    eq(schema.routerPresets.routerId, routerRow.id),
+                    eq(schema.routerPresets.isDefault, true),
+                  ),
+                )
+                .get();
+          const resolved = resolveEffectiveRouterModel({
+            router: routerRow,
+            preset: presetRow ? serializeRouterPreset(presetRow) : null,
+            providers: allProviders,
+          });
+          if (!resolved.canPreload || !resolved.providerId || !resolved.provider) {
+            return c.json({
+              status: 'unsupported',
+              reason: resolved.skipReason ?? 'unsupported',
+              providerId: resolved.providerId,
+              model: resolved.model,
+            });
+          }
+          providerId = resolved.providerId;
+          model = resolved.model;
+        }
+
+        if (!providerId || !model) {
+          return c.json({ status: 'unsupported', reason: 'missing_target' });
+        }
+        const rawProvider = db
+          .select()
+          .from(schema.directApiProviders)
+          .where(eq(schema.directApiProviders.id, providerId))
+          .get();
+        const providerInfo = allProviders.find((p) => p.id === providerId);
+        if (!rawProvider || !providerInfo) {
+          return c.json({ status: 'unsupported', reason: 'provider_not_found' });
+        }
+        const result = await modelPreloadManager.preload({
+          provider: providerInfo,
+          model,
+          apiKey: rawProvider.apiKeyEnc ? decryptSecret(rawProvider.apiKeyEnc, getOAuthSecretKey()) : undefined,
+          allowInsecureTls: rawProvider.allowInsecureTls,
+        });
+        return c.json(result, result.status === 'error' ? 502 : 200);
+      },
+    )
+
+    // Test Pipelines (#20)
+    .post('/api/test-pipelines/validate', async (c) => {
+      const body = await c.req.json();
+      const result = validateTestPipelineSuite(db, body);
+      return c.json(result, result.valid ? 200 : 400);
+    })
+    .post('/api/test-pipelines/runs', async (c) => {
+      const body = await c.req.json();
+      const validation = validateTestPipelineSuite(db, body);
+      if (!validation.valid) {
+        return c.json(validation, 400);
+      }
+      const session = await auth.api.getSession({ headers: c.req.raw.headers });
+      const result = await executeTestPipelineRun(db, runtime, {
+        suite: validation.suite,
+        userId: session?.user?.id ?? null,
+      });
+      return c.json({ runId: result.run.id, ...result }, 201);
+    })
+    .get('/api/test-pipelines/runs', (c) => {
+      return c.json({ runs: listTestPipelineRuns(db) });
+    })
+    .get('/api/test-pipelines/runs/:id', (c) => {
+      const found = getTestPipelineRun(db, c.req.param('id'));
+      if (!found) return c.json({ error: 'Test pipeline run not found' }, 404);
+      return c.json(found);
+    })
+    .post('/api/test-pipelines/runs/:id/rerun', async (c) => {
+      const session = await auth.api.getSession({ headers: c.req.raw.headers });
+      try {
+        const result = await rerunTestPipeline(db, runtime, c.req.param('id'), {
+          userId: session?.user?.id ?? null,
+        });
+        return c.json({ runId: result.run.id, ...result }, 201);
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+      }
     })
 
     // External MCP Gateway Bearer Tokens
@@ -3331,14 +3784,21 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       return c.json({ tokens });
     })
 
-    .post('/api/settings/tokens', rpcInput<{ json: { tokenType?: 'mcp' | 'api'; agentProfileId?: string; label?: string } }>(), async (c) => {
+    .post('/api/settings/tokens', rpcInput<{ json: { tokenType?: 'mcp' | 'api'; scope?: 'full' | 'mcp' | 'test'; agentProfileId?: string; label?: string } }>(), async (c) => {
       const body = await c.req.json();
       const tokenType = body.tokenType === 'api' ? 'api' : 'mcp';
+      const scope =
+        tokenType === 'mcp'
+          ? 'mcp'
+          : body.scope === 'test'
+            ? 'test'
+            : 'full';
       const session = await auth.api.getSession({ headers: c.req.raw.headers });
       const rawToken = `${tokenType === 'api' ? 'ern_api_' : 'ern_mcp_'}${randomBytes(20).toString('hex')}`;
       const record = {
         id: `tok-${crypto.randomUUID().slice(0, 8)}`,
         tokenType,
+        scope,
         userId: session?.user?.id ?? null,
         agentProfileId: tokenType === 'api' ? '' : String(body.agentProfileId ?? 'agent-research'),
         label: String(body.label ?? (tokenType === 'api' ? 'External API Token' : 'External Agent')),

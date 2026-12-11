@@ -3,7 +3,24 @@ import type { AppType } from '../../../server/src/app';
 import type { ApprovalRequest } from '../../../../packages/mcp-gateway/src/permissions';
 import type * as Schema from '../../../server/src/db/schema';
 import type { HarnessType } from '../../../../packages/acp-bridge/src/types';
-import type { MetaCapability } from '../../../../packages/shared/src/index';
+import type {
+  ExpandedTestMatrixItem,
+  MetaCapability,
+  ProviderWarmupConfig,
+  RouterPresetConfig,
+  TestPipelineResultRow,
+  TestPipelineSummary,
+  TestSuiteV1,
+} from '../../../../packages/shared/src/index';
+
+export type {
+  ExpandedTestMatrixItem,
+  ProviderWarmupConfig,
+  RouterPresetConfig,
+  TestPipelineResultRow,
+  TestPipelineSummary,
+  TestSuiteV1,
+};
 
 export interface Agent {
   id: string;
@@ -951,6 +968,7 @@ export const ernesteApi = {
       modelId?: string;
       apiKey?: string;
       allowInsecureTls?: boolean;
+      warmupConfig?: ProviderWarmupConfig;
       enabled?: boolean;
     }) => readSuccess(rpc.api['direct-api'].$post({ json })),
     update: (
@@ -961,6 +979,7 @@ export const ernesteApi = {
         modelId?: string | null;
         apiKey?: string | null;
         allowInsecureTls?: boolean;
+        warmupConfig?: ProviderWarmupConfig;
         enabled?: boolean;
       },
     ) => readSuccess(rpc.api['direct-api'][':id'].$patch({ param: idParam(id), json })),
@@ -1007,10 +1026,130 @@ export const ernesteApi = {
     ) => readSuccess(rpc.api.routers[':id'].$patch({ param: idParam(id), json })),
     delete: (id: string) =>
       readSuccess(rpc.api.routers[':id'].$delete({ param: idParam(id) })),
+    presets: {
+      list: (routerId: string) =>
+        fetchJson<{ presets: RouterPresetConfig[] }>(`/api/routers/${encodeURIComponent(routerId)}/presets`),
+      create: (
+        routerId: string,
+        json: {
+          name: string;
+          routingProviderId?: string | null;
+          routingHarness?: string | null;
+          routingModel?: string;
+          policy?: 'any' | 'local_only';
+          agentModelOverrides?: Record<string, { providerId?: string | null; harness?: string | null; model: string }>;
+          isDefault?: boolean;
+        },
+      ) =>
+        fetchJson<{ preset: RouterPresetConfig }>(`/api/routers/${encodeURIComponent(routerId)}/presets`, {
+          method: 'POST',
+          body: JSON.stringify(json),
+        }),
+      update: (
+        routerId: string,
+        presetId: string,
+        json: {
+          name?: string;
+          routingProviderId?: string | null;
+          routingHarness?: string | null;
+          routingModel?: string;
+          policy?: 'any' | 'local_only';
+          agentModelOverrides?: Record<string, { providerId?: string | null; harness?: string | null; model: string }>;
+          isDefault?: boolean;
+        },
+      ) =>
+        fetchJson<{ preset: RouterPresetConfig }>(
+          `/api/routers/${encodeURIComponent(routerId)}/presets/${encodeURIComponent(presetId)}`,
+          { method: 'PATCH', body: JSON.stringify(json) },
+        ),
+      delete: (routerId: string, presetId: string) =>
+        fetchJson<{ deleted: boolean }>(
+          `/api/routers/${encodeURIComponent(routerId)}/presets/${encodeURIComponent(presetId)}`,
+          { method: 'DELETE' },
+        ),
+    },
+  },
+  models: {
+    preloadStatus: (params: { routerId?: string; presetId?: string; providerId?: string; model?: string }) => {
+      const qs = new URLSearchParams();
+      if (params.routerId) qs.set('routerId', params.routerId);
+      if (params.presetId) qs.set('presetId', params.presetId);
+      if (params.providerId) qs.set('providerId', params.providerId);
+      if (params.model) qs.set('model', params.model);
+      return fetchJson<{
+        canPreload: boolean;
+        skipReason?: string;
+        providerId: string | null;
+        model: string;
+        state: { status: 'idle' | 'loading' | 'ready' | 'error'; updatedAt: string; error?: string };
+      }>(`/api/models/preload/status?${qs.toString()}`);
+    },
+    preload: (json: { routerId?: string; presetId?: string; providerId?: string; model?: string }) =>
+      fetchJson<{
+        status: 'already_warm' | 'ready' | 'unsupported' | 'error';
+        providerId?: string | null;
+        model?: string;
+        reason?: string;
+        error?: string;
+      }>('/api/models/preload', {
+        method: 'POST',
+        body: JSON.stringify(json),
+      }),
+  },
+  testPipelines: {
+    validate: (suite: unknown) =>
+      fetchJson<{
+        valid: boolean;
+        suite?: TestSuiteV1;
+        expanded?: ExpandedTestMatrixItem[];
+        totalRuns?: number;
+        effectiveSettings?: unknown[];
+        errors?: string[];
+      }>('/api/test-pipelines/validate', {
+        method: 'POST',
+        body: JSON.stringify(suite),
+      }),
+    run: (suite: TestSuiteV1) =>
+      fetchJson<{
+        runId: string;
+        run: { id: string; suiteName: string; status: string; createdAt: string; finishedAt?: string | null };
+        summary: TestPipelineSummary;
+        results: TestPipelineResultRow[];
+      }>('/api/test-pipelines/runs', {
+        method: 'POST',
+        body: JSON.stringify(suite),
+      }),
+    listRuns: () =>
+      fetchJson<{
+        runs: Array<{
+          id: string;
+          suiteName: string;
+          status: string;
+          summary: TestPipelineSummary;
+          createdAt: string;
+          finishedAt: string | null;
+        }>;
+      }>('/api/test-pipelines/runs'),
+    getRun: (id: string) =>
+      fetchJson<{
+        run: { id: string; suiteName: string; status: string; createdAt: string; finishedAt: string | null };
+        summary: TestPipelineSummary;
+        results: TestPipelineResultRow[];
+      }>(`/api/test-pipelines/runs/${encodeURIComponent(id)}`),
+    rerun: (id: string) =>
+      fetchJson<{
+        runId: string;
+        run: { id: string; suiteName: string; status: string; createdAt: string; finishedAt?: string | null };
+        summary: TestPipelineSummary;
+        results: TestPipelineResultRow[];
+      }>(`/api/test-pipelines/runs/${encodeURIComponent(id)}/rerun`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }),
   },
   bearerTokens: {
     list: () => readSuccess(rpc.api.settings.tokens.$get()),
-    create: (json: { tokenType?: 'mcp' | 'api'; agentProfileId?: string; label: string }) =>
+    create: (json: { tokenType?: 'mcp' | 'api'; scope?: 'full' | 'mcp' | 'test'; agentProfileId?: string; label: string }) =>
       readSuccess(rpc.api.settings.tokens.$post({ json })),
     delete: (id: string) =>
       readSuccess(rpc.api.settings.tokens[':id'].$delete({ param: idParam(id) })),

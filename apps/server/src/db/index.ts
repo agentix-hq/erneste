@@ -194,6 +194,7 @@ CREATE TABLE IF NOT EXISTS connectors (
 CREATE TABLE IF NOT EXISTS bearer_tokens (
   id TEXT PRIMARY KEY,
   token_type TEXT NOT NULL DEFAULT 'mcp',
+  scope TEXT NOT NULL DEFAULT 'full',
   user_id TEXT,
   agent_profile_id TEXT NOT NULL,
   label TEXT NOT NULL,
@@ -215,6 +216,7 @@ CREATE TABLE IF NOT EXISTS direct_api_providers (
   api_key_enc TEXT,
   allow_insecure_tls INTEGER NOT NULL DEFAULT 0,
   models_json TEXT NOT NULL DEFAULT '[]',
+  warmup_config_json TEXT NOT NULL DEFAULT '{}',
   enabled INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
 );
@@ -295,6 +297,41 @@ CREATE TABLE IF NOT EXISTS skill_assignments (
   created_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_assignments_owner_skill ON skill_assignments(owner_type, owner_id, skill_id);
+CREATE TABLE IF NOT EXISTS router_presets (
+  id TEXT PRIMARY KEY,
+  router_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  routing_provider_id TEXT,
+  routing_harness TEXT,
+  routing_model TEXT NOT NULL DEFAULT '',
+  policy TEXT NOT NULL DEFAULT 'any',
+  agent_model_overrides_json TEXT NOT NULL DEFAULT '{}',
+  is_default INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS test_pipeline_runs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT,
+  suite_name TEXT NOT NULL,
+  suite_snapshot_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued',
+  summary_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS test_pipeline_results (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  variant_id TEXT NOT NULL,
+  case_id TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  expected_agent TEXT NOT NULL,
+  actual_agent TEXT,
+  outcome TEXT NOT NULL,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT
+);
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -349,6 +386,9 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   if (!sessCols.some((c) => c.name === 'router_id')) {
     sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN router_id TEXT');
   }
+  if (!sessCols.some((c) => c.name === 'preset_id')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN preset_id TEXT');
+  }
   if (!sessCols.some((c) => c.name === 'routed_to_agent_id')) {
     sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN routed_to_agent_id TEXT');
   }
@@ -399,6 +439,13 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   }
   if (!tokenCols.some((c) => c.name === 'user_id')) {
     sqlite.exec('ALTER TABLE bearer_tokens ADD COLUMN user_id TEXT');
+  }
+  if (!tokenCols.some((c) => c.name === 'scope')) {
+    sqlite.exec("ALTER TABLE bearer_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'full'");
+  }
+  const dpCols = sqlite.query('PRAGMA table_info(direct_api_providers)').all() as { name: string }[];
+  if (!dpCols.some((c) => c.name === 'warmup_config_json')) {
+    sqlite.exec("ALTER TABLE direct_api_providers ADD COLUMN warmup_config_json TEXT NOT NULL DEFAULT '{}'");
   }
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS harness_connections (

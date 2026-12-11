@@ -107,6 +107,9 @@ export type ExternalBearerToken = z.infer<typeof ExternalBearerTokenSchema>;
 export const HarnessAuthStatusSchema = z.object({ harness: HarnessTypeSchema, authenticated: z.boolean() });
 export type HarnessAuthStatus = z.infer<typeof HarnessAuthStatusSchema>;
 
+export * from './model-resolver';
+export * from './test-pipelines';
+
 export const SkillSourceKindSchema = z.enum(['manual', 'git']);
 export type SkillSourceKind = z.infer<typeof SkillSourceKindSchema>;
 

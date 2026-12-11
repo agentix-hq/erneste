@@ -1,8 +1,8 @@
 ---
 title: Router Presets and Per-Agent Execution Models
-status: draft
+status: approved
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 issues: [12]
 created: 2026-12-11
 ---
@@ -88,14 +88,14 @@ Create one canonical `resolveEffectiveExecutionModel({ preset, targetAgent, prov
 ---
 
 ## Acceptance Criteria
-- [ ] A local Router Preset routes to `Calendar` using a local routing model and runs `Calendar` with its configured execution model override; changing the override does not change the router prompt or routing model.
-- [ ] Un-overridden target agents use their own default model.
-- [ ] A `local_only` preset surfaces a clear error when a target agent's default or overridden model is cloud-hosted, never silently calling a cloud provider.
-- [ ] Both local and cloud presets can coexist on the same router and be switched cleanly.
+- [x] A local Router Preset routes to `Calendar` using a local routing model and runs `Calendar` with its configured execution model override; changing the override does not change the router prompt or routing model.
+- [x] Un-overridden target agents use their own default model.
+- [x] A `local_only` preset surfaces a clear error when a target agent's default or overridden model is cloud-hosted, never silently calling a cloud provider.
+- [x] Both local and cloud presets can coexist on the same router and be switched cleanly.
 
 ---
 
 ## Progress
-- [ ] Slice 1: Schema & Shared Effective Model Resolver
-- [ ] Slice 2: Router Presets API & Dispatch Wiring
-- [ ] Slice 3: Web UI (Preset Editor & Composer Selection)
+- [x] Slice 1: Schema & Shared Effective Model Resolver
+- [x] Slice 2: Router Presets API & Dispatch Wiring
+- [x] Slice 3: Web UI (Preset Editor & Composer Selection)
