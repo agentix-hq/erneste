@@ -96,7 +96,105 @@ export interface Sandbox {
   models: Array<string | { id: string; name?: string }>;
 }
 
+export interface PluginCatalogField {
+  name: string;
+  required?: boolean;
+  default?: string;
+  description?: string;
+}
+
+export interface PluginRegistryItem {
+  id: string;
+  name: string;
+  source: string;
+  pluginCount?: number;
+  lastSyncedAt?: string | null;
+  lastSyncError?: string | null;
+  createdAt?: string;
+}
+
+export interface PluginCatalogItem {
+  registryId: string;
+  registryName: string;
+  registrySource: string;
+  pluginId: string;
+  name: string;
+  description?: string;
+  version: string;
+  signed: boolean;
+  keyId?: string | null;
+  publisherName?: string | null;
+  sha256?: string;
+  requestedAccess?: string[];
+  configFields?: PluginCatalogField[];
+  secretFields?: PluginCatalogField[];
+}
+
+export interface PluginCatalogGroup {
+  registryId: string;
+  registryName: string;
+  registrySource: string;
+  plugins: PluginCatalogItem[];
+}
+
+export type PluginTrustState =
+  | 'verified'
+  | 'unsigned_requires_approval'
+  | 'blocked_hash_mismatch'
+  | 'blocked_invalid_signature';
+
+export interface PluginInstallPreview {
+  registryId: string;
+  registryName?: string;
+  registrySource: string;
+  pluginId: string;
+  name?: string;
+  version: string;
+  trustState: PluginTrustState;
+  reason?: string;
+  sha256: string;
+  expectedSha256?: string;
+  publisherName?: string | null;
+  keyId?: string | null;
+  alreadyApproved?: boolean;
+  requestedAccess?: string[];
+  configFields?: PluginCatalogField[];
+  secretFields?: PluginCatalogField[];
+}
+
+export interface TrustedPublisherKeyItem {
+  id: string;
+  publisherName: string;
+  keyId: string;
+  algorithm: string;
+  publicKeyPem: string;
+  createdAt?: string;
+}
+
+export interface ApprovedPluginArtifactItem {
+  id: string;
+  registrySource: string;
+  pluginId: string;
+  version: string;
+  sha256: string;
+  approvedAt?: string;
+  createdAt?: string;
+}
+
 export const rpc = hc<AppType>('', { init: { credentials: 'include' } });
+
+async function fetchJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body !== undefined && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const response = await fetch(path, {
+    credentials: 'include',
+    ...init,
+    headers,
+  });
+  return readJson<T>(Promise.resolve(response));
+}
 
 type JsonResponse = Pick<Response, 'ok' | 'status' | 'text' | 'json' | 'headers' | 'url'>;
 
@@ -307,6 +405,70 @@ export const ernesteApi = {
       readSuccess(rpc.api.tools.registries[':id'].sync.$post({ param: idParam(id) })),
     delete: (id: string) =>
       readSuccess(rpc.api.tools.registries[':id'].$delete({ param: idParam(id) })),
+  },
+  pluginRegistries: {
+    list: () => fetchJson<{ registries: PluginRegistryItem[] }>('/api/plugin-registries'),
+    create: (json: { name: string; source: string }) =>
+      fetchJson<{ registry: PluginRegistryItem }>('/api/plugin-registries', {
+        method: 'POST',
+        body: JSON.stringify(json),
+      }),
+    sync: (id: string) =>
+      fetchJson<{ ok: boolean; registry?: PluginRegistryItem; pluginCount?: number }>(
+        `/api/plugin-registries/${encodeURIComponent(id)}/sync`,
+        { method: 'POST' },
+      ),
+    remove: (id: string) =>
+      fetchJson<{ ok: boolean }>(`/api/plugin-registries/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }),
+  },
+  pluginTrust: {
+    listKeys: () => fetchJson<{ keys: TrustedPublisherKeyItem[] }>('/api/plugin-trust/keys'),
+    addKey: (json: {
+      publisherName: string;
+      keyId: string;
+      algorithm: string;
+      publicKeyPem: string;
+    }) =>
+      fetchJson<{ key: TrustedPublisherKeyItem }>('/api/plugin-trust/keys', {
+        method: 'POST',
+        body: JSON.stringify(json),
+      }),
+    removeKey: (id: string) =>
+      fetchJson<{ ok: boolean }>(`/api/plugin-trust/keys/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }),
+    listApprovals: () =>
+      fetchJson<{ approvals: ApprovedPluginArtifactItem[] }>('/api/plugin-trust/approvals'),
+    revokeApproval: (id: string) =>
+      fetchJson<{ ok: boolean }>(`/api/plugin-trust/approvals/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }),
+  },
+  pluginCatalog: {
+    list: () => fetchJson<{ groups: PluginCatalogGroup[] }>('/api/plugin-catalog'),
+  },
+  pluginInstall: {
+    preview: (json: { registryId: string; pluginId: string; version?: string }) =>
+      fetchJson<PluginInstallPreview>('/api/plugins/install/preview', {
+        method: 'POST',
+        body: JSON.stringify(json),
+      }),
+    install: (json: {
+      registryId: string;
+      pluginId: string;
+      version?: string;
+      config: Record<string, string>;
+      secrets: Record<string, string>;
+      proxyRef?: string | null;
+      approveUnsigned?: boolean;
+      expectedSha256?: string;
+    }) =>
+      fetchJson<{ plugin: Plugin }>('/api/plugins/install', {
+        method: 'POST',
+        body: JSON.stringify(json),
+      }),
   },
   webSearch: {
     list: () => readSuccess(rpc.api.tools['web-search'].$get()),

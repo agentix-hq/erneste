@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 // Better Auth tables
 export const user = sqliteTable('user', {
@@ -134,8 +134,44 @@ export const plugins = sqliteTable('plugins', {
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
   configJson: text('config_json').notNull().default('{}'),
   proxyRef: text('proxy_ref'),
+  version: text('version'),
+  sha256: text('sha256'),
+  registryId: text('registry_id'),
+  trustState: text('trust_state'),
+  publisherKeyId: text('publisher_key_id'),
   createdAt: text('created_at').notNull(),
 });
+
+export const trustedPublisherKeys = sqliteTable('trusted_publisher_keys', {
+  id: text('id').primaryKey(),
+  publisherName: text('publisher_name').notNull(),
+  keyId: text('key_id').notNull(),
+  algorithm: text('algorithm').notNull().default('ed25519'),
+  publicKeyPem: text('public_key_pem').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  createdAt: text('created_at').notNull(),
+});
+
+export const approvedPluginArtifacts = sqliteTable(
+  'approved_plugin_artifacts',
+  {
+    id: text('id').primaryKey(),
+    registrySource: text('registry_source').notNull(),
+    pluginId: text('plugin_id').notNull(),
+    version: text('version').notNull(),
+    sha256: text('sha256').notNull(),
+    approvedByUserId: text('approved_by_user_id').notNull(),
+    approvedAt: text('approved_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('approved_plugin_artifacts_tuple_idx').on(
+      t.registrySource,
+      t.pluginId,
+      t.version,
+      t.sha256,
+    ),
+  ],
+);
 
 export const pluginRegistries = sqliteTable('plugin_registries', {
   id: text('id').primaryKey(),

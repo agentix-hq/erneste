@@ -86,15 +86,15 @@ Build a unified native plugin install experience under **Settings → Plugins** 
 ---
 
 ## Acceptance Criteria
-- [ ] Picking the same plugin name from two different configured registries carries the exact chosen registry through from `Browse` to `Configure`.
-- [ ] An unsigned package displays the `#8` approval step (source, plugin, version, SHA-256, requested access, host-process warning) before execution.
-- [ ] A hash mismatch or broken signature blocks installation and cannot proceed.
-- [ ] Registry URLs and trusted publisher keys can be added, synced, and removed in **Settings → Plugins → Registries & Trust**.
-- [ ] IMAP, CalDAV, and OpenCode Browse can be discovered, configured, verified, and installed through the dialog.
+- [x] Picking the same plugin name from two different configured registries carries the exact chosen registry through from `Browse` to `Configure`.
+- [x] An unsigned package displays the `#8` approval step (source, plugin, version, SHA-256, requested access, host-process warning) before execution.
+- [x] A hash mismatch or broken signature blocks installation and cannot proceed.
+- [x] Registry URLs and trusted publisher keys can be added, synced, and removed in **Settings → Plugins → Registries & Trust**.
+- [x] IMAP, CalDAV, and OpenCode Browse can be discovered, configured, verified, and installed through the dialog.
 
 ---
 
 ## Progress
-- [ ] Slice 1: Registry Sync, Catalog Disambiguation & Trust Management API
-- [ ] Slice 2: Initial Plugin Definitions (IMAP, CalDAV, OpenCode Browse)
-- [ ] Slice 3: Web UI (Registries & Trust + Two-Tab Install Dialog)
+- [x] Slice 1: Registry Sync, Catalog Disambiguation & Trust Management API
+- [x] Slice 2: Initial Plugin Definitions (IMAP, CalDAV, OpenCode Browse)
+- [x] Slice 3: Web UI (Registries & Trust + Two-Tab Install Dialog)
