@@ -91,6 +91,7 @@ export function LibraryView({
 }: LibraryViewProps) {
   const [selectedFilter, setSelectedFilter] = useState<string>(initialProjectFilter);
   const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [files, setFiles] = useState<LibraryFile[]>([]);
   const [allFilesCount, setAllFilesCount] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
@@ -253,23 +254,25 @@ export function LibraryView({
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       {/* Header & Filter Pills */}
       <header className="px-8 pb-4 pt-7">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex w-full items-center justify-between gap-4">
           <h1 className="font-['Instrument_Serif',serif] text-3xl font-normal tracking-tight text-[var(--text)]">
             Library
           </h1>
           <div className="flex items-center gap-2">
-            <div className="relative w-56">
-              <Search
-                size={14}
-                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
-              />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search files..."
-                className="h-8 pl-8 text-xs"
-              />
-            </div>
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Search library files"
+              title="Search Library"
+              className={
+                'inline-flex size-8 items-center justify-center rounded-md border transition-colors ' +
+                (query.trim()
+                  ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--text)]'
+                  : 'border-[var(--border)]/70 bg-[var(--card)] text-[var(--muted)] hover:text-[var(--text)]')
+              }
+            >
+              <Search size={15} />
+            </button>
             <Button type="button" size="sm" onClick={openUploadModal}>
               <Upload size={14} />
               <span>Upload</span>
@@ -363,7 +366,7 @@ export function LibraryView({
             </Button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {files.map((file) => {
               const project = file.scope === 'project' ? projectMap.get(file.ownerId) : undefined;
               const sourceLabel = getSourceLabel(file);
@@ -447,6 +450,86 @@ export function LibraryView({
           </div>
         )}
       </div>
+
+      {/* Library-Scoped Search Modal (Global Command Palette Style) */}
+      <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
+        <DialogPortal>
+          <DialogOverlay />
+          <DialogContent className="fixed left-1/2 top-[18%] z-50 w-[min(92vw,560px)] -translate-x-1/2 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-2xl">
+            <DialogTitle className="sr-only">Search Library</DialogTitle>
+            <DialogDescription className="sr-only">
+              Search files across your Library workspaces.
+            </DialogDescription>
+            <div className="flex items-center gap-2.5 border-b border-[var(--border)] px-4 py-3">
+              <Search size={15} className="shrink-0 text-[var(--muted)]" />
+              <input
+                type="text"
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search Library files..."
+                className="flex-1 bg-transparent text-sm text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none"
+              />
+              <span className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+                Library
+              </span>
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="Clear search"
+                  className="rounded p-1 text-[var(--muted)] hover:text-[var(--text)]"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+            <div className="max-h-72 overflow-y-auto p-2">
+              {files.length === 0 ? (
+                <div className="py-8 text-center text-xs text-[var(--muted)]">
+                  No matching files in Library.
+                </div>
+              ) : (
+                files.slice(0, 12).map((file) => {
+                  const project = file.scope === 'project' ? projectMap.get(file.ownerId) : undefined;
+                  return (
+                    <button
+                      key={`search:${file.scope}:${file.ownerId}:${file.path}`}
+                      type="button"
+                      onClick={() => {
+                        setSearchOpen(false);
+                        void openPreview(file);
+                      }}
+                      className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-[var(--bg)]"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-medium text-[var(--text)]">
+                          {file.name}
+                        </div>
+                        <div className="truncate text-[11px] text-[var(--muted)]">
+                          from {getSourceLabel(file)}
+                        </div>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--muted)]">
+                        <span
+                          className="size-1.5 rounded-full"
+                          style={{
+                            backgroundColor:
+                              file.scope === 'project'
+                                ? project?.color || 'var(--accent)'
+                                : 'var(--muted)',
+                          }}
+                        />
+                        <span>{file.scope === 'project' ? (project?.name ?? getSourceLabel(file)) : 'No project'}</span>
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </DialogContent>
+        </DialogPortal>
+      </Dialog>
 
       {/* Preview Modal */}
       <Dialog
