@@ -1,8 +1,8 @@
 ---
 title: Projects, Persistent Workspaces, and Library
-status: draft
+status: active
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 issues: [9, 17]
 created: 2026-12-11
 ---

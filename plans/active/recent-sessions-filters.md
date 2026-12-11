@@ -1,8 +1,8 @@
 ---
 title: Recent Sessions Filters
-status: draft
+status: active
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 issues: [11]
 created: 2026-12-11
 ---
