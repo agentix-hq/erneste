@@ -1,8 +1,8 @@
 ---
 title: Antigravity ACP/CLI Integration and JSON Usage Tracking
-status: draft
+status: in_progress
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 issues: []
 created: 2026-12-11
 ---
