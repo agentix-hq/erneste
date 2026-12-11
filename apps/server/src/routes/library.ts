@@ -18,7 +18,8 @@ function isPathSecurityError(err: unknown): boolean {
     msg.includes('null byte') ||
     msg.includes('Invalid workspace') ||
     msg.includes('Relative path must be a non-empty string') ||
-    msg.includes('broken symlink')
+    msg.includes('broken symlink') ||
+    msg.includes('Cannot delete a directory')
   );
 }
 

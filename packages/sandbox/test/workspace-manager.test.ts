@@ -132,6 +132,11 @@ describe("WorkspaceManager", () => {
         expect(read.mimeType).toBe("application/json");
         expect(read.name).toBe("data.json");
 
+        // Reject deleting a directory
+        expect(() => manager.deleteFile(scope, ownerId, "src")).toThrow(
+          /Cannot delete a directory/,
+        );
+
         // Delete file
         expect(manager.deleteFile(scope, ownerId, "notes.md")).toBe(true);
         expect(manager.deleteFile(scope, ownerId, "notes.md")).toBe(false);

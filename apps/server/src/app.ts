@@ -18,6 +18,7 @@ import * as schema from './db/schema';
 import { createProjectRoutes } from './routes/projects';
 import { createLibraryRoutes } from './routes/library';
 import { createSessionFilterRoutes } from './routes/session-filters';
+import { resolveProjectAgent } from './project-agents';
 
 function hashToken(raw: string): string {
   return createHash('sha256').update(raw).digest('hex');
@@ -503,15 +504,29 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         return c.json({ error: 'Invalid contextTier' }, 400);
       }
       const agentProfileId = String(body.agentProfileId ?? 'agent-research');
-      const profile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, agentProfileId)).get();
-      if (!profile) return c.json({ error: 'Agent profile not found' }, 404);
+      const rawProfile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, agentProfileId)).get();
+      if (!rawProfile) return c.json({ error: 'Agent profile not found' }, 404);
       const projectId =
         typeof body.projectId === 'string' && body.projectId.trim()
           ? body.projectId.trim()
           : null;
+      let profile = rawProfile;
       if (projectId) {
         const proj = db.select({ id: schema.projects.id }).from(schema.projects).where(eq(schema.projects.id, projectId)).get();
         if (!proj) return c.json({ error: 'Project not found' }, 404);
+        const override = db
+          .select()
+          .from(schema.projectAgentOverrides)
+          .where(
+            and(
+              eq(schema.projectAgentOverrides.projectId, projectId),
+              eq(schema.projectAgentOverrides.agentProfileId, agentProfileId),
+            ),
+          )
+          .get();
+        const resolved = resolveProjectAgent(rawProfile, override);
+        if (!resolved) return c.json({ error: 'Agent profile is removed from this project' }, 403);
+        profile = resolved;
       }
       const now = new Date().toISOString();
       const resolvedHarness =
@@ -750,7 +765,23 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           .run();
       });
 
-      const profile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, session.agentProfileId)).get();
+      const rawProfile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, session.agentProfileId)).get();
+      let profile = rawProfile;
+      if (rawProfile && session.projectId) {
+        const override = db
+          .select()
+          .from(schema.projectAgentOverrides)
+          .where(
+            and(
+              eq(schema.projectAgentOverrides.projectId, session.projectId),
+              eq(schema.projectAgentOverrides.agentProfileId, session.agentProfileId),
+            ),
+          )
+          .get();
+        const resolved = resolveProjectAgent(rawProfile, override);
+        if (!resolved) return c.json({ error: 'Agent profile is removed from this project' }, 403);
+        profile = resolved;
+      }
       const history = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
       const lastAssistant = history.findLastIndex(m => m.role === 'assistant');
       const handoff = history.slice(lastAssistant + 1).find(m => m.role === 'system' && m.content.startsWith('Handoff from '));
@@ -915,8 +946,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           await generateIdentityLayer(effectiveIdentity);
           const starting = !active || active.harness !== currentSession.harness;
           if (!active || starting) {
-            runtime.resolveSessionWorkspaceDir(currentSession);
-            const workspace = runtime.getAgentWorkspaceDir(currentSession.agentProfileId);
+            const workspace = runtime.resolveSessionWorkspaceDir(currentSession);
             let mcpToken = runtime.sandboxMcpTokens.get(currentSession.agentProfileId);
             if (!mcpToken) {
               mcpToken = `erneste_sandbox_${crypto.randomUUID().replace(/-/g, '')}`;
@@ -1974,7 +2004,10 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           workspaceDir = runtime.resolveSessionWorkspaceDir(sess);
         }
       } else if (typeof body.projectId === 'string' && body.projectId.trim()) {
-        workspaceDir = runtime.workspaceManager.ensureWorkspace('project', body.projectId.trim());
+        const projId = body.projectId.trim();
+        const proj = db.select({ id: schema.projects.id }).from(schema.projects).where(eq(schema.projects.id, projId)).get();
+        if (!proj) return c.json({ error: 'Project not found' }, 404);
+        workspaceDir = runtime.workspaceManager.ensureWorkspace('project', projId);
       }
       const name = await runtime.dockerManager.startInstance(conn.kind, String(body.agentId ?? 'default'), runtime.workspace, conn.id, workspaceDir);
       addHarness(conn.id);

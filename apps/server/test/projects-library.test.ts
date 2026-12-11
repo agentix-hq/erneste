@@ -284,6 +284,13 @@ describe('Projects, Project Agent Overrides, and Library API', () => {
       });
       expect(traversalUpload.status).toBe(400);
 
+      // Reject deleting a directory
+      const delDirRes = await app.request(
+        `/api/library/files?scope=project&ownerId=${p1.id}&path=${encodeURIComponent('docs')}`,
+        { method: 'DELETE' },
+      );
+      expect(delDirRes.status).toBe(400);
+
       // Delete file
       const delRes = await app.request(
         `/api/library/files?scope=project&ownerId=${p1.id}&path=${encodeURIComponent('docs/alpha.txt')}`,
@@ -296,6 +303,69 @@ describe('Projects, Project Agent Overrides, and Library API', () => {
         `/api/library/files/content?scope=project&ownerId=${p1.id}&path=${encodeURIComponent('docs/alpha.txt')}`,
       );
       expect(readAfterDel.status).toBe(404);
+    });
+  });
+
+  test('Project sessions apply project_agent_overrides, reject removed agents, and sandbox start validates projectId', async () => {
+    await withTestApp(async ({ app }) => {
+
+      const createRes = await app.request('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Override Proj' }),
+      });
+      const { project } = (await createRes.json()) as { project: { id: string } };
+
+      const agentsRes = await app.request('/api/agents');
+      const { agents } = (await agentsRes.json()) as { agents: Array<{ id: string }> };
+      const agentId = agents[0]!.id;
+
+      // Apply local override for defaultHarness, defaultModel, contextTier
+      await app.request(`/api/projects/${project.id}/agents/${agentId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          overrides: {
+            defaultHarness: 'codex',
+            defaultModel: 'o3-mini',
+            contextTier: 'compact',
+          },
+        }),
+      });
+
+      const sessRes = await app.request('/api/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agentProfileId: agentId, projectId: project.id, title: 'Overridden Session' }),
+      });
+      expect(sessRes.status).toBe(201);
+      const { session } = (await sessRes.json()) as {
+        session: { harness: string; model: string; contextTier: string };
+      };
+      expect(session.harness).toBe('codex');
+      expect(session.model).toBe('o3-mini');
+      expect(session.contextTier).toBe('compact');
+
+      // Remove agent from project and verify session creation is rejected with 403
+      await app.request(`/api/projects/${project.id}/agents/${agentId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ removed: true }),
+      });
+      const removedSessRes = await app.request('/api/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agentProfileId: agentId, projectId: project.id }),
+      });
+      expect(removedSessRes.status).toBe(403);
+
+      // Sandbox start with nonexistent projectId returns 404
+      const sandboxRes = await app.request('/api/sandboxes/opencode/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: 'proj-does-not-exist' }),
+      });
+      expect(sandboxRes.status).toBe(404);
     });
   });
 });

@@ -322,6 +322,9 @@ export class WorkspaceManager {
     if (!existsSync(safePath)) {
       return false;
     }
+    if (!statSync(safePath).isFile()) {
+      throw new Error("Cannot delete a directory; path must be a file");
+    }
     unlinkSync(safePath);
     return true;
   }
