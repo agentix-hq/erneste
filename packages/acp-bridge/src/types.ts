@@ -24,6 +24,30 @@ export interface UsageMetrics {
   totalCostUsd?: number;
   durationMs?: number;
   model?: string;
+  rawUsageJson?: string;
+}
+export interface RunUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  model?: string;
+  durationMs?: number;
+  rawUsageJson: string;
+}
+export interface AntigravityQuotaWindow {
+  group: string;
+  label: string;
+  window: string;
+  remainingPercent: number;
+  usedPercent: number;
+  resetsAt?: string;
+}
+export interface AntigravityQuotaStatus {
+  harness: "antigravity";
+  summary: string;
+  windows: AntigravityQuotaWindow[];
+  fetchedAt: string;
 }
 export type StreamEvent =
   | { type: "text_delta" | "thinking_delta"; text: string }

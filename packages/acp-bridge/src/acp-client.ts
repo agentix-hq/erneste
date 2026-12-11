@@ -1,4 +1,116 @@
-import type { McpServerConfig, StreamEvent } from "./types";
+import type { McpServerConfig, StreamEvent, UsageMetrics } from "./types";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readNum(
+  obj: Record<string, unknown>,
+  keys: string[],
+): number | undefined {
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === "number" && Number.isFinite(val) && val >= 0) {
+      return val;
+    }
+  }
+  return undefined;
+}
+
+function readStr(
+  obj: Record<string, unknown>,
+  keys: string[],
+): string | undefined {
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === "string" && val.trim().length > 0) {
+      return val.trim();
+    }
+  }
+  return undefined;
+}
+
+function extractUsageMetrics(payload: unknown): UsageMetrics | null {
+  if (!isRecord(payload)) return null;
+
+  const nestedKeys = ["usage", "tokenUsage", "usageMetadata", "metrics"];
+  let rawPayload: Record<string, unknown> = payload;
+  let container: Record<string, unknown> = payload;
+
+  for (const key of nestedKeys) {
+    const candidate = payload[key];
+    if (isRecord(candidate)) {
+      rawPayload = candidate;
+      container = candidate;
+      break;
+    }
+  }
+
+  const inputTokens = readNum(container, [
+    "inputTokens",
+    "input_tokens",
+    "promptTokens",
+    "prompt_tokens",
+    "promptTokenCount",
+  ]);
+  const outputTokens = readNum(container, [
+    "outputTokens",
+    "output_tokens",
+    "completionTokens",
+    "completion_tokens",
+    "candidatesTokenCount",
+  ]);
+  const cacheReadInputTokens = readNum(container, [
+    "cacheReadInputTokens",
+    "cache_read_input_tokens",
+    "cacheReadTokens",
+    "cache_read_tokens",
+    "cachedContentTokenCount",
+    "cachedTokens",
+    "cached_tokens",
+  ]);
+  const cacheCreationInputTokens = readNum(container, [
+    "cacheCreationInputTokens",
+    "cache_creation_input_tokens",
+    "cacheWriteTokens",
+    "cache_write_tokens",
+  ]);
+
+  if (
+    inputTokens === undefined &&
+    outputTokens === undefined &&
+    cacheReadInputTokens === undefined &&
+    cacheCreationInputTokens === undefined
+  ) {
+    return null;
+  }
+
+  const totalCostUsd = readNum(container, [
+    "totalCostUsd",
+    "total_cost_usd",
+    "costUsd",
+    "cost_usd",
+  ]);
+  const durationMs =
+    readNum(container, ["durationMs", "duration_ms"]) ??
+    readNum(payload, ["durationMs", "duration_ms"]);
+  const model =
+    readStr(container, ["model", "modelId", "model_id", "modelName", "model_name"]) ??
+    readStr(payload, ["model", "modelId", "model_id", "modelName", "model_name"]);
+
+  return {
+    inputTokens: inputTokens ?? 0,
+    outputTokens: outputTokens ?? 0,
+    ...(cacheReadInputTokens !== undefined ? { cacheReadInputTokens } : {}),
+    ...(cacheCreationInputTokens !== undefined
+      ? { cacheCreationInputTokens }
+      : {}),
+    ...(totalCostUsd !== undefined ? { totalCostUsd } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(model !== undefined ? { model } : {}),
+    rawUsageJson: JSON.stringify(rawPayload),
+  };
+}
 export interface AcpTransport {
   write(line: string): void;
   onLine(callback: (line: string) => void): void;
@@ -129,6 +241,24 @@ export class AcpClient {
           emit({ type: "session_title", title: update.title.trim() });
         }
         break;
+      case "usage":
+      case "usage_update":
+      case "token_usage":
+      case "metrics": {
+        const usage = extractUsageMetrics(update);
+        if (usage) emit({ type: "usage", usage });
+        return;
+      }
+    }
+    if (
+      isRecord(update) &&
+      ("usage" in update ||
+        "tokenUsage" in update ||
+        "usageMetadata" in update ||
+        "metrics" in update)
+    ) {
+      const usage = extractUsageMetrics(update);
+      if (usage) emit({ type: "usage", usage });
     }
   }
   request(method: string, params: unknown): Promise<any> {
@@ -196,7 +326,11 @@ export class AcpClient {
       prompt: [{ type: "text", text }],
     })
       .then(
-        (result) => emit({ type: "done", reason: result?.stopReason }),
+        (result) => {
+          const usage = extractUsageMetrics(result);
+          if (usage) emit({ type: "usage", usage });
+          emit({ type: "done", reason: result?.stopReason });
+        },
         (error) =>
           emit({ type: "error", message: String(error.message ?? error) }),
       )

@@ -9,6 +9,7 @@ import {
   ernesteApi,
   rpc,
   type Agent,
+  type AntigravityQuotaResponse,
   type ApprovedPluginArtifactItem,
   type DirectApiProvider,
   type PluginRegistryItem,
@@ -198,6 +199,9 @@ export function SettingsModal({
   const [tokenType, setTokenType] = useState<'api' | 'mcp'>('api');
   const [tokenScope, setTokenScope] = useState<'full' | 'test'>('full');
   const [refreshingUsage, setRefreshingUsage] = useState(false);
+  const [agyQuota, setAgyQuota] = useState<AntigravityQuotaResponse | null>(null);
+  const [agyQuotaLoading, setAgyQuotaLoading] = useState(false);
+  const [agyQuotaError, setAgyQuotaError] = useState<string | null>(null);
   const [logsOpen, setLogsOpen] = useState<Record<string, boolean>>({});
   const [logsTail, setLogsTail] = useState<number>(100);
   const [sandboxLogs, setSandboxLogs] = useState<Record<string, string>>({});
@@ -230,6 +234,42 @@ export function SettingsModal({
     }, agyPollMinutes * 60 * 1000);
     return () => clearInterval(timer);
   }, [open, selectedHarness, agyPollMinutes, onRefresh]);
+  async function fetchAntigravityQuota(connectionId: string, refresh = false) {
+    setAgyQuotaLoading(true);
+    setAgyQuotaError(null);
+    try {
+      const res = await ernesteApi.harnesses.antigravityQuota({ connectionId, refresh });
+      setAgyQuota(res);
+    } catch (err) {
+      setAgyQuotaError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAgyQuotaLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (activeTab !== 'Harnesses' || !selectedHarness) return;
+    const sb = sandboxes.find((item) => item.harness === selectedHarness);
+    const kind = sb?.kind ?? sb?.harness;
+    if (kind !== 'antigravity') return;
+    const controller = new AbortController();
+    setAgyQuotaLoading(true);
+    setAgyQuotaError(null);
+    void ernesteApi.harnesses
+      .antigravityQuota({ connectionId: selectedHarness, signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) setAgyQuota(res);
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setAgyQuotaError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setAgyQuotaLoading(false);
+      });
+    return () => controller.abort();
+  }, [activeTab, selectedHarness, sandboxes]);
   const [registries, setRegistries] = useState<PluginRegistryItem[]>([]);
   const [trustedKeys, setTrustedKeys] = useState<TrustedPublisherKeyItem[]>([]);
   const [approvedArtifacts, setApprovedArtifacts] = useState<ApprovedPluginArtifactItem[]>([]);
@@ -1471,7 +1511,88 @@ export function SettingsModal({
                                 {authLabel}
                               </span>
                             </div>
-                            {limits && (limits.summary || (limits.windows && limits.windows.length > 0)) && (
+                            {selectedKind === 'antigravity' ? (
+                              <div className="space-y-2 rounded-md border border-[var(--border)] bg-[var(--card)] p-2.5 text-xs">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <div className="font-medium text-[var(--text)]">Account / Model Quota</div>
+                                    <p className="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+                                      Tracks plan allowance separately from per-run token usage.
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={agyQuotaLoading}
+                                    onClick={() => void fetchAntigravityQuota(selectedHarness, true)}
+                                    className="!m-0 shrink-0 !border-0 !bg-transparent !p-0 text-[11px] font-normal text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)] disabled:opacity-50"
+                                  >
+                                    {agyQuotaLoading ? 'Refreshing...' : 'Refresh'}
+                                  </button>
+                                </div>
+                                {agyQuotaError ? (
+                                  <div className="text-[11px] text-[var(--muted-foreground)]">
+                                    Unable to load quota: {agyQuotaError}
+                                  </div>
+                                ) : agyQuota ? (
+                                  <div className={`space-y-1.5 transition-opacity ${agyQuotaLoading ? 'opacity-40' : ''}`}>
+                                    {agyQuota.summary && (
+                                      <div className="text-[11px] text-[var(--muted-foreground)]">
+                                        {agyQuota.summary}
+                                      </div>
+                                    )}
+                                    {agyQuota.windows.length > 0 ? (
+                                      agyQuota.windows.map((w) => {
+                                        let resetLabel = '';
+                                        if (w.resetsAt) {
+                                          const diffMs = new Date(w.resetsAt).getTime() - Date.now();
+                                          if (Number.isFinite(diffMs) && diffMs > 0) {
+                                            const totalMins = Math.round(diffMs / 60000);
+                                            const days = Math.floor(totalMins / (60 * 24));
+                                            const hours = Math.floor((totalMins % (60 * 24)) / 60);
+                                            const mins = totalMins % 60;
+                                            resetLabel =
+                                              days > 0
+                                                ? `resets in ${days}d${hours > 0 ? ` ${hours}h` : ''}`
+                                                : hours > 0
+                                                  ? `resets in ${hours}h${mins > 0 ? ` ${mins}m` : ''}`
+                                                  : `resets in ${Math.max(1, mins)}m`;
+                                          }
+                                        }
+                                        return (
+                                          <div key={w.label} className="space-y-1">
+                                            <div className="flex items-center justify-between gap-2 text-[var(--muted-foreground)]">
+                                              <span className="min-w-0 truncate">
+                                                {w.label}
+                                                {resetLabel && (
+                                                  <span className="ml-1.5 text-[11px] opacity-60">· {resetLabel}</span>
+                                                )}
+                                              </span>
+                                              <span className="shrink-0">
+                                                {w.remainingPercent}% left · {w.usedPercent}% used
+                                              </span>
+                                            </div>
+                                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--border)]">
+                                              <div
+                                                className={`h-full rounded-full transition-colors ${agyQuotaLoading ? 'bg-[var(--muted-foreground)]' : 'bg-[var(--accent)]'}`}
+                                                style={{ width: `${Math.min(100, Math.max(0, w.usedPercent))}%` }}
+                                              />
+                                            </div>
+                                          </div>
+                                        );
+                                      })
+                                    ) : (
+                                      <div className="text-[11px] text-[var(--muted-foreground)]">
+                                        {agyQuota.authenticated ? 'No quota windows reported.' : 'Sign in to view account quota.'}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div className="text-[11px] text-[var(--muted-foreground)]">
+                                    {agyQuotaLoading ? 'Loading account quota...' : 'No quota data yet.'}
+                                  </div>
+                                )}
+                              </div>
+                            ) : limits && (limits.summary || (limits.windows && limits.windows.length > 0)) && (
                               <div className="space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] p-2.5 text-xs">
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="font-medium text-[var(--text)]">{limits.summary || 'Usage'}</div>

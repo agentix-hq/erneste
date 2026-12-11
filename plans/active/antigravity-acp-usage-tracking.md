@@ -1,8 +1,8 @@
 ---
 title: Antigravity ACP/CLI Integration and JSON Usage Tracking
-status: draft
+status: in_progress
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 issues: []
 created: 2026-12-11
 ---
@@ -60,13 +60,13 @@ Erneste's Antigravity harness adapter needs complete ACP/CLI integration and str
 ---
 
 ## Acceptance Criteria
-- [ ] Antigravity sessions run end to end over ACP/CLI with native in-container auth.
-- [ ] Each completed run records structured JSON per-run token usage (`inputTokens`, `outputTokens`, `cacheReadTokens`, `rawUsageJson`).
-- [ ] Account/model quota is displayed separately from per-run token usage and never conflated with it.
+- [x] Antigravity sessions run end to end over ACP/CLI with native in-container auth.
+- [x] Each completed run records structured JSON per-run token usage (`inputTokens`, `outputTokens`, `cacheReadTokens`, `rawUsageJson`).
+- [x] Account/model quota is displayed separately from per-run token usage and never conflated with it.
 
 ---
 
 ## Progress
-- [ ] Slice 1: Antigravity ACP/CLI Hardening & JSON Usage Parser
-- [ ] Slice 2: Usage Persistence & Separate Quota Endpoint
-- [ ] Slice 3: UI Visibility (Per-Run Usage vs. Account Quota)
+- [x] Slice 1: Antigravity ACP/CLI Hardening & JSON Usage Parser
+- [x] Slice 2: Usage Persistence & Separate Quota Endpoint
+- [x] Slice 3: UI Visibility (Per-Run Usage vs. Account Quota)
