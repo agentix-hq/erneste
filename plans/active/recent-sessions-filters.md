@@ -1,8 +1,8 @@
 ---
 title: Recent Sessions Filters
-status: draft
+status: active
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 issues: [11]
 created: 2026-12-11
 ---
@@ -111,5 +111,5 @@ Add a collapsible **Recent Sessions** filter system to the sidebar:
 ---
 
 ## Progress
-- [ ] Slice 1: Schema & Filter Presets API
-- [ ] Slice 2: Sidebar Filter UI & Custom Builder
+- [x] Slice 1: Schema & Filter Presets API
+- [x] Slice 2: Sidebar Filter UI & Custom Builder

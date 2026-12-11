@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 // Better Auth tables
 export const user = sqliteTable('user', {
@@ -68,6 +68,8 @@ export const agentProfiles = sqliteTable('agent_profiles', {
 export const chatSessions = sqliteTable('chat_sessions', {
   id: text('id').primaryKey(),
   agentProfileId: text('agent_profile_id').notNull(),
+  projectId: text('project_id'),
+  archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
   title: text('title').notNull(),
   harness: text('harness').notNull().default('antigravity'),
   model: text('model').notNull().default('gemini-4-neon'),
@@ -78,6 +80,43 @@ export const chatSessions = sqliteTable('chat_sessions', {
   routedToAgentId: text('routed_to_agent_id'),
   compactedSummary: text('compacted_summary'),
   compactedAtMessageId: text('compacted_at_message_id'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const projects = sqliteTable('projects', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  icon: text('icon'),
+  color: text('color'),
+  pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
+  archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const projectAgentOverrides = sqliteTable(
+  'project_agent_overrides',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull(),
+    agentProfileId: text('agent_profile_id').notNull(),
+    removed: integer('removed', { mode: 'boolean' }).notNull().default(false),
+    overridesJson: text('overrides_json'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [uniqueIndex('project_agent_overrides_project_agent_idx').on(table.projectId, table.agentProfileId)],
+);
+
+export const sessionFilterPresets = sqliteTable('session_filter_presets', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  name: text('name').notNull(),
+  criteriaJson: text('criteria_json').notNull().default('{}'),
+  isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+  sortOrder: integer('sort_order').notNull().default(0),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
@@ -136,8 +175,44 @@ export const plugins = sqliteTable('plugins', {
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
   configJson: text('config_json').notNull().default('{}'),
   proxyRef: text('proxy_ref'),
+  version: text('version'),
+  sha256: text('sha256'),
+  registryId: text('registry_id'),
+  trustState: text('trust_state'),
+  publisherKeyId: text('publisher_key_id'),
   createdAt: text('created_at').notNull(),
 });
+
+export const trustedPublisherKeys = sqliteTable('trusted_publisher_keys', {
+  id: text('id').primaryKey(),
+  publisherName: text('publisher_name').notNull(),
+  keyId: text('key_id').notNull(),
+  algorithm: text('algorithm').notNull().default('ed25519'),
+  publicKeyPem: text('public_key_pem').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  createdAt: text('created_at').notNull(),
+});
+
+export const approvedPluginArtifacts = sqliteTable(
+  'approved_plugin_artifacts',
+  {
+    id: text('id').primaryKey(),
+    registrySource: text('registry_source').notNull(),
+    pluginId: text('plugin_id').notNull(),
+    version: text('version').notNull(),
+    sha256: text('sha256').notNull(),
+    approvedByUserId: text('approved_by_user_id').notNull(),
+    approvedAt: text('approved_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('approved_plugin_artifacts_tuple_idx').on(
+      t.registrySource,
+      t.pluginId,
+      t.version,
+      t.sha256,
+    ),
+  ],
+);
 
 export const pluginRegistries = sqliteTable('plugin_registries', {
   id: text('id').primaryKey(),

@@ -9,12 +9,16 @@ import { createMiddleware } from 'hono/factory';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { compactSessionForHandoff } from '@erneste/acp-bridge';
-import { handleMcpHttpRequest, type ApprovalChoice } from '@erneste/mcp-gateway';
+import { handleMcpHttpRequest, HOST_PROCESS_WARNING, verifyPluginArtifact, type ApprovalChoice, type PluginManifest } from '@erneste/mcp-gateway';
 import { buildTurnOnePreamble, generateIdentityLayer, startInteractiveLogin, type ContextTier, type Harness, type HarnessLoginSession } from '@erneste/sandbox';
 import { createRuntime, type ErnesteRuntime } from './runtime';
 import { createAuth, createAuthHandler } from './auth';
 import { createDb, type ErnesteDb } from './db';
 import * as schema from './db/schema';
+import { createProjectRoutes } from './routes/projects';
+import { createLibraryRoutes } from './routes/library';
+import { createSessionFilterRoutes } from './routes/session-filters';
+import { resolveProjectAgent } from './project-agents';
 
 function hashToken(raw: string): string {
   return createHash('sha256').update(raw).digest('hex');
@@ -29,7 +33,7 @@ const validTier = (value: unknown): value is ContextTier =>
 const rpcInput = <Input extends { json?: object; query?: object }>() =>
   createMiddleware<{}, string, { in: Input }>(async (_c, next) => next());
 
-import { MetaCapabilitySchema, type MetaCapability } from '@erneste/shared';
+import { MetaCapabilitySchema, type MetaCapability, type SessionStatus } from '@erneste/shared';
 import {
   buildAuthorizationUrl,
   decryptSecret,
@@ -80,17 +84,17 @@ function serializeAgent(row: typeof schema.agentProfiles.$inferSelect) {
   return { ...row, metaCapabilities: parseMetaCapabilities(row.metaCapabilitiesJson) };
 }
 type SessionInput = Partial<Pick<typeof schema.chatSessions.$inferSelect,
-  'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId'>>;
+  'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId' | 'projectId' | 'archived'>>;
 type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>>;
 type Credentials = { email: string; password: string };
 
-export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime } = {}) {
+export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime; dataDir?: string } = {}) {
   const app = new Hono();
   const auth = createAuth(db);
   const voice = voiceRoutes(db, auth);
   app.use('/api/voice/*', async (c) => voice.fetch(c.req.raw));
   const requireAuth = options.requireAuth ?? true;
-  const runtime = options.runtime ?? createRuntime(db);
+  const runtime = options.runtime ?? createRuntime(db, { dataDir: options.dataDir });
   const { broadcast } = runtime;
   const inboundOAuth = new InboundOAuthServer(db);
   const sseListeners = runtime.listeners;
@@ -562,7 +566,54 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
 
     // Sessions & Handoff
     .get('/api/sessions', (c) => {
-      const sessions = db.select().from(schema.chatSessions).orderBy(desc(schema.chatSessions.updatedAt)).all();
+      const parseMultiParam = (key: string): string[] => {
+        const raw = c.req.queries(key) ?? [];
+        return raw
+          .flatMap((v) => v.split(','))
+          .map((v) => v.trim())
+          .filter(Boolean);
+      };
+      const projectIds = parseMultiParam('projectId');
+      const agentProfileIds = parseMultiParam('agentProfileId');
+      const statuses = parseMultiParam('status');
+
+      const allSessions = db.select().from(schema.chatSessions).orderBy(desc(schema.chatSessions.updatedAt)).all();
+      const pendingApprovals = db
+        .select({ sessionId: schema.approvalRequests.sessionId })
+        .from(schema.approvalRequests)
+        .where(eq(schema.approvalRequests.status, 'pending'))
+        .all();
+      const waitingApprovalIds = new Set(pendingApprovals.map((a) => a.sessionId));
+
+      const computeStatus = (s: typeof schema.chatSessions.$inferSelect): SessionStatus => {
+        if (s.archived) return 'archived';
+        if (waitingApprovalIds.has(s.id)) return 'waiting_approval';
+        if (runtime.harnessSessions.has(s.id)) return 'active';
+        return 'idle';
+      };
+
+      const sessions = allSessions
+        .map((s) => ({
+          ...s,
+          projectId: s.projectId ?? null,
+          archived: Boolean(s.archived),
+          status: computeStatus(s),
+        }))
+        .filter((s) => {
+          if (projectIds.length > 0) {
+            const matchStandalone = projectIds.includes('standalone') && s.projectId === null;
+            const matchProject = s.projectId !== null && projectIds.includes(s.projectId);
+            if (!matchStandalone && !matchProject) return false;
+          }
+          if (agentProfileIds.length > 0 && !agentProfileIds.includes(s.agentProfileId)) {
+            return false;
+          }
+          if (statuses.length > 0 && !statuses.includes(s.status)) {
+            return false;
+          }
+          return true;
+        });
+
       return c.json({ sessions });
     })
 
@@ -575,8 +626,30 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         return c.json({ error: 'Invalid contextTier' }, 400);
       }
       const agentProfileId = String(body.agentProfileId ?? 'agent-research');
-      const profile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, agentProfileId)).get();
-      if (!profile) return c.json({ error: 'Agent profile not found' }, 404);
+      const rawProfile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, agentProfileId)).get();
+      if (!rawProfile) return c.json({ error: 'Agent profile not found' }, 404);
+      const projectId =
+        typeof body.projectId === 'string' && body.projectId.trim()
+          ? body.projectId.trim()
+          : null;
+      let profile = rawProfile;
+      if (projectId) {
+        const proj = db.select({ id: schema.projects.id }).from(schema.projects).where(eq(schema.projects.id, projectId)).get();
+        if (!proj) return c.json({ error: 'Project not found' }, 404);
+        const override = db
+          .select()
+          .from(schema.projectAgentOverrides)
+          .where(
+            and(
+              eq(schema.projectAgentOverrides.projectId, projectId),
+              eq(schema.projectAgentOverrides.agentProfileId, agentProfileId),
+            ),
+          )
+          .get();
+        const resolved = resolveProjectAgent(rawProfile, override);
+        if (!resolved) return c.json({ error: 'Agent profile is removed from this project' }, 403);
+        profile = resolved;
+      }
       const now = new Date().toISOString();
       const resolvedHarness =
         body.harness ??
@@ -592,6 +665,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const session = {
         id: `session-${crypto.randomUUID().slice(0, 8)}`,
         agentProfileId,
+        projectId,
+        archived: false,
         title: String(body.title ?? 'New Session'),
         harness: resolvedHarness,
         model: resolvedModel,
@@ -609,6 +684,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         updatedAt: now,
       };
       db.insert(schema.chatSessions).values(session).run();
+      runtime.resolveSessionWorkspaceDir(session);
       return c.json({ session }, 201);
     })
 
@@ -833,6 +909,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const id = c.req.param('id');
       const session = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
       if (!session) return c.json({ error: 'Session not found' }, 404);
+      if (session.archived) return c.json({ error: 'Cannot send messages to an archived session' }, 403);
       const body = await c.req.json();
       const content = String(body.content ?? '').trim();
       if (!content) return c.json({ error: 'content is required' }, 400);
@@ -878,7 +955,23 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           .run();
       });
 
-      const profile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, session.agentProfileId)).get();
+      const rawProfile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, session.agentProfileId)).get();
+      let profile = rawProfile;
+      if (rawProfile && session.projectId) {
+        const override = db
+          .select()
+          .from(schema.projectAgentOverrides)
+          .where(
+            and(
+              eq(schema.projectAgentOverrides.projectId, session.projectId),
+              eq(schema.projectAgentOverrides.agentProfileId, session.agentProfileId),
+            ),
+          )
+          .get();
+        const resolved = resolveProjectAgent(rawProfile, override);
+        if (!resolved) return c.json({ error: 'Agent profile is removed from this project' }, 403);
+        profile = resolved;
+      }
       const history = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
       const lastAssistant = history.findLastIndex(m => m.role === 'assistant');
       const handoff = history.slice(lastAssistant + 1).find(m => m.role === 'system' && m.content.startsWith('Handoff from '));
@@ -1049,7 +1142,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           await generateIdentityLayer(effectiveIdentity);
           const starting = !active || active.harness !== currentSession.harness;
           if (!active || starting) {
-            const workspace = runtime.getAgentWorkspaceDir(currentSession.agentProfileId);
+            const workspace = runtime.resolveSessionWorkspaceDir(currentSession);
             let mcpToken = runtime.sandboxMcpTokens.get(currentSession.agentProfileId);
             if (!mcpToken) {
               mcpToken = `erneste_sandbox_${crypto.randomUUID().replace(/-/g, '')}`;
@@ -1645,6 +1738,479 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       return c.json({ plugin: updated });
     })
 
+    // Plugin Registries, Catalog Disambiguation & Trust Management (Plans #8 & #19)
+    .get('/api/plugin-registries', (c) =>
+      c.json({ registries: db.select().from(schema.pluginRegistries).all() }),
+    )
+    .post('/api/plugin-registries', rpcInput<{ json: { name: string; source: string } }>(), async (c) => {
+      const body = await c.req.json();
+      const source = String(body.source ?? '').trim();
+      if (!source) return c.json({ error: 'Registry source is required' }, 400);
+      const record = {
+        id: `reg-${crypto.randomUUID().slice(0, 8)}`,
+        name: String(body.name ?? 'Plugin Registry').trim() || 'Plugin Registry',
+        source,
+        lastSyncedAt: null as string | null,
+        pluginCount: 0,
+        createdAt: new Date().toISOString(),
+      };
+      db.insert(schema.pluginRegistries).values(record).run();
+      return c.json({ registry: record }, 201);
+    })
+    .post('/api/plugin-registries/:id/sync', async (c) => {
+      const id = c.req.param('id');
+      const existing = db.select().from(schema.pluginRegistries).where(eq(schema.pluginRegistries.id, id)).get();
+      if (!existing) return c.json({ error: 'Registry not found' }, 404);
+      try {
+        const manifests = await runtime.pluginHost.loadRegistryForId(existing.id, existing.name, existing.source);
+        const now = new Date().toISOString();
+        const updated = { ...existing, lastSyncedAt: now, pluginCount: manifests.length };
+        db.update(schema.pluginRegistries).set(updated).where(eq(schema.pluginRegistries.id, id)).run();
+        return c.json({ registry: updated, plugins: manifests });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    })
+    .delete('/api/plugin-registries/:id', (c) => {
+      const id = c.req.param('id');
+      runtime.pluginHost.removeRegistry(id);
+      db.delete(schema.pluginRegistries).where(eq(schema.pluginRegistries.id, id)).run();
+      return c.json({ ok: true });
+    })
+
+    .get('/api/plugin-trust/keys', (c) =>
+      c.json({ keys: db.select().from(schema.trustedPublisherKeys).all() }),
+    )
+    .post(
+      '/api/plugin-trust/keys',
+      rpcInput<{
+        json: {
+          publisherName: string;
+          keyId: string;
+          algorithm?: string;
+          publicKeyPem: string;
+          enabled?: boolean;
+        };
+      }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const publisherName = String(body.publisherName ?? '').trim();
+        const keyId = String(body.keyId ?? '').trim();
+        const publicKeyPem = String(body.publicKeyPem ?? '').trim();
+        if (!publisherName || !keyId || !publicKeyPem) {
+          return c.json({ error: 'publisherName, keyId, and publicKeyPem are required' }, 400);
+        }
+        const record = {
+          id: `pk-${crypto.randomUUID().slice(0, 8)}`,
+          publisherName,
+          keyId,
+          algorithm: String(body.algorithm ?? 'ed25519').trim() || 'ed25519',
+          publicKeyPem,
+          enabled: body.enabled ?? true,
+          createdAt: new Date().toISOString(),
+        };
+        db.insert(schema.trustedPublisherKeys).values(record).run();
+        return c.json({ key: record }, 201);
+      },
+    )
+    .delete('/api/plugin-trust/keys/:id', (c) => {
+      db.delete(schema.trustedPublisherKeys).where(eq(schema.trustedPublisherKeys.id, c.req.param('id'))).run();
+      return c.json({ ok: true });
+    })
+
+    .get('/api/plugin-trust/approvals', (c) =>
+      c.json({ approvals: db.select().from(schema.approvedPluginArtifacts).all() }),
+    )
+    .delete('/api/plugin-trust/approvals/:id', (c) => {
+      db.delete(schema.approvedPluginArtifacts).where(eq(schema.approvedPluginArtifacts.id, c.req.param('id'))).run();
+      return c.json({ ok: true });
+    })
+
+    .get('/api/plugin-catalog', async (c) => {
+      const starterCatalogUrl = new URL('../../../packages/mcp-gateway/src/starter-plugins/catalog.json', import.meta.url);
+      await runtime.pluginHost.loadRegistryForId('builtin', 'Built-in Starter', starterCatalogUrl).catch(() => []);
+      const registries = db.select().from(schema.pluginRegistries).all();
+      for (const reg of registries) {
+        await runtime.pluginHost.loadRegistryForId(reg.id, reg.name, reg.source).catch(() => []);
+      }
+
+      const normalizeManifestFields = (manifest: PluginManifest) => ({
+        configFields:
+          manifest.configFields ??
+          manifest.configSchema?.configFields ??
+          (manifest.config ?? []).map((name) => ({ name, required: true })),
+        secretFields:
+          manifest.secretFields ??
+          manifest.configSchema?.secretFields ??
+          (manifest.secrets ?? []).map((name) => ({ name, required: true })),
+      });
+
+      const groupMap = new Map<
+        string,
+        {
+          registryId: string;
+          registryName: string;
+          registrySource: string;
+          plugins: Array<{
+            registryId: string;
+            registryName: string;
+            registrySource: string;
+            pluginId: string;
+            name: string;
+            description: string;
+            version: string;
+            sha256: string | null;
+            signed: boolean;
+            publisherKeyId: string | null;
+            requestedAccess: string[];
+            configFields: Array<{ name: string; required?: boolean; default?: string; description?: string }>;
+            secretFields: Array<{ name: string; required?: boolean; default?: string; description?: string }>;
+          }>;
+        }
+      >();
+
+      for (const entry of runtime.pluginHost.listCatalogEntries()) {
+        const { manifest } = entry;
+        const { configFields, secretFields } = normalizeManifestFields(manifest);
+        let group = groupMap.get(entry.registryId);
+        if (!group) {
+          group = {
+            registryId: entry.registryId,
+            registryName: entry.registryName,
+            registrySource: entry.registrySource,
+            plugins: [],
+          };
+          groupMap.set(entry.registryId, group);
+        }
+        group.plugins.push({
+          registryId: entry.registryId,
+          registryName: entry.registryName,
+          registrySource: entry.registrySource,
+          pluginId: manifest.id,
+          name: manifest.name ?? manifest.id,
+          description: manifest.description ?? '',
+          version: manifest.version ?? '0.0.0',
+          sha256: manifest.sha256 ?? null,
+          signed: Boolean(manifest.signature && manifest.signature.trim()),
+          publisherKeyId: manifest.publisherKeyId ?? null,
+          requestedAccess: manifest.requestedAccess ?? [],
+          configFields,
+          secretFields,
+        });
+      }
+
+      return c.json({ groups: [...groupMap.values()] });
+    })
+
+    .post(
+      '/api/plugins/install/preview',
+      rpcInput<{ json: { registryId: string; pluginId: string; version?: string } }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const registryId = String(body.registryId ?? '').trim();
+        const pluginId = String(body.pluginId ?? '').trim();
+        const requestedVersion = body.version !== undefined ? String(body.version).trim() : undefined;
+        if (!registryId || !pluginId) {
+          return c.json({ error: 'registryId and pluginId are required' }, 400);
+        }
+
+        let entry = runtime.pluginHost.getCatalogEntry(registryId, pluginId);
+        if (!entry) {
+          if (registryId === 'builtin') {
+            const starterCatalogUrl = new URL('../../../packages/mcp-gateway/src/starter-plugins/catalog.json', import.meta.url);
+            await runtime.pluginHost.loadRegistryForId('builtin', 'Built-in Starter', starterCatalogUrl).catch(() => []);
+          } else {
+            const reg = db.select().from(schema.pluginRegistries).where(eq(schema.pluginRegistries.id, registryId)).get();
+            if (reg) {
+              await runtime.pluginHost.loadRegistryForId(reg.id, reg.name, reg.source).catch(() => []);
+            }
+          }
+          entry = runtime.pluginHost.getCatalogEntry(registryId, pluginId);
+        }
+        if (!entry) {
+          return c.json({ error: `Plugin "${pluginId}" not found in registry "${registryId}"` }, 404);
+        }
+
+        const { manifest } = entry;
+        const version = manifest.version ?? '0.0.0';
+        if (requestedVersion && version !== requestedVersion) {
+          return c.json({ error: `Requested version "${requestedVersion}" does not match catalog version "${version}"` }, 404);
+        }
+
+        let bytes: Uint8Array;
+        try {
+          const resolved = await runtime.pluginHost.resolveArtifactBytes(entry);
+          bytes = resolved.bytes;
+        } catch (err) {
+          return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+        }
+
+        const trustedKeys = db
+          .select()
+          .from(schema.trustedPublisherKeys)
+          .where(eq(schema.trustedPublisherKeys.enabled, true))
+          .all();
+
+        const verification = verifyPluginArtifact({
+          bytes,
+          expectedSha256: manifest.sha256 ?? '',
+          signature: manifest.signature,
+          publisherKeyId: manifest.publisherKeyId,
+          trustedKeys,
+        });
+
+        const existingApproval = db
+          .select()
+          .from(schema.approvedPluginArtifacts)
+          .where(
+            and(
+              eq(schema.approvedPluginArtifacts.registrySource, entry.registrySource),
+              eq(schema.approvedPluginArtifacts.pluginId, pluginId),
+              eq(schema.approvedPluginArtifacts.version, version),
+              eq(schema.approvedPluginArtifacts.sha256, verification.computedSha256),
+            ),
+          )
+          .get();
+
+        const configFields =
+          manifest.configFields ??
+          manifest.configSchema?.configFields ??
+          (manifest.config ?? []).map((name) => ({ name, required: true }));
+        const secretFields =
+          manifest.secretFields ??
+          manifest.configSchema?.secretFields ??
+          (manifest.secrets ?? []).map((name) => ({ name, required: true }));
+
+        return c.json({
+          status: verification.status,
+          trustState: verification.status,
+          alreadyApproved: Boolean(existingApproval),
+          registryId: entry.registryId,
+          registryName: entry.registryName,
+          registrySource: entry.registrySource,
+          pluginId,
+          name: manifest.name ?? pluginId,
+          version,
+          sha256: verification.computedSha256,
+          computedSha256: verification.computedSha256,
+          expectedSha256: verification.expectedSha256,
+          keyId: verification.matchedKeyId ?? null,
+          matchedKeyId: verification.matchedKeyId ?? null,
+          publisherName: verification.matchedPublisherName ?? null,
+          matchedPublisherName: verification.matchedPublisherName ?? null,
+          requestedAccess: manifest.requestedAccess ?? [],
+          configFields,
+          secretFields,
+          reason: verification.reason,
+          warning: HOST_PROCESS_WARNING,
+        });
+      },
+    )
+
+    .post(
+      '/api/plugins/install',
+      rpcInput<{
+        json: {
+          registryId: string;
+          pluginId: string;
+          version?: string;
+          config?: Record<string, string>;
+          secrets?: Record<string, string>;
+          proxyRef?: string | null;
+          approveUnsigned?: boolean;
+          expectedSha256?: string;
+        };
+      }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const registryId = String(body.registryId ?? '').trim();
+        const pluginId = String(body.pluginId ?? '').trim();
+        const requestedVersion = body.version !== undefined ? String(body.version).trim() : undefined;
+        if (!registryId || !pluginId) {
+          return c.json({ error: 'registryId and pluginId are required' }, 400);
+        }
+
+        let entry = runtime.pluginHost.getCatalogEntry(registryId, pluginId);
+        if (!entry) {
+          if (registryId === 'builtin') {
+            const starterCatalogUrl = new URL('../../../packages/mcp-gateway/src/starter-plugins/catalog.json', import.meta.url);
+            await runtime.pluginHost.loadRegistryForId('builtin', 'Built-in Starter', starterCatalogUrl).catch(() => []);
+          } else {
+            const reg = db.select().from(schema.pluginRegistries).where(eq(schema.pluginRegistries.id, registryId)).get();
+            if (reg) {
+              await runtime.pluginHost.loadRegistryForId(reg.id, reg.name, reg.source).catch(() => []);
+            }
+          }
+          entry = runtime.pluginHost.getCatalogEntry(registryId, pluginId);
+        }
+        if (!entry) {
+          return c.json({ error: `Plugin "${pluginId}" not found in registry "${registryId}"` }, 404);
+        }
+
+        const { manifest } = entry;
+        const version = manifest.version ?? '0.0.0';
+        if (requestedVersion && version !== requestedVersion) {
+          return c.json({ error: `Requested version "${requestedVersion}" does not match catalog version "${version}"` }, 404);
+        }
+
+        let bytes: Uint8Array;
+        try {
+          const resolved = await runtime.pluginHost.resolveArtifactBytes(entry);
+          bytes = resolved.bytes;
+        } catch (err) {
+          return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+        }
+
+        const trustedKeys = db
+          .select()
+          .from(schema.trustedPublisherKeys)
+          .where(eq(schema.trustedPublisherKeys.enabled, true))
+          .all();
+
+        const verification = verifyPluginArtifact({
+          bytes,
+          expectedSha256: manifest.sha256 ?? '',
+          signature: manifest.signature,
+          publisherKeyId: manifest.publisherKeyId,
+          trustedKeys,
+        });
+
+        if (
+          verification.status === 'blocked_hash_mismatch' ||
+          verification.status === 'blocked_invalid_signature'
+        ) {
+          return c.json(
+            {
+              error: verification.reason,
+              status: verification.status,
+              verification,
+            },
+            403,
+          );
+        }
+
+        if (verification.status === 'unsigned_requires_approval') {
+          const existingApproval = db
+            .select()
+            .from(schema.approvedPluginArtifacts)
+            .where(
+              and(
+                eq(schema.approvedPluginArtifacts.registrySource, entry.registrySource),
+                eq(schema.approvedPluginArtifacts.pluginId, pluginId),
+                eq(schema.approvedPluginArtifacts.version, version),
+                eq(schema.approvedPluginArtifacts.sha256, verification.computedSha256),
+              ),
+            )
+            .get();
+
+          if (!existingApproval) {
+            const expectedSha256Normalized =
+              typeof body.expectedSha256 === 'string' && body.expectedSha256.trim()
+                ? body.expectedSha256.trim().toLowerCase().replace(/^sha256:/, '')
+                : null;
+            const hashMatchesRequest =
+              !expectedSha256Normalized || expectedSha256Normalized === verification.computedSha256;
+
+            if (body.approveUnsigned !== true || !hashMatchesRequest) {
+              return c.json(
+                {
+                  error: 'Unsigned plugin requires explicit operator approval for this exact artifact hash',
+                  status: 'unsigned_requires_approval',
+                  verification,
+                },
+                403,
+              );
+            }
+
+            db.insert(schema.approvedPluginArtifacts)
+              .values({
+                id: `appr-art-${crypto.randomUUID().slice(0, 8)}`,
+                registrySource: entry.registrySource,
+                pluginId,
+                version,
+                sha256: verification.computedSha256,
+                approvedByUserId: 'operator',
+                approvedAt: new Date().toISOString(),
+              })
+              .run();
+          }
+        }
+
+        // Ensure pluginHost's active registry map points to this exact registryId's entry before configuring
+        await runtime.pluginHost.loadRegistryForId(entry.registryId, entry.registryName, entry.registrySource);
+
+        const configValues: Record<string, string> = {};
+        if (body.config && typeof body.config === 'object') {
+          for (const [k, v] of Object.entries(body.config)) {
+            if (v !== undefined && v !== null) configValues[k] = String(v);
+          }
+        }
+        if (body.secrets && typeof body.secrets === 'object') {
+          for (const [k, v] of Object.entries(body.secrets)) {
+            if (v !== undefined && v !== null) configValues[k] = String(v);
+          }
+        }
+
+        const proxyRef = body.proxyRef ? String(body.proxyRef) : null;
+        try {
+          await runtime.pluginHost.configure(
+            pluginId,
+            configValues,
+            getOAuthSecretKey(),
+            undefined,
+            runtime.getProxiedFetch(proxyRef),
+            verification.computedSha256,
+          );
+        } catch (err) {
+          return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+        }
+
+        const storedConfig = runtime.pluginHost.configurations.get(pluginId);
+        const configJson = JSON.stringify({
+          ...(storedConfig?.config ?? {}),
+          ...(storedConfig?.secrets ?? {}),
+        });
+        const trustState = verification.status === 'verified' ? 'verified' : 'approved_unsigned';
+        const existingPlugin = db
+          .select()
+          .from(schema.plugins)
+          .where(eq(schema.plugins.name, pluginId))
+          .get();
+
+        if (existingPlugin) {
+          const updated = {
+            ...existingPlugin,
+            enabled: true,
+            configJson,
+            proxyRef,
+            version,
+            sha256: verification.computedSha256,
+            registryId,
+            trustState,
+            publisherKeyId: verification.matchedKeyId ?? null,
+          };
+          db.update(schema.plugins).set(updated).where(eq(schema.plugins.id, existingPlugin.id)).run();
+          return c.json({ plugin: updated, verification }, 201);
+        }
+
+        const record = {
+          id: `plugin-${crypto.randomUUID().slice(0, 8)}`,
+          name: pluginId,
+          enabled: true,
+          configJson,
+          proxyRef,
+          version,
+          sha256: verification.computedSha256,
+          registryId,
+          trustState,
+          publisherKeyId: verification.matchedKeyId ?? null,
+          createdAt: new Date().toISOString(),
+        };
+        db.insert(schema.plugins).values(record).run();
+        return c.json({ plugin: record, verification }, 201);
+      },
+    )
+
     // Tool Proxies & Proxy Groups
     .get('/api/tools/proxies', (c) => {
       const proxies = db.select().from(schema.toolProxies).all().map((p) => ({
@@ -2110,10 +2676,22 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       addHarness(conn.id);
       return c.json({ added: true });
     })
-    .post('/api/sandboxes/:harness/start', rpcInput<{ json: { agentId?: string } }>(), async (c) => {
+    .post('/api/sandboxes/:harness/start', rpcInput<{ json: { agentId?: string; sessionId?: string; projectId?: string } }>(), async (c) => {
       const conn = resolveConnection(c.req.param('harness')); if (!conn) return c.json({ error: 'Unknown harness' }, 400);
       const body = await c.req.json().catch(() => ({}));
-      const name = await runtime.dockerManager.startInstance(conn.kind, String(body.agentId ?? 'default'), runtime.workspace, conn.id);
+      let workspaceDir: string | undefined;
+      if (typeof body.sessionId === 'string' && body.sessionId.trim()) {
+        const sess = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, body.sessionId.trim())).get();
+        if (sess) {
+          workspaceDir = runtime.resolveSessionWorkspaceDir(sess);
+        }
+      } else if (typeof body.projectId === 'string' && body.projectId.trim()) {
+        const projId = body.projectId.trim();
+        const proj = db.select({ id: schema.projects.id }).from(schema.projects).where(eq(schema.projects.id, projId)).get();
+        if (!proj) return c.json({ error: 'Project not found' }, 404);
+        workspaceDir = runtime.workspaceManager.ensureWorkspace('project', projId);
+      }
+      const name = await runtime.dockerManager.startInstance(conn.kind, String(body.agentId ?? 'default'), runtime.workspace, conn.id, workspaceDir);
       addHarness(conn.id);
       broadcast('sandbox:status', { harness: conn.id, status: 'running' }); return c.json({ sandbox: { harness: conn.id, status: 'running' as const, name } });
     })
@@ -2971,6 +3549,11 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         return c.json({ error: 'invalid_grant', error_description: err instanceof Error ? err.message : String(err) }, 400);
       }
     });
+
+  // Mount modular Projects, Library, and Session Filter routes
+  app.route('/', createProjectRoutes(db, runtime));
+  app.route('/', createLibraryRoutes(db, runtime));
+  app.route('/', createSessionFilterRoutes(db, auth));
 
   // Serve built React/Vite Web UI when present (all-in-one Docker / production mode)
   const webDistDir = resolve(process.env.ERNESTE_WEB_DIST ?? resolve(import.meta.dir, '../../web/dist'));
