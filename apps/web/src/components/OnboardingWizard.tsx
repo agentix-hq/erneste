@@ -157,7 +157,7 @@ export function OnboardingWizard({
         <div className="onboarding-header">
           <div className="onboarding-logo">
             <HatIcon color="#c85a32" glyph="mustache" size={34} />
-            <span className="font-serif text-2xl font-bold">Erneste</span>
+            <span className="onboarding-title">Erneste</span>
           </div>
           {step > 1 && (
             <div className="onboarding-progress" aria-label={`Setup step ${step} of 3`}>
@@ -167,7 +167,7 @@ export function OnboardingWizard({
                 className="onboarding-progress-step"
                   style={{
                     background:
-                      n < step ? '#2e9e6b' : n === step ? '#c85a32' : '#302e2b',
+                      n < step ? '#2e9e6b' : n === step ? 'var(--accent)' : 'var(--border)',
                   }}
                 />
               ))}
@@ -196,7 +196,7 @@ export function OnboardingWizard({
               <p className="onboarding-description">
                 {hasOwner
                   ? 'Sign in with your owner account to continue.'
-                  : 'Create your single-operator owner account to secure your harnesses and MCP Gateway.'}
+                  : 'Create an owner account to manage your agents, harnesses, and tools.'}
               </p>
             </div>
             {!hasOwner && (
@@ -275,13 +275,12 @@ export function OnboardingWizard({
         {step === 2 && (
           <div className="space-y-4">
             <div>
-              <h1 className="font-serif text-2xl font-bold">
-                Connect First Harness
+              <h1 className="onboarding-title">
+                Connect a harness
               </h1>
-              <p className="mt-1 text-sm text-[#a8a29e]">
-                Authenticate a sandboxed harness natively (ToS-compliant). Select{' '}
-                <code>fx</code> to add a custom OpenAI-compatible provider &amp;
-                login.
+              <p className="mt-1 text-sm text-[var(--muted)]">
+                Sign in inside the sandbox. Choose{' '}
+                <code>fx</code> to add a custom OpenAI-compatible provider.
               </p>
             </div>
             <div className="grid grid-cols-4 gap-2">
@@ -367,16 +366,16 @@ export function OnboardingWizard({
         {step === 3 && (
           <div className="space-y-4">
             <div>
-              <h1 className="font-serif text-2xl font-bold">
+              <h1 className="onboarding-title">
                 Tools &amp; Migration
               </h1>
-              <p className="mt-1 text-sm text-[#a8a29e]">
+              <p className="mt-1 text-sm text-[var(--muted)]">
                 Optionally sync a Subpolar plugin registry or import your Open
                 WebUI agents.
               </p>
             </div>
 
-            <label className="block space-y-1 text-xs text-[#a8a29e]">
+            <label className="block space-y-1 text-xs text-[var(--muted)]">
               Subpolar Plugin Registry (optional)
               <Input
                 placeholder="Local path or https://.../catalog.json"
@@ -385,7 +384,7 @@ export function OnboardingWizard({
               />
             </label>
 
-            <label className="block space-y-1 text-xs text-[#a8a29e]">
+            <label className="block space-y-1 text-xs text-[var(--muted)]">
               Import Open WebUI Agents JSON (optional)
               <Textarea
                 rows={4}
@@ -395,7 +394,7 @@ export function OnboardingWizard({
               />
             </label>
 
-            <label className="flex items-center gap-2 text-xs text-[#a8a29e]">
+            <label className="flex items-center gap-2 text-xs text-[var(--muted)]">
               <input
                 type="checkbox"
                 checked={replaceDefaults}

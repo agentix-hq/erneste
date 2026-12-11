@@ -278,7 +278,7 @@ export function LibraryView({
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       {/* Header & Filter Pills */}
-      <div className="flex flex-col px-8 pb-4 pt-7">
+      <div className="workspace-heading flex flex-col border-b border-[var(--border)]">
         <div className="flex w-full items-center justify-between gap-4">
           <h1 className="font-['Instrument_Serif',serif] text-3xl font-normal tracking-tight text-[var(--text)]">
             Library
@@ -379,15 +379,20 @@ export function LibraryView({
         {loading ? (
           <div className="py-12 text-center text-xs text-[var(--muted)]">Loading files...</div>
         ) : files.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[var(--border)] py-16 text-center">
-            <FolderOpen size={28} className="mb-2 text-[var(--muted)]" />
-            <p className="text-xs text-[var(--muted)]">
-              {query.trim() ? 'No files match your search.' : 'No files in this workspace yet.'}
-            </p>
-            <Button type="button" size="sm" variant="outline" className="mt-3" onClick={openUploadModal}>
-              <Upload size={14} />
-              <span>Upload a file</span>
-            </Button>
+          <div className="empty-view">
+            <FolderOpen />
+            <h2>{query.trim() ? 'No matching files' : 'No files here yet'}</h2>
+            {query.trim() ? (
+              <>
+                <p>No files match “{query}” in this workspace.</p>
+                <Button onClick={() => setQuery('')}>Clear search</Button>
+              </>
+            ) : (
+              <>
+                <p>Upload a file to keep it in your Library and organize it by project.</p>
+                <Button onClick={openUploadModal}><Upload size={15} /> Upload a file</Button>
+              </>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">

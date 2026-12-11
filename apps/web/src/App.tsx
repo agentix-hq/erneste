@@ -74,7 +74,7 @@ export default function App() {
   const [sessionFilterPresets, setSessionFilterPresets] = useState<SessionFilterPreset[]>([]);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [activeFilterCriteria, setActiveFilterCriteria] = useState<SessionFilterCriteria>({});
-  const [activeView, setActiveView] = useState<ActiveView>('chat');
+  const [activeView, setWorkspaceView] = useState<ActiveView>('chat');
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [libraryFilter, setLibraryFilter] = useState<string>('all');
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
@@ -338,6 +338,14 @@ export default function App() {
     window.addEventListener('keydown', openSearch);
     return () => { window.removeEventListener('keydown', openSearch); media.removeEventListener('change', applyAppearance); };
   }, []);
+
+  function setActiveView(view: ActiveView) {
+    setShowNotifications(false);
+    setShowScheduledTasks(false);
+    setActiveBotId('');
+    setShowAgents(false);
+    setWorkspaceView(view);
+  }
 
   function selectSession(id: string) {
     request.current?.abort();
@@ -754,6 +762,8 @@ export default function App() {
     );
   }
 
+  const inWorkspace = !showAgents && !showNotifications && !showScheduledTasks && !activeBotId;
+
   return (
     <div className="app">
       <Sidebar
@@ -789,33 +799,29 @@ export default function App() {
             ? { [sessionId]: 'streaming' }
             : undefined
         }
-        agentId={showAgents || activeView !== 'chat' || sessionId ? '' : (agent?.id ?? agentId)}
-        sessionId={showAgents || activeView !== 'chat' ? '' : sessionId}
-        activeView={showAgents ? 'chat' : activeView}
+        agentId={!inWorkspace || activeView !== 'chat' || sessionId ? '' : (agent?.id ?? agentId)}
+        sessionId={!inWorkspace || activeView !== 'chat' ? '' : sessionId}
+        activeView={!inWorkspace ? 'chat' : activeView}
         activeProjectId={activeProjectId}
         filterPresets={sessionFilterPresets}
         activePresetId={activePresetId}
         activeFilterCriteria={activeFilterCriteria}
         onAgent={(id) => {
           const profile = agents.find((item) => item.id === id);
-          setShowAgents(false);
           setActiveView('chat');
           selectAgent(id);
           if (profile) void createSession(profile);
         }}
         onProject={(id) => {
-          setShowAgents(false);
           setActiveProjectId(id);
           setActiveView('project');
         }}
         onAllProjects={() => setProjectsModalOpen(true)}
         onLibrary={() => {
-          setShowAgents(false);
           setLibraryFilter('all');
           setActiveView('library');
         }}
         onSession={(id) => {
-          setShowAgents(false);
           setActiveView('chat');
           selectSession(id);
         }}
@@ -834,7 +840,6 @@ export default function App() {
           }).catch((error) => setNotice(String(error)));
         }}
         onNew={() => {
-          setShowAgents(false);
           setActiveView('chat');
           createSession();
         }}
@@ -984,17 +989,14 @@ export default function App() {
             globalAgents={agents}
             filterPresets={sessionFilterPresets}
             onOpenSession={(id) => {
-              setShowAgents(false);
               setActiveView('chat');
               selectSession(id);
             }}
             onNewSessionInProject={(projectId) => {
-              setShowAgents(false);
               setActiveView('chat');
               createSession(undefined, false, projectId);
             }}
             onOpenProjectFiles={(projectId) => {
-              setShowAgents(false);
               setLibraryFilter(projectId);
               setActiveView('library');
             }}
@@ -1117,12 +1119,10 @@ export default function App() {
         <CommandPalette
           onClose={closeModal}
           onAgent={(id) => {
-            setShowAgents(false);
             setActiveView('chat');
-            selectAgent(id);
+            createSession(agents.find((item) => item.id === id));
           }}
           onSession={(id) => {
-            setShowAgents(false);
             setActiveView('chat');
             selectSession(id);
           }}
@@ -1134,13 +1134,11 @@ export default function App() {
           projects={projects}
           onClose={() => setProjectsModalOpen(false)}
           onSelectProject={(id) => {
-            setShowAgents(false);
             setActiveProjectId(id);
             setActiveView('project');
           }}
           onProjectCreated={(created) => {
             setProjects((prev) => [created, ...prev]);
-            setShowAgents(false);
             setActiveProjectId(created.id);
             setActiveView('project');
             setProjectsModalOpen(false);

@@ -94,7 +94,7 @@ export function NotificationsView({
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-6 py-4">
+      <div className="workspace-heading flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)]">
         <div className="flex items-center gap-2.5">
           <Bell size={20} className="text-[var(--accent)]" />
           <div>
@@ -115,6 +115,7 @@ export function NotificationsView({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            aria-pressed={unreadOnly}
             onClick={() => setUnreadOnly((v) => !v)}
             className={`rounded-md border px-3 py-1.5 text-[12px] ${
               unreadOnly
@@ -153,14 +154,11 @@ export function NotificationsView({
       {/* List */}
       <div className="flex-1 overflow-y-auto px-6 py-4">
         {visibleNotifications.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border)] py-16 text-center">
-            <Bell size={24} className="mb-2 text-[var(--muted)]" />
-            <p className="text-[13px] text-[var(--text)]">
-              {unreadOnly ? 'No unread notifications' : 'No notifications yet'}
-            </p>
-            <p className="mt-1 text-[12px] text-[var(--muted)]">
-              When a Bot or scheduled task needs you or detects a change, it will appear here.
-            </p>
+          <div className="empty-view">
+            <Bell />
+            <h2>{unreadOnly ? 'No unread notifications' : 'No notifications yet'}</h2>
+            <p>Updates from your bots and scheduled tasks will appear here.</p>
+            {unreadOnly && <button className="primary" onClick={() => setUnreadOnly(false)}>Show all notifications</button>}
           </div>
         ) : (
           <div className="space-y-2.5">

@@ -1,4 +1,4 @@
-import { Mic, Square } from 'lucide-react';
+import { Lightbulb, ListChecks, BookOpen, Mic, Square, SquarePen } from 'lucide-react';
 import { useDictation, voiceRequest, type VoiceStatus } from '../lib/voice';
 import { AssistantSpeech } from './AssistantSpeech';
 import { useEffect, useRef, useState } from 'react';
@@ -682,6 +682,10 @@ export function ChatWorkspace({
       triggerMatch,
       item.insertion,
     );
+    updateDraft(nextText, nextCursor);
+  }
+
+  function updateDraft(nextText: string, nextCursor: number) {
     setText(nextText);
     setCursorPos(nextCursor);
     setPopoverDismissed(false);
@@ -752,6 +756,15 @@ export function ChatWorkspace({
       break;
     }
   }
+  function insertDraft(value: string) {
+    const input = textarea.current;
+    if (!input) return;
+    const before = text.slice(0, input.selectionStart);
+    const prefix = before && !/\s$/.test(before) ? ' ' : '';
+    const next = before + prefix + value;
+    updateDraft(next + text.slice(input.selectionEnd), next.length);
+  }
+
   const composer = session && (
     <div className="message-composer relative">
       <UnifiedCommandPopover
@@ -862,7 +875,7 @@ export function ChatWorkspace({
             void send();
           }
         }}
-        placeholder="How can I help you today? (Type / for commands or $ for skills)"
+        placeholder="Ask anything or describe a task…"
       />
       {compactNotice && (
         <div role="status" className="px-3 pb-1 text-xs text-[var(--muted-foreground)]">
@@ -903,6 +916,12 @@ export function ChatWorkspace({
           />
           <button type="button" aria-label="Attach file" disabled={!session.id} title={!session.id ? "Send a message before attaching a file" : undefined} onClick={() => fileInput.current?.click()}>
             <Paperclip size={17} />
+          </button>
+          <button type="button" className="insert-trigger" title="Insert slash command" aria-label="Commands" onClick={() => insertDraft('/')}>
+            <kbd>/</kbd><span>Commands</span>
+          </button>
+          <button type="button" className="insert-trigger" title="Insert assigned skill" aria-label="Skills" onClick={() => insertDraft('$')}>
+            <kbd>$</kbd><span>Skills</span>
           </button>
         </div>
         <div className="composer-actions">
@@ -971,8 +990,9 @@ export function ChatWorkspace({
         )}
       </header>}
       {isNewChat ? (
-        <section className="new-chat-view">
-          <div className="new-chat-content">
+        <>
+          <header className="session-bar">
+            <div><SquarePen size={16} /> New session</div>
             {(() => {
               const routerList = routers ?? [];
               const activeRouter = session?.routerId ? routerList.find((r) => r.id === session.routerId) : undefined;
@@ -984,8 +1004,9 @@ export function ChatWorkspace({
                     <PopoverTrigger asChild>
                       <button
                         type="button"
-                        className="new-chat-agent group relative mx-auto cursor-pointer rounded-lg px-2 py-1 transition-colors hover:bg-[var(--card)]"
-                        title="Switch agent or router"
+                        className="new-chat-agent group relative cursor-pointer rounded-lg px-2 py-1 transition-colors hover:bg-[var(--card)]"
+                        title={(activeRouter ? activeRouter.description : agent?.description) || 'Switch agent or router'}
+                        aria-label={`Switch agent or router, current selection ${activeRouter?.name || agent?.name || 'Erneste'}`}
                       >
                         {activeRouter ? (
                           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--card)] text-[var(--accent)]">
@@ -993,21 +1014,13 @@ export function ChatWorkspace({
                           </span>
                         ) : (
                           <HatIcon
-                            size={32}
+                            size={25}
                             color={agent?.hatColor}
                             glyph={agent?.hatGlyph}
                           />
                         )}
-                        <h1>{activeRouter ? activeRouter.name : (agent?.name || 'Erneste')}</h1>
-                        {totalChoices > 1 && (
-                          <ChevronDown
-                            size={18}
-                            className={
-                              'pointer-events-none absolute -right-5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)] transition-opacity group-hover:text-[var(--text)] ' +
-                              (agentPickerOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')
-                            }
-                          />
-                        )}
+                        <span>{activeRouter ? activeRouter.name : (agent?.name || 'Erneste')}</span>
+                        {totalChoices > 1 && <ChevronDown size={15} />}
                       </button>
                     </PopoverTrigger>
                     {totalChoices > 0 && (
@@ -1089,17 +1102,29 @@ export function ChatWorkspace({
                       </PopoverPortal>
                     )}
                   </Popover>
-                  {(activeRouter?.description || (!activeRouter && agent?.description)) && (
-                    <p className="new-chat-description">
-                      {activeRouter ? activeRouter.description : agent?.description}
-                    </p>
-                  )}
                 </>
               );
             })()}
-            {composer}
-          </div>
-        </section>
+          </header>
+          <section className="new-chat-view">
+            <div className="new-chat-content">
+              <div className="dusk" aria-hidden="true" />
+              <h1>What’s on your mind?</h1>
+              {composer}
+              <div className="starters" style={{ visibility: text ? 'hidden' : 'visible' }} aria-label="Prompt starters" role="group">
+                {[
+                  { icon: Lightbulb, label: 'Brainstorm ideas', prompt: 'Help me brainstorm ideas for ' },
+                  { icon: BookOpen, label: 'Research a topic', prompt: 'Research the following topic and summarize the key findings with sources: ' },
+                  { icon: ListChecks, label: 'Make a plan', prompt: 'Break this goal into a step-by-step plan: ' },
+                ].map(({ icon: Icon, label, prompt }) => (
+                  <button type="button" key={label} onClick={() => insertDraft(prompt)}>
+                    <Icon size={16} />{label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+        </>
       ) : <>
       <ScrollArea className="min-h-0 flex-1 overflow-hidden">
         <div className="mx-auto flex w-full max-w-[760px] flex-col gap-3 px-6 py-6">

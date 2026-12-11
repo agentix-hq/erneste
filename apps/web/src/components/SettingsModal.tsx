@@ -628,8 +628,8 @@ export function SettingsModal({
             overflow: 'hidden',
           }}
         >
-          <style>{`.settingsnav [role=tab][data-state=active] { background:var(--card); }`}</style>
           <Tabs
+            className="settings-layout"
             value={activeTab}
             onValueChange={setActiveTab}
             style={{ display: 'flex', width: '100%', minWidth: 0, height: '100%' }}
