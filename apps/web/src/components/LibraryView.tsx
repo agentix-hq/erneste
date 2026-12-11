@@ -253,7 +253,7 @@ export function LibraryView({
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       {/* Header & Filter Pills */}
-      <header className="px-8 pb-4 pt-7">
+      <div className="flex flex-col px-8 pb-4 pt-7">
         <div className="flex w-full items-center justify-between gap-4">
           <h1 className="font-['Instrument_Serif',serif] text-3xl font-normal tracking-tight text-[var(--text)]">
             Library
@@ -348,7 +348,7 @@ export function LibraryView({
             </span>
           </button>
         </div>
-      </header>
+      </div>
 
       {/* File Grid */}
       <div className="flex-1 overflow-y-auto px-8 pb-8 pt-2">
