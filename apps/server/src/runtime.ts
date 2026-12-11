@@ -15,6 +15,7 @@ import {
 import { ConnectorHub } from '@erneste/connector';
 import {
   ApprovalManager,
+  computeSha256Hex,
   ernesteMetaPlugin,
   ExaMcpProvider,
   FirecrawlMcpProvider,
@@ -38,21 +39,30 @@ import {
   AllowlistEgressProxy,
   DockerHarnessManager,
   HarnessAuth,
+  WorkspaceManager,
   type CommandRunner,
   type Harness,
 } from '@erneste/sandbox';
 import type { ErnesteDb } from './db';
 import * as schema from './db/schema';
+import { createSkillsService } from './skills';
 
 interface RuntimeOptions {
   vaultDir?: string;
   workspace?: string;
+  dataDir?: string;
   runner?: CommandRunner;
   adapters?: HarnessAdapterRegistry;
 }
 
 export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   const workspaceRoot = options.workspace ?? process.cwd();
+  const dataDir = options.dataDir ?? process.env.ERNESTE_DATA_DIR ?? path.join(workspaceRoot, '.erneste-data');
+  const workspaceManager = new WorkspaceManager({ dataDir });
+  const resolveSessionWorkspaceDir = (session: { id: string; projectId?: string | null }) =>
+    session.projectId
+      ? workspaceManager.ensureWorkspace('project', session.projectId)
+      : workspaceManager.ensureWorkspace('session', session.id);
   const agentWorkspaceRoot = path.join(workspaceRoot, 'agents');
   const getAgentWorkspaceDir = (agentProfileId: string) => {
     if (!/^[a-zA-Z0-9_-]+$/.test(agentProfileId)) throw new Error('Invalid agent ID');
@@ -64,6 +74,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     for (const listener of listeners) listener(event, data);
   };
 
+  const skillsService = createSkillsService(db, getOAuthSecretKey());
   const pluginHost = new PluginHost();
   pluginHost.register(obsidianPlugin(options.vaultDir ?? workspaceRoot));
   pluginHost.register(smartHomePlugin({
@@ -255,36 +266,86 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     return proxyRouter.createFetch(() => resolveProxyTarget(proxyRef)) as typeof fetch;
   }
 
+  const starterCatalogUrl = new URL(
+    '../../../packages/mcp-gateway/src/starter-plugins/catalog.json',
+    import.meta.url,
+  );
+
+  async function syncPlugins() {
+    const registries = db.select().from(schema.pluginRegistries).all();
+    const enabledPlugins = db
+      .select()
+      .from(schema.plugins)
+      .where(eq(schema.plugins.enabled, true))
+      .all();
+
+    await pluginHost
+      .loadRegistryForId('builtin', 'Built-in Starter', starterCatalogUrl)
+      .catch(() => []);
+    for (const reg of registries) {
+      await pluginHost
+        .loadRegistryForId(reg.id, reg.name, reg.source)
+        .catch(() => []);
+    }
+
+    for (const pl of enabledPlugins) {
+      if (['obsidian', 'smart-home', 'erneste-meta'].includes(pl.name)) continue;
+      let cfg: Record<string, string> = {};
+      try {
+        const parsed = JSON.parse(pl.configJson || '{}');
+        if (parsed && typeof parsed === 'object') cfg = parsed;
+      } catch {
+        cfg = {};
+      }
+      try {
+        if (pl.sha256) {
+          const normalizedExpected = pl.sha256
+            .trim()
+            .toLowerCase()
+            .replace(/^sha256:/, '');
+          const entry = pl.registryId
+            ? pluginHost.getCatalogEntry(pl.registryId, pl.name)
+            : undefined;
+          if (entry) {
+            const { bytes } = await pluginHost.resolveArtifactBytes(
+              entry,
+              getProxiedFetch(pl.proxyRef),
+            );
+            const actualSha256 = computeSha256Hex(bytes);
+            if (actualSha256 !== normalizedExpected) {
+              throw new Error(
+                `Plugin integrity check failed for ${pl.name}: expected sha256 ${normalizedExpected}, got ${actualSha256}`,
+              );
+            }
+          }
+        }
+        await pluginHost.configure(
+          pl.name,
+          cfg,
+          getOAuthSecretKey(),
+          undefined,
+          getProxiedFetch(pl.proxyRef),
+          pl.sha256 ?? undefined,
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (pl.sha256 && /integrity check failed|sha256/i.test(msg)) {
+          db.update(schema.plugins)
+            .set({ enabled: false, trustState: 'blocked_hash_mismatch' })
+            .where(eq(schema.plugins.id, pl.id))
+            .run();
+        }
+      }
+    }
+  }
+
   function syncToolsFromDb() {
     const remotes = db.select().from(schema.remoteMcps)
       .where(eq(schema.remoteMcps.enabled, true)).all();
     const providers = db.select().from(schema.webSearchProviders)
       .where(eq(schema.webSearchProviders.active, true)).all();
-    const registries = db.select().from(schema.pluginRegistries).all();
-    const enabledPlugins = db.select().from(schema.plugins)
-      .where(eq(schema.plugins.enabled, true)).all();
 
-    void (async () => {
-      await pluginHost
-        .loadRegistry(new URL('../../../packages/mcp-gateway/src/starter-plugins/catalog.json', import.meta.url))
-        .catch(() => []);
-      for (const reg of registries) {
-        await pluginHost.loadRegistry(reg.source).catch(() => []);
-      }
-      for (const pl of enabledPlugins) {
-        if (['obsidian', 'smart-home', 'erneste-meta'].includes(pl.name)) continue;
-        let cfg: Record<string, string> = {};
-        try {
-          const parsed = JSON.parse(pl.configJson || '{}');
-          if (parsed && typeof parsed === 'object') cfg = parsed;
-        } catch {
-          cfg = {};
-        }
-        await pluginHost
-          .configure(pl.name, cfg, getOAuthSecretKey(), undefined, getProxiedFetch(pl.proxyRef))
-          .catch(() => {});
-      }
-    })();
+    void syncPlugins();
 
     remoteMcpRegistry.servers.clear();
     for (const remote of remotes) {
@@ -468,6 +529,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   syncConnectionsFromDb();
 
   return {
+    skillsService,
     pluginHost,
     approvalManager,
     connectorHub,
@@ -477,6 +539,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     setActiveProfileId(id: string | null) {
       activeMetaProfileId = id;
     },
+    syncPlugins,
     syncToolsFromDb,
     syncConnectionsFromDb,
     resolveProxyTarget,
@@ -490,6 +553,9 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     start: () => egressProxy.start(),
     stop: () => egressProxy.stop(),
     workspace: workspaceRoot,
+    dataDir,
+    workspaceManager,
+    resolveSessionWorkspaceDir,
     agentWorkspaceRoot,
     getAgentWorkspaceDir,
     harnessSessions: new Map<string, { harness: string; id: string; model?: string }>(),

@@ -2,8 +2,17 @@ import { Mic, Square } from 'lucide-react';
 import { useDictation, voiceRequest, type VoiceStatus } from '../lib/voice';
 import { AssistantSpeech } from './AssistantSpeech';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Paperclip, Route } from 'lucide-react';
-import { ernesteApi, type Agent, type Approval, type Message, type RouterConfig, type RunUsageRecord, type Sandbox, type Session, type SessionUsageResponse } from '../lib/api';
+import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Loader2, Paperclip, Route, Zap } from 'lucide-react';
+import { ernesteApi, type Agent, type Approval, type Message, type RouterConfig, type RouterPresetConfig, type RunUsageRecord, type Sandbox, type Session, type SessionUsageResponse, type Skill } from '../lib/api';
+import {
+  UnifiedCommandPopover,
+  DEFAULT_SLASH_COMMANDS,
+  detectTrigger,
+  filterUnifiedItems,
+  extractInvokedSkillSlugs,
+  applyPickerSelection,
+  type UnifiedPickerItem,
+} from './UnifiedCommandPopover';
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from './ui/popover';
 import { ScrollArea } from './ui/scroll-area';
 import { ApprovalCard } from './ApprovalCard';
@@ -434,15 +443,15 @@ export function ChatWorkspace({
   agent?: Agent;
   agents?: Agent[];
   onSelectAgent?: (agent: Agent) => void;
-  session?: Session;
+  session?: Session & { presetId?: string | null };
   messages: Message[];
   approvals: Approval[];
   sandboxes: Sandbox[];
   routers?: RouterConfig[];
   routingState?: RoutingStatus;
   busy: boolean;
-  onChange: (c: Partial<Session>) => void;
-  onSend: (s: string) => Promise<void>;
+  onChange: (c: Partial<Session> & { presetId?: string | null }) => void;
+  onSend: (s: string, options?: { invokedSkillIds?: string[] }) => Promise<void>;
   onRefresh: () => void;
   onError: (s: string) => void;
   onForkMessage: (id: string) => void;
@@ -451,6 +460,11 @@ export function ChatWorkspace({
   onDeleteSession: (id: string) => void;
 }) {
   const [text, setText] = useState('');
+  const [cursorPos, setCursorPos] = useState(0);
+  const [popoverDismissed, setPopoverDismissed] = useState(false);
+  const [activePickerIndex, setActivePickerIndex] = useState(0);
+  const [assignedSkills, setAssignedSkills] = useState<Skill[]>([]);
+  const [compactNotice, setCompactNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [attachments, setAttachments] = useState<Array<{ id: string; name: string }>>([]);
@@ -480,6 +494,102 @@ export function ChatWorkspace({
   if (sessionUsage?.runs) {
     for (const run of sessionUsage.runs) {
       if (run.messageId) usageByMessageId.set(run.messageId, run);
+    }
+  }
+  const [routerPresets, setRouterPresets] = useState<RouterPresetConfig[]>([]);
+  const [preloadInfo, setPreloadInfo] = useState<{
+    canPreload: boolean;
+    model: string;
+    status: 'idle' | 'loading' | 'ready' | 'error';
+    error?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const routerId = session?.routerId;
+    if (!routerId) {
+      setRouterPresets([]);
+      return;
+    }
+    let cancelled = false;
+    void ernesteApi.routers.presets
+      .list(routerId)
+      .then(({ presets }) => {
+        if (!cancelled) setRouterPresets(presets);
+      })
+      .catch(() => {
+        if (!cancelled) setRouterPresets([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.routerId]);
+
+  useEffect(() => {
+    const routerId = session?.routerId;
+    if (!routerId || session?.routedToAgentId) {
+      setPreloadInfo(null);
+      return;
+    }
+    let cancelled = false;
+    void ernesteApi.models
+      .preloadStatus({
+        routerId,
+        presetId: session.presetId ?? undefined,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        if (!res.canPreload || !res.model) {
+          setPreloadInfo(null);
+          return;
+        }
+        setPreloadInfo({
+          canPreload: true,
+          model: res.model,
+          status: res.state?.status ?? 'idle',
+          error: res.state?.error,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setPreloadInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.routerId, session?.presetId, session?.routedToAgentId]);
+
+  async function triggerPreload() {
+    if (!session?.routerId || !preloadInfo || preloadInfo.status === 'loading') return;
+    setPreloadInfo((prev) => (prev ? { ...prev, status: 'loading', error: undefined } : prev));
+    try {
+      const res = await ernesteApi.models.preload({
+        routerId: session.routerId,
+        presetId: session.presetId ?? undefined,
+      });
+      if (res.status === 'ready' || res.status === 'already_warm') {
+        setPreloadInfo((prev) =>
+          prev ? { ...prev, model: res.model || prev.model, status: 'ready', error: undefined } : prev,
+        );
+      } else {
+        setPreloadInfo((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: 'error',
+                error: res.error || res.reason || 'Preload failed',
+              }
+            : prev,
+        );
+      }
+    } catch (err) {
+      setPreloadInfo((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: 'error',
+              error: err instanceof Error ? err.message : String(err),
+            }
+          : prev,
+      );
     }
   }
   useEffect(() => {
@@ -530,14 +640,104 @@ export function ChatWorkspace({
       viewport.scrollTop = viewport.scrollHeight;
     }
   }, [messages, approvals]);
+  useEffect(() => {
+    const profileId = session?.agentProfileId;
+    if (!profileId) {
+      setAssignedSkills([]);
+      return;
+    }
+    let active = true;
+    ernesteApi
+      .getAgentSkills(profileId)
+      .then((skills) => {
+        if (active) setAssignedSkills(skills);
+      })
+      .catch(() => {
+        if (active) setAssignedSkills([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [session?.agentProfileId]);
+
+  const triggerMatch = popoverDismissed ? null : detectTrigger(text, cursorPos);
+  const pickerItems = triggerMatch
+    ? filterUnifiedItems(
+        triggerMatch.trigger,
+        triggerMatch.query,
+        DEFAULT_SLASH_COMMANDS,
+        assignedSkills,
+      )
+    : [];
+  const pickerOpen = Boolean(triggerMatch);
+
+  useEffect(() => {
+    setActivePickerIndex(0);
+  }, [triggerMatch?.trigger, triggerMatch?.query]);
+
+  function handleSelectPickerItem(item: UnifiedPickerItem) {
+    if (!triggerMatch) return;
+    const { nextText, nextCursor } = applyPickerSelection(
+      text,
+      triggerMatch,
+      item.insertion,
+    );
+    setText(nextText);
+    setCursorPos(nextCursor);
+    setPopoverDismissed(false);
+    requestAnimationFrame(() => {
+      const input = textarea.current;
+      if (!input) return;
+      input.focus();
+      input.setSelectionRange(nextCursor, nextCursor);
+      input.style.height = 'auto';
+      input.style.height = `${input.scrollHeight}px`;
+    });
+  }
+
   async function send() {
-    if (!text.trim() || sending || busy) return;
+    const trimmed = text.trim();
+    if (!trimmed || sending || busy) return;
+    setCompactNotice(null);
+    if (trimmed === '/compact') {
+      if (!session?.id) {
+        setCompactNotice('Start a session before running /compact.');
+        return;
+      }
+      setText('');
+      setCursorPos(0);
+      setPopoverDismissed(false);
+      if (textarea.current) textarea.current.style.height = 'auto';
+      setSending(true);
+      try {
+        const res = await ernesteApi.compactSession(session.id);
+        if (res.supported) {
+          onRefresh();
+        } else {
+          setCompactNotice(res.message || 'Compaction is not supported by this harness.');
+        }
+      } catch (err) {
+        onError(String(err));
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     const value = text;
+    const invokedSlugs = extractInvokedSkillSlugs(trimmed);
+    const invokedSkillIds = invokedSlugs
+      .map((slug) => assignedSkills.find((s) => s.slug.toLowerCase() === slug)?.id)
+      .filter((id): id is string => Boolean(id));
     setText('');
+    setCursorPos(0);
+    setPopoverDismissed(false);
     if (textarea.current) textarea.current.style.height = 'auto';
     setSending(true);
     try {
-      await onSend(value);
+      await onSend(
+        value,
+        invokedSkillIds.length > 0 ? { invokedSkillIds } : undefined,
+      );
     } finally {
       setSending(false);
     }
@@ -553,7 +753,62 @@ export function ChatWorkspace({
     }
   }
   const composer = session && (
-    <div className="message-composer">
+    <div className="message-composer relative">
+      <UnifiedCommandPopover
+        open={pickerOpen}
+        trigger={triggerMatch?.trigger ?? null}
+        items={pickerItems}
+        activeIndex={activePickerIndex}
+        onSelect={handleSelectPickerItem}
+        onActiveIndexChange={setActivePickerIndex}
+      />
+      {preloadInfo?.canPreload && preloadInfo.model && !session.routedToAgentId && (
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--card)]/60 px-3 py-1.5 text-xs">
+          <div className="flex min-w-0 items-center gap-2">
+            <Zap size={13} className="shrink-0 text-[var(--accent)]" />
+            <span className="truncate font-medium text-[var(--text)]">{preloadInfo.model}</span>
+            {preloadInfo.status === 'ready' && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-400">
+                <Check size={11} />
+                Ready
+              </span>
+            )}
+            {preloadInfo.status === 'error' && (
+              <span className="truncate text-red-400" title={preloadInfo.error}>
+                {preloadInfo.error || 'Preload failed'}
+              </span>
+            )}
+          </div>
+          {preloadInfo.status === 'idle' && (
+            <button
+              type="button"
+              onClick={() => void triggerPreload()}
+              className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--side)] px-2.5 py-1 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--card)]"
+            >
+              Preload {preloadInfo.model}
+            </button>
+          )}
+          {preloadInfo.status === 'loading' && (
+            <button
+              type="button"
+              disabled
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--side)] px-2.5 py-1 text-xs font-medium text-[var(--muted-foreground)] opacity-80"
+            >
+              <Loader2 size={12} className="animate-spin" />
+              Loading {preloadInfo.model}...
+            </button>
+          )}
+          {preloadInfo.status === 'error' && (
+            <button
+              type="button"
+              onClick={() => void triggerPreload()}
+              className="shrink-0 rounded-md border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20"
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
       <textarea
         aria-label="Message"
         ref={textarea}
@@ -561,10 +816,43 @@ export function ChatWorkspace({
         value={text}
         onChange={(e) => {
           setText(e.target.value);
+          setCursorPos(e.currentTarget.selectionStart ?? e.target.value.length);
+          setPopoverDismissed(false);
           e.currentTarget.style.height = 'auto';
           e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
         }}
+        onSelect={(e) => {
+          setCursorPos(e.currentTarget.selectionStart ?? text.length);
+        }}
         onKeyDown={(e) => {
+          if (pickerOpen) {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              if (pickerItems.length > 0) {
+                setActivePickerIndex((i) => (i + 1) % pickerItems.length);
+              }
+              return;
+            }
+            if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              if (pickerItems.length > 0) {
+                setActivePickerIndex((i) => (i - 1 + pickerItems.length) % pickerItems.length);
+              }
+              return;
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setPopoverDismissed(true);
+              return;
+            }
+            if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (pickerItems.length > 0) {
+                e.preventDefault();
+                handleSelectPickerItem(pickerItems[activePickerIndex] ?? pickerItems[0]);
+                return;
+              }
+            }
+          }
           if (
             e.key === 'Enter' &&
             !e.shiftKey &&
@@ -574,8 +862,13 @@ export function ChatWorkspace({
             void send();
           }
         }}
-        placeholder="How can I help you today?"
+        placeholder="How can I help you today? (Type / for commands or $ for skills)"
       />
+      {compactNotice && (
+        <div role="status" className="px-3 pb-1 text-xs text-[var(--muted-foreground)]">
+          {compactNotice}
+        </div>
+      )}
       {attachments.length > 0 && (
         <div className="composer-attachments">
           {attachments.map((att) => (
@@ -613,6 +906,22 @@ export function ChatWorkspace({
           </button>
         </div>
         <div className="composer-actions">
+          {session.routerId && routerPresets.length > 0 && (
+            <select
+              aria-label="Router preset"
+              title="Router preset"
+              value={session.presetId ?? ''}
+              onChange={(e) => onChange({ presetId: e.target.value || null })}
+              className="h-7 max-w-[160px] truncate rounded-md border border-[var(--border)] bg-[var(--card)] px-2 text-xs text-[var(--text)] focus:outline-none"
+            >
+              <option value="">Default preset</option>
+              {routerPresets.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.name}{preset.isDefault ? ' (default)' : ''}
+                </option>
+              ))}
+            </select>
+          )}
           <ComposerPicker session={session} sandboxes={sandboxes} routers={routers} onChange={onChange} />
           {showMic && (
             <button type="button" aria-label={micLabel} aria-description="Finished recordings are sent to the configured transcription provider."
@@ -809,9 +1118,13 @@ export function ChatWorkspace({
             ) : m.role === 'system' ? (
               <div
                 key={m.id}
-                className="whitespace-pre-wrap rounded-lg border border-[var(--border)] px-4 py-3 text-sm text-[#aaa69c]"
+                className="my-2 flex items-center gap-3 text-xs text-[var(--muted-foreground)]"
               >
-                {m.content}
+                <div className="h-px flex-1 bg-[var(--border)]" />
+                <span className="whitespace-pre-wrap rounded-full border border-[var(--border)] bg-[var(--card)] px-3 py-1 text-center">
+                  {m.content}
+                </span>
+                <div className="h-px flex-1 bg-[var(--border)]" />
               </div>
             ) : (
               <div key={m.id} className="group">

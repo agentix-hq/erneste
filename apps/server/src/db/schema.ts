@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 // Better Auth tables
 export const user = sqliteTable('user', {
@@ -68,6 +68,8 @@ export const agentProfiles = sqliteTable('agent_profiles', {
 export const chatSessions = sqliteTable('chat_sessions', {
   id: text('id').primaryKey(),
   agentProfileId: text('agent_profile_id').notNull(),
+  projectId: text('project_id'),
+  archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
   title: text('title').notNull(),
   harness: text('harness').notNull().default('antigravity'),
   model: text('model').notNull().default('gemini-4-neon'),
@@ -75,7 +77,47 @@ export const chatSessions = sqliteTable('chat_sessions', {
   contextTier: text('context_tier').notNull().default('full'),
   guardianReview: integer('guardian_review', { mode: 'boolean' }).notNull().default(true),
   routerId: text('router_id'),
+  presetId: text('preset_id'),
   routedToAgentId: text('routed_to_agent_id'),
+  compactedSummary: text('compacted_summary'),
+  compactedAtMessageId: text('compacted_at_message_id'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const projects = sqliteTable('projects', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  icon: text('icon'),
+  color: text('color'),
+  pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
+  archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const projectAgentOverrides = sqliteTable(
+  'project_agent_overrides',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull(),
+    agentProfileId: text('agent_profile_id').notNull(),
+    removed: integer('removed', { mode: 'boolean' }).notNull().default(false),
+    overridesJson: text('overrides_json'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [uniqueIndex('project_agent_overrides_project_agent_idx').on(table.projectId, table.agentProfileId)],
+);
+
+export const sessionFilterPresets = sqliteTable('session_filter_presets', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  name: text('name').notNull(),
+  criteriaJson: text('criteria_json').notNull().default('{}'),
+  isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+  sortOrder: integer('sort_order').notNull().default(0),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
@@ -134,8 +176,44 @@ export const plugins = sqliteTable('plugins', {
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
   configJson: text('config_json').notNull().default('{}'),
   proxyRef: text('proxy_ref'),
+  version: text('version'),
+  sha256: text('sha256'),
+  registryId: text('registry_id'),
+  trustState: text('trust_state'),
+  publisherKeyId: text('publisher_key_id'),
   createdAt: text('created_at').notNull(),
 });
+
+export const trustedPublisherKeys = sqliteTable('trusted_publisher_keys', {
+  id: text('id').primaryKey(),
+  publisherName: text('publisher_name').notNull(),
+  keyId: text('key_id').notNull(),
+  algorithm: text('algorithm').notNull().default('ed25519'),
+  publicKeyPem: text('public_key_pem').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  createdAt: text('created_at').notNull(),
+});
+
+export const approvedPluginArtifacts = sqliteTable(
+  'approved_plugin_artifacts',
+  {
+    id: text('id').primaryKey(),
+    registrySource: text('registry_source').notNull(),
+    pluginId: text('plugin_id').notNull(),
+    version: text('version').notNull(),
+    sha256: text('sha256').notNull(),
+    approvedByUserId: text('approved_by_user_id').notNull(),
+    approvedAt: text('approved_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('approved_plugin_artifacts_tuple_idx').on(
+      t.registrySource,
+      t.pluginId,
+      t.version,
+      t.sha256,
+    ),
+  ],
+);
 
 export const pluginRegistries = sqliteTable('plugin_registries', {
   id: text('id').primaryKey(),
@@ -189,6 +267,7 @@ export const connectors = sqliteTable('connectors', {
 export const bearerTokens = sqliteTable('bearer_tokens', {
   id: text('id').primaryKey(),
   tokenType: text('token_type').notNull().default('mcp'),
+  scope: text('scope').notNull().default('full'),
   userId: text('user_id'),
   agentProfileId: text('agent_profile_id').notNull(),
   label: text('label').notNull(),
@@ -224,6 +303,7 @@ export const directApiProviders = sqliteTable('direct_api_providers', {
   apiKeyEnc: text('api_key_enc'),
   allowInsecureTls: integer('allow_insecure_tls', { mode: 'boolean' }).notNull().default(false),
   modelsJson: text('models_json').notNull().default('[]'),
+  warmupConfigJson: text('warmup_config_json').notNull().default('{}'),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
   createdAt: text('created_at').notNull(),
 });
@@ -272,4 +352,93 @@ export const runUsageRecords = sqliteTable('run_usage_records', {
   cacheWriteTokens: integer('cache_write_tokens').notNull().default(0),
   rawUsageJson: text('raw_usage_json').notNull().default('{}'),
   createdAt: text('created_at').notNull(),
+});
+
+export const harnessProviderLogins = sqliteTable('harness_provider_logins', {
+  id: text('id').primaryKey(),
+  harness: text('harness').notNull(),
+  provider: text('provider').notNull(),
+  label: text('label').notNull(),
+  authKind: text('auth_kind').notNull().default('api_key'),
+  encryptedSecret: text('encrypted_secret'),
+  status: text('status').notNull().default('disconnected'),
+  lastCheckedAt: text('last_checked_at'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const skillSources = sqliteTable('skill_sources', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  kind: text('kind').notNull(),
+  repoUrl: text('repo_url'),
+  branch: text('branch'),
+  encryptedToken: text('encrypted_token'),
+  pinnedCommit: text('pinned_commit'),
+  latestCommit: text('latest_commit'),
+  lastCheckedAt: text('last_checked_at'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const skills = sqliteTable('skills', {
+  id: text('id').primaryKey(),
+  sourceId: text('source_id')
+    .notNull()
+    .references(() => skillSources.id),
+  slug: text('slug').notNull(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  content: text('content').notNull(),
+  sourcePath: text('source_path'),
+  minContextTier: text('min_context_tier').notNull().default('standard'),
+  pinnedCommit: text('pinned_commit'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const skillAssignments = sqliteTable('skill_assignments', {
+  id: text('id').primaryKey(),
+  ownerType: text('owner_type').notNull(),
+  ownerId: text('owner_id').notNull(),
+  skillId: text('skill_id').notNull(),
+  createdAt: text('created_at').notNull(),
+});
+
+export const routerPresets = sqliteTable('router_presets', {
+  id: text('id').primaryKey(),
+  routerId: text('router_id').notNull(),
+  name: text('name').notNull(),
+  routingProviderId: text('routing_provider_id'),
+  routingHarness: text('routing_harness'),
+  routingModel: text('routing_model').notNull().default(''),
+  policy: text('policy').notNull().default('any'),
+  agentModelOverridesJson: text('agent_model_overrides_json').notNull().default('{}'),
+  isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const testPipelineRuns = sqliteTable('test_pipeline_runs', {
+  id: text('id').primaryKey(),
+  userId: text('user_id'),
+  suiteName: text('suite_name').notNull(),
+  suiteSnapshotJson: text('suite_snapshot_json').notNull(),
+  status: text('status').notNull().default('queued'),
+  summaryJson: text('summary_json').notNull().default('{}'),
+  createdAt: text('created_at').notNull(),
+  finishedAt: text('finished_at'),
+});
+
+export const testPipelineResults = sqliteTable('test_pipeline_results', {
+  id: text('id').primaryKey(),
+  runId: text('run_id').notNull(),
+  variantId: text('variant_id').notNull(),
+  caseId: text('case_id').notNull(),
+  prompt: text('prompt').notNull(),
+  expectedAgent: text('expected_agent').notNull(),
+  actualAgent: text('actual_agent'),
+  outcome: text('outcome').notNull(),
+  latencyMs: integer('latency_ms').notNull().default(0),
+  errorMessage: text('error_message'),
 });

@@ -1,17 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  createSessionFilter,
+  deleteSessionFilter,
   ernesteApi,
+  listProjects,
+  listSessionFilters,
+  listSessions,
   rpc,
   streamMessage,
+  updateSessionFilter,
   type Agent,
   type Approval,
   type DirectApiProvider,
   type Message,
+  type Project,
   type RouterConfig,
   type Sandbox,
   type Session,
+  type SessionFilterCriteria,
+  type SessionFilterPreset,
 } from './lib/api';
-import { Sidebar } from './components/Sidebar';
+import {
+  Sidebar,
+  resolveInitialSessionFilter,
+  selectSessionFilterPreset,
+  type ActiveView,
+} from './components/Sidebar';
 import { HatIcon } from './components/HatIcon';
 import { applyTheme, saveThemes, selectTheme, selectedTheme, type AppTheme } from './lib/themes';
 import { Pin, Route } from 'lucide-react';
@@ -21,6 +35,9 @@ import { AgentProfileModal } from './components/AgentProfileModal';
 import { RouterModal } from './components/RouterModal';
 import { CommandPalette } from './components/CommandPalette';
 import { OnboardingWizard } from './components/OnboardingWizard';
+import { ProjectView } from './components/ProjectView';
+import { LibraryView } from './components/LibraryView';
+import { ProjectsModal } from './components/ProjectsModal';
 
 type Modal = 'settings' | 'agent' | 'edit-agent' | 'search' | null;
 type SessionDetail = {
@@ -49,6 +66,14 @@ export default function App() {
     cachedDefaultAgent ? [cachedDefaultAgent] : [],
   );
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [sessionFilterPresets, setSessionFilterPresets] = useState<SessionFilterPreset[]>([]);
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  const [activeFilterCriteria, setActiveFilterCriteria] = useState<SessionFilterCriteria>({});
+  const [activeView, setActiveView] = useState<ActiveView>('chat');
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [libraryFilter, setLibraryFilter] = useState<string>('all');
+  const [projectsModalOpen, setProjectsModalOpen] = useState(false);
   const [sandboxes, setSandboxes] = useState<Sandbox[]>([]);
   const [routers, setRouters] = useState<RouterConfig[]>([]);
   const [directProviders, setDirectProviders] = useState<DirectApiProvider[]>([]);
@@ -109,18 +134,56 @@ export default function App() {
   }>({ checked: false, hasOwner: false, signedIn: false, completed: false });
   const request = useRef<AbortController | null>(null);
   const selectedSession = useRef('');
+  const activeFilterCriteriaRef = useRef<SessionFilterCriteria>({});
+  const initializedFiltersRef = useRef(false);
+
+  const fetchFilteredSessions = useCallback(async (criteria: SessionFilterCriteria) => {
+    try {
+      const history = await listSessions(criteria);
+      setSessions(history.sessions);
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }, []);
+
+  const refreshFilterPresets = useCallback(async () => {
+    try {
+      const res = await listSessionFilters();
+      setSessionFilterPresets(res.filters ?? []);
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
-      const [profiles, history, instances, rts, dapi] = await Promise.all([
+      const [profiles, instances, rts, dapi, projectsRes, filtersRes] = await Promise.all([
         ernesteApi.agents.list(),
-        ernesteApi.sessions.list(),
         ernesteApi.sandboxes.list(),
         ernesteApi.routers.list().catch(() => ({ routers: [] })),
         ernesteApi.directApi.list().catch(() => ({ providers: [] })),
+        listProjects().catch(() => ({ projects: [] })),
+        listSessionFilters().catch(() => ({ filters: [] })),
       ]);
+
+      const presets = filtersRes.filters ?? [];
+      setSessionFilterPresets(presets);
+
+      let criteriaToUse = activeFilterCriteriaRef.current;
+      if (!initializedFiltersRef.current) {
+        initializedFiltersRef.current = true;
+        const resolved = resolveInitialSessionFilter(presets);
+        criteriaToUse = resolved.activeCriteria;
+        activeFilterCriteriaRef.current = resolved.activeCriteria;
+        setActivePresetId(resolved.activePresetId);
+        setActiveFilterCriteria(resolved.activeCriteria);
+      }
+
+      const history = await listSessions(criteriaToUse);
+
       setAgents(profiles.agents);
       setSessions(history.sessions);
+      setProjects(projectsRes.projects ?? []);
       setSandboxes(instances.sandboxes);
       setRouters(rts.routers as RouterConfig[]);
       setDirectProviders(dapi.providers as DirectApiProvider[]);
@@ -253,7 +316,7 @@ export default function App() {
     (item) => item.id === (session?.agentProfileId ?? agentId),
   );
 
-  function createSession(profile?: Agent, updateUrl = true) {
+  function createSession(profile?: Agent, updateUrl = true, projectId?: string | null) {
     const savedAgentId = localStorage.getItem('erneste:default-agent');
     const resolvedProfile =
       profile ??
@@ -295,12 +358,17 @@ export default function App() {
     selectSession('');
     setAgentId(resolvedProfile.id);
     setDraftSession({
-      id: '', agentProfileId: resolvedProfile.id, title: 'New Session',
+      id: '',
+      agentProfileId: resolvedProfile.id,
+      projectId: projectId ?? null,
+      title: 'New Session',
       harness: resolvedHarness,
       model: resolvedModel,
-      thinkingLevel: 'Low', contextTier: resolvedProfile.contextTier,
+      thinkingLevel: 'Low',
+      contextTier: resolvedProfile.contextTier,
       guardianReview: resolvedGuardianReview,
-      createdAt: '', updatedAt: '',
+      createdAt: '',
+      updatedAt: '',
     });
     if (updateUrl) window.history.pushState(null, '', `/new?agent=${encodeURIComponent(resolvedProfile.name)}`);
   }
@@ -355,13 +423,14 @@ export default function App() {
     }
   }
 
-  async function send(content: string) {
+  async function send(content: string, options?: { invokedSkillIds?: string[] }) {
     let id = sessionId;
     if (!id) {
       if (!draftSession) return;
       try {
         const result = await ernesteApi.sessions.create({
           agentProfileId: draftSession.agentProfileId,
+          projectId: draftSession.projectId ?? null,
           harness: draftSession.harness,
           model: draftSession.model,
           thinkingLevel: draftSession.thinkingLevel,
@@ -503,7 +572,7 @@ export default function App() {
           ...turns,
           [id]: { user, assistant: update },
         }));
-      });
+      }, options);
     } catch (error) {
       setNotice(String(error));
     } finally {
@@ -543,6 +612,72 @@ export default function App() {
       ]
     : savedMessages;
   const closeModal = () => setModal(null);
+  const activeProject = activeProjectId
+    ? projects.find((p) => p.id === activeProjectId)
+    : undefined;
+
+  function handleSelectFilterPreset(preset: SessionFilterPreset | null) {
+    const next = selectSessionFilterPreset(activePresetId, preset);
+    setActivePresetId(next.activePresetId);
+    setActiveFilterCriteria(next.activeCriteria);
+    activeFilterCriteriaRef.current = next.activeCriteria;
+    void fetchFilteredSessions(next.activeCriteria);
+  }
+
+  function handleApplyCustomFilter(criteria: SessionFilterCriteria) {
+    setActivePresetId(null);
+    setActiveFilterCriteria(criteria);
+    activeFilterCriteriaRef.current = criteria;
+    void fetchFilteredSessions(criteria);
+  }
+
+  async function handleSaveFilterPreset(input: {
+    name: string;
+    criteria: SessionFilterCriteria;
+    isDefault: boolean;
+  }) {
+    try {
+      const { filter } = await createSessionFilter(input);
+      await refreshFilterPresets();
+      setActivePresetId(filter.id);
+      setActiveFilterCriteria(filter.criteria);
+      activeFilterCriteriaRef.current = filter.criteria;
+      await fetchFilteredSessions(filter.criteria);
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  async function handleDeleteFilterPreset(id: string) {
+    try {
+      await deleteSessionFilter(id);
+      await refreshFilterPresets();
+      if (activePresetId === id) {
+        setActivePresetId(null);
+        setActiveFilterCriteria({});
+        activeFilterCriteriaRef.current = {};
+        await fetchFilteredSessions({});
+      }
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  async function handleToggleDefaultFilterPreset(preset: SessionFilterPreset) {
+    try {
+      await updateSessionFilter(preset.id, { isDefault: !preset.isDefault });
+      await refreshFilterPresets();
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  function handleClearFilter() {
+    setActivePresetId(null);
+    setActiveFilterCriteria({});
+    activeFilterCriteriaRef.current = {};
+    void fetchFilteredSessions({});
+  }
 
   if (!onboarding.checked) {
     return (
@@ -577,21 +712,43 @@ export default function App() {
     <div className="app">
       <Sidebar
         agents={agents}
+        projects={projects}
         sessions={sessions}
         sessionStatuses={
           sessionId && Boolean(turn)
             ? { [sessionId]: 'streaming' }
             : undefined
         }
-        agentId={showAgents || sessionId ? '' : (agent?.id ?? agentId)}
-        sessionId={showAgents ? '' : sessionId}
+        agentId={showAgents || activeView !== 'chat' || sessionId ? '' : (agent?.id ?? agentId)}
+        sessionId={showAgents || activeView !== 'chat' ? '' : sessionId}
+        activeView={showAgents ? 'chat' : activeView}
+        activeProjectId={activeProjectId}
+        filterPresets={sessionFilterPresets}
+        activePresetId={activePresetId}
+        activeFilterCriteria={activeFilterCriteria}
         onAgent={(id) => {
           const profile = agents.find((item) => item.id === id);
           setShowAgents(false);
+          setActiveView('chat');
           selectAgent(id);
           if (profile) void createSession(profile);
         }}
-        onSession={(id) => { setShowAgents(false); selectSession(id); }}
+        onProject={(id) => {
+          setShowAgents(false);
+          setActiveProjectId(id);
+          setActiveView('project');
+        }}
+        onAllProjects={() => setProjectsModalOpen(true)}
+        onLibrary={() => {
+          setShowAgents(false);
+          setLibraryFilter('all');
+          setActiveView('library');
+        }}
+        onSession={(id) => {
+          setShowAgents(false);
+          setActiveView('chat');
+          selectSession(id);
+        }}
         onDelete={deleteSession}
         onRename={(id, title) => {
           void ernesteApi.sessions.update(id, { title }).then(() => {
@@ -601,12 +758,20 @@ export default function App() {
         }}
         onFork={(id) => {
           void ernesteApi.sessions.fork(id).then(({ session: forked }) => {
+            setActiveView('chat');
             selectSession(forked.id);
             void refresh();
           }).catch((error) => setNotice(String(error)));
         }}
-        onNew={() => { setShowAgents(false); createSession(); }}
-        onMoreAgents={() => setShowAgents(true)}
+        onNew={() => {
+          setShowAgents(false);
+          setActiveView('chat');
+          createSession();
+        }}
+        onMoreAgents={() => {
+          setActiveView('chat');
+          setShowAgents(true);
+        }}
         moreAgentsActive={showAgents}
         onAgentNew={() => setModal('agent')}
         onAgentEdit={(id) => { selectAgent(id); setModal('edit-agent'); }}
@@ -623,6 +788,12 @@ export default function App() {
         }}
         onSettings={() => setModal('settings')}
         onSearch={() => setModal('search')}
+        onSelectFilterPreset={handleSelectFilterPreset}
+        onApplyCustomFilter={handleApplyCustomFilter}
+        onSaveFilterPreset={handleSaveFilterPreset}
+        onDeleteFilterPreset={handleDeleteFilterPreset}
+        onToggleDefaultFilterPreset={handleToggleDefaultFilterPreset}
+        onClearFilter={handleClearFilter}
       />
       {showAgents ? (
         <main className="agent-directory">
@@ -691,6 +862,50 @@ export default function App() {
               ))
             )}
           </div>
+        </main>
+      ) : activeView === 'project' && activeProject ? (
+        <main className="flex-1 overflow-hidden">
+          <ProjectView
+            project={activeProject}
+            projects={projects}
+            globalAgents={agents}
+            filterPresets={sessionFilterPresets}
+            onOpenSession={(id) => {
+              setShowAgents(false);
+              setActiveView('chat');
+              selectSession(id);
+            }}
+            onNewSessionInProject={(projectId) => {
+              setShowAgents(false);
+              setActiveView('chat');
+              createSession(undefined, false, projectId);
+            }}
+            onOpenProjectFiles={(projectId) => {
+              setShowAgents(false);
+              setLibraryFilter(projectId);
+              setActiveView('library');
+            }}
+            onProjectUpdated={(updated) => {
+              setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+            }}
+            onProjectDeleted={(deletedId) => {
+              setProjects((prev) => prev.filter((p) => p.id !== deletedId));
+              setActiveProjectId(null);
+              setActiveView('chat');
+              void refresh();
+            }}
+            onPresetsChanged={() => void refreshFilterPresets()}
+            onError={setNotice}
+          />
+        </main>
+      ) : activeView === 'library' ? (
+        <main className="flex-1 overflow-hidden">
+          <LibraryView
+            projects={projects}
+            sessions={sessions}
+            initialProjectFilter={libraryFilter}
+            onError={setNotice}
+          />
         </main>
       ) : <ChatWorkspace
         key={sessionId || `draft-${draftSession?.agentProfileId ?? ''}`}
@@ -788,8 +1003,39 @@ export default function App() {
       {modal === 'search' && (
         <CommandPalette
           onClose={closeModal}
-          onAgent={selectAgent}
-          onSession={selectSession}
+          onAgent={(id) => {
+            setShowAgents(false);
+            setActiveView('chat');
+            selectAgent(id);
+          }}
+          onSession={(id) => {
+            setShowAgents(false);
+            setActiveView('chat');
+            selectSession(id);
+          }}
+        />
+      )}
+      {projectsModalOpen && (
+        <ProjectsModal
+          open={projectsModalOpen}
+          projects={projects}
+          onClose={() => setProjectsModalOpen(false)}
+          onSelectProject={(id) => {
+            setShowAgents(false);
+            setActiveProjectId(id);
+            setActiveView('project');
+          }}
+          onProjectCreated={(created) => {
+            setProjects((prev) => [created, ...prev]);
+            setShowAgents(false);
+            setActiveProjectId(created.id);
+            setActiveView('project');
+            setProjectsModalOpen(false);
+          }}
+          onProjectUpdated={(updated) => {
+            setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+          }}
+          onError={setNotice}
         />
       )}
     </div>

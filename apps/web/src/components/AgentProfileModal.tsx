@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Pipette, Search } from 'lucide-react';
-import { ernesteApi, type Agent, type Sandbox } from '../lib/api';
+import { ernesteApi, type Agent, type Sandbox, type Skill } from '../lib/api';
 import {
   Dialog,
   DialogPortal,
@@ -78,6 +78,9 @@ export function AgentProfileModal({
   const [pickerAction, setPickerAction] = useState<PermissionAction>('allow');
   const [selectedPatterns, setSelectedPatterns] = useState<string[]>([]);
   const [savedAgentId, setSavedAgentId] = useState(agent?.id);
+  const [availableSkills, setAvailableSkills] = useState<Skill[]>([]);
+  const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
+  const [loadingSkills, setLoadingSkills] = useState(true);
 
   const permissionSelectGroups = useMemo<MultiSelectGroup[]>(
     () =>
@@ -171,6 +174,29 @@ export function AgentProfileModal({
     return () => controller.abort();
   }, [agentId, onError]);
 
+  useEffect(() => {
+    let active = true;
+    setLoadingSkills(true);
+    Promise.all([
+      ernesteApi.listSkills(),
+      agentId ? ernesteApi.getAgentSkills(agentId) : Promise.resolve([]),
+    ])
+      .then(([allSkills, assigned]) => {
+        if (!active) return;
+        setAvailableSkills(allSkills);
+        setSelectedSkillIds(assigned.map((s) => s.id));
+      })
+      .catch(() => {
+        // ignore skills load failure
+      })
+      .finally(() => {
+        if (active) setLoadingSkills(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [agentId]);
+
   function updateRule(
     key: string,
     changes: Partial<Pick<Rule, 'toolPattern' | 'action'>>,
@@ -215,6 +241,7 @@ export function AgentProfileModal({
         ? await ernesteApi.agents.update(savedAgentId, data)
         : await ernesteApi.agents.create(data);
       setSavedAgentId(result.agent.id);
+      await ernesteApi.setAgentSkills(result.agent.id, selectedSkillIds);
       for (const rule of rules) {
         if (rule.id || !rule.toolPattern.trim()) continue;
         const action = permissionActions.find(
@@ -410,6 +437,59 @@ export function AgentProfileModal({
                   onChange={(e) => setInstructions(e.target.value)}
                 />
               </label>
+              <div className="mt-4">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <h3>Skills</h3>
+                  {availableSkills.length > 0 && (
+                    <span className="text-xs text-[var(--muted-foreground)]">
+                      {selectedSkillIds.length} selected
+                    </span>
+                  )}
+                </div>
+                {loadingSkills ? (
+                  <p role="status" className="text-xs text-[var(--muted-foreground)]">
+                    Loading skills…
+                  </p>
+                ) : availableSkills.length === 0 ? (
+                  <p className="text-xs text-[var(--muted-foreground)]">
+                    No skills installed yet. Add skills in Settings → Skills.
+                  </p>
+                ) : (
+                  <div className="max-h-48 divide-y divide-[var(--border)] overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--side)]">
+                    {availableSkills.map((skill) => {
+                      const checked = selectedSkillIds.includes(skill.id);
+                      return (
+                        <label
+                          key={skill.id}
+                          className="!m-0 flex cursor-pointer items-center gap-2.5 px-3 py-2 text-xs transition-colors hover:bg-[var(--card)]"
+                        >
+                          <input
+                            type="checkbox"
+                            className="!m-0 !w-auto shrink-0"
+                            checked={checked}
+                            onChange={() =>
+                              setSelectedSkillIds((current) =>
+                                checked
+                                  ? current.filter((id) => id !== skill.id)
+                                  : [...current, skill.id],
+                              )
+                            }
+                          />
+                          <span className="shrink-0 font-mono font-medium text-[var(--text)]">
+                            ${skill.slug}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-[var(--muted-foreground)]">
+                            {skill.name}
+                          </span>
+                          <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
+                            {skill.minContextTier}
+                          </Badge>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
               <div className="mt-4">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <h3>Erneste-Meta capabilities</h3>

@@ -1,5 +1,7 @@
 import { VoiceSettings } from './VoiceSettings';
-import { Mic } from 'lucide-react';
+import { TestPipelinesSettings } from './TestPipelinesSettings';
+import { SkillsSettings } from './SkillsSettings';
+import { Mic, FlaskConical, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff } from 'lucide-react';
 import { isModelFavorite, isModelHidden, sortModelsForHarness, useModelPrefs } from '../lib/model-prefs';
@@ -8,9 +10,13 @@ import {
   rpc,
   type Agent,
   type AntigravityQuotaResponse,
+  type ApprovedPluginArtifactItem,
   type DirectApiProvider,
+  type PluginRegistryItem,
+  type ProviderWarmupConfig,
   type RouterConfig,
   type Sandbox,
+  type TrustedPublisherKeyItem,
 } from '../lib/api';
 import {
   Dialog,
@@ -28,8 +34,10 @@ import { Badge } from './ui/badge';
 import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
 import { accountChangedEvent } from './Sidebar';
 import { ConnectHarnessModal } from './ConnectHarnessModal';
+import { HarnessProviderLogins } from './HarnessProviderLogins';
 import { OpenWebUiImportModal } from './OpenWebUiImportModal';
 import { RouterModal } from './RouterModal';
+import { PluginInstallDialog } from './PluginInstallDialog';
 import { applyTheme, builtInThemes, parseTheme, saveThemes, selectTheme, selectedTheme, storedThemes } from '../lib/themes';
 
 type Item = {
@@ -45,8 +53,11 @@ type Item = {
   kind?: string;
   hasToken?: boolean;
   status?: string;
+  version?: string | null;
+  trustState?: string | null;
   exposedToolsJson?: string;
   tokenType?: string;
+  scope?: string;
   tokenPrefix?: string;
   agentProfileId?: string;
   createdAt?: string;
@@ -97,6 +108,9 @@ export function SettingsModal({
   const [directModelId, setDirectModelId] = useState('');
   const [directApiKey, setDirectApiKey] = useState('');
   const [directInsecureTls, setDirectInsecureTls] = useState(false);
+  const [directWarmupDriver, setDirectWarmupDriver] = useState<ProviderWarmupConfig['driver']>('none');
+  const [directWarmupLoadPath, setDirectWarmupLoadPath] = useState('');
+  const [directAutoWarmDirectModel, setDirectAutoWarmDirectModel] = useState(false);
   const [defaultHarness, setDefaultHarness] = useState(
     () => localStorage.getItem('erneste:default-harness') || '',
   );
@@ -183,6 +197,7 @@ export function SettingsModal({
   const [sandboxActionState, setSandboxActionState] = useState<Record<string, 'starting' | 'failed'>>({});
   const [creatingToken, setCreatingToken] = useState(false);
   const [tokenType, setTokenType] = useState<'api' | 'mcp'>('api');
+  const [tokenScope, setTokenScope] = useState<'full' | 'test'>('full');
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const [agyQuota, setAgyQuota] = useState<AntigravityQuotaResponse | null>(null);
   const [agyQuotaLoading, setAgyQuotaLoading] = useState(false);
@@ -219,7 +234,6 @@ export function SettingsModal({
     }, agyPollMinutes * 60 * 1000);
     return () => clearInterval(timer);
   }, [open, selectedHarness, agyPollMinutes, onRefresh]);
-
   async function fetchAntigravityQuota(connectionId: string, refresh = false) {
     setAgyQuotaLoading(true);
     setAgyQuotaError(null);
@@ -256,9 +270,14 @@ export function SettingsModal({
       });
     return () => controller.abort();
   }, [activeTab, selectedHarness, sandboxes]);
-  const [registries, setRegistries] = useState<
-    Array<{ id: string; name: string; source: string; pluginCount: number }>
-  >([]);
+  const [registries, setRegistries] = useState<PluginRegistryItem[]>([]);
+  const [trustedKeys, setTrustedKeys] = useState<TrustedPublisherKeyItem[]>([]);
+  const [approvedArtifacts, setApprovedArtifacts] = useState<ApprovedPluginArtifactItem[]>([]);
+  const [registriesTrustOpen, setRegistriesTrustOpen] = useState(false);
+  const [addingTrustedKey, setAddingTrustedKey] = useState(false);
+  const [keyPublisherName, setKeyPublisherName] = useState('');
+  const [keyIdInput, setKeyIdInput] = useState('');
+  const [keyPublicPem, setKeyPublicPem] = useState('');
   const [availablePlugins, setAvailablePlugins] = useState<
     Array<{
       id: string;
@@ -270,9 +289,7 @@ export function SettingsModal({
       secretFields?: Array<{ name: string; required?: boolean; default?: string; description?: string }>;
     }>
   >([]);
-  const [addingPlugin, setAddingPlugin] = useState(false);
-  const [newPluginName, setNewPluginName] = useState('');
-  const [newPluginConfig, setNewPluginConfig] = useState('{}');
+  const [installPluginOpen, setInstallPluginOpen] = useState(false);
   const [pluginConfigTab, setPluginConfigTab] = useState<'fields' | 'json'>('fields');
   const [addingRegistry, setAddingRegistry] = useState(false);
   const [regName, setRegName] = useState('');
@@ -295,13 +312,19 @@ export function SettingsModal({
         window.location.reload();
         return;
       }
-      const [t, m, p, w, l, r, px, dapi, rts, tg] = await Promise.all([
+      const [t, m, p, w, l, r, tk, aa, px, dapi, rts, tg] = await Promise.all([
         ernesteApi.bearerTokens.list(),
         ernesteApi.remoteMcps.list(),
         ernesteApi.plugins.list(),
         ernesteApi.webSearch.list(),
         ernesteApi.auditLogs(),
-        ernesteApi.registries.list(),
+        ernesteApi.pluginRegistries
+          .list()
+          .catch(() => ernesteApi.registries.list()),
+        ernesteApi.pluginTrust.listKeys().catch(() => ({ keys: [] as TrustedPublisherKeyItem[] })),
+        ernesteApi.pluginTrust
+          .listApprovals()
+          .catch(() => ({ approvals: [] as ApprovedPluginArtifactItem[] })),
         ernesteApi.proxies.list(),
         ernesteApi.directApi.list(),
         ernesteApi.routers.list(),
@@ -318,6 +341,8 @@ export function SettingsModal({
       setProviders(w.providers);
       setLogs(l.logs);
       setRegistries(r.registries);
+      setTrustedKeys(tk.keys);
+      setApprovedArtifacts(aa.approvals);
       setProxies(px.proxies);
       setProxyGroups(
         px.groups.map((g) => ({
@@ -615,7 +640,7 @@ export function SettingsModal({
                 {([
                   ['Account', UserRound], ['Appearance', Palette], ['Voice', Mic], ['Sessions', MessageSquare],
                   ['Routers', Route], ['Direct API', Cpu],
-                  ['Harnesses', Boxes], ['Tools', Wrench], ['Connectors', Cable], ['More', Ellipsis],
+                  ['Harnesses', Boxes], ['Tools', Wrench], ['Skills', Sparkles], ['Connectors', Cable], ['Developer', FlaskConical], ['More', Ellipsis],
                 ] as const).map(([label, Icon]) => (
                   <TabsTrigger key={label} value={label} className="settings-tab">
                     <Icon size={16} aria-hidden="true" />{label}
@@ -724,6 +749,11 @@ export function SettingsModal({
                           <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
                             {isApi ? 'API Token' : 'MCP Gateway'}
                           </Badge>
+                          {isApi && (
+                            <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
+                              {t.scope === 'test' ? 'scope: test' : 'scope: full'}
+                            </Badge>
+                          )}
                           <code>{t.tokenPrefix}</code>
                         </span>
                         <br />
@@ -771,6 +801,19 @@ export function SettingsModal({
                           onChange={(e) => setLabel(e.target.value)}
                         />
                       </label>
+                      {tokenType === 'api' && (
+                        <label className="block space-y-1">
+                          <span>Scope</span>
+                          <select
+                            aria-label="Token scope"
+                            value={tokenScope}
+                            onChange={(e) => setTokenScope(e.target.value as 'full' | 'test')}
+                          >
+                            <option value="full">Full API access</option>
+                            <option value="test">Test Pipelines only (test)</option>
+                          </select>
+                        </label>
+                      )}
                       {tokenType === 'mcp' && (
                         <label className="block space-y-1">
                           <span>Agent Profile</span>
@@ -803,6 +846,7 @@ export function SettingsModal({
                             void run(async () => {
                               const r = await ernesteApi.bearerTokens.create({
                                 tokenType,
+                                ...(tokenType === 'api' ? { scope: tokenScope } : {}),
                                 ...(tokenType === 'mcp' ? { agentProfileId: agentId } : {}),
                                 label: label.trim(),
                               });
@@ -828,6 +872,9 @@ export function SettingsModal({
                     </Button>
                   </div>
                 )}
+              </TabsContent>
+              <TabsContent value="Skills">
+                <SkillsSettings onError={onError} />
               </TabsContent>
               <TabsContent value="Sessions" className="space-y-4">
                 <div>
@@ -1097,6 +1144,9 @@ export function SettingsModal({
                         setDirectModelId('');
                         setDirectApiKey('');
                         setDirectInsecureTls(false);
+                        setDirectWarmupDriver('none');
+                        setDirectWarmupLoadPath('');
+                        setDirectAutoWarmDirectModel(false);
                         setDirectModal({ kind: 'openai' });
                       }}
                     >
@@ -1166,6 +1216,10 @@ export function SettingsModal({
                                       setDirectModelId(dp.modelId ?? '');
                                       setDirectApiKey('');
                                       setDirectInsecureTls(dp.allowInsecureTls);
+                                      const wc = (dp as DirectApiProvider & { warmupConfig?: ProviderWarmupConfig | null }).warmupConfig;
+                                      setDirectWarmupDriver(wc?.enabled ? (wc.driver ?? 'none') : 'none');
+                                      setDirectWarmupLoadPath(wc?.loadEndpointPath ?? '');
+                                      setDirectAutoWarmDirectModel(Boolean(wc?.autoWarmDirectModel));
                                       setDirectModal({ kind: 'openai', provider: dp });
                                     }}
                                   >
@@ -1723,6 +1777,9 @@ export function SettingsModal({
                       )}
                       {loginOutput[selectedHarness] && <pre>{loginOutput[selectedHarness]}</pre>}
                     </div>
+                    {(selectedKind === 'fx' || selectedKind === 'pi' || selectedKind === 'opencode') && (
+                      <HarnessProviderLogins harness={selectedKind} onError={onError} />
+                    )}
                     <div className="harness-detail-section">
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <h4 className="!m-0">Models</h4>
@@ -2136,76 +2193,20 @@ export function SettingsModal({
                   <button
                     type="button"
                     aria-label="Add plugin"
-                    onClick={() => {
-                      setAddingPlugin((v) => !v);
-                      if (!newPluginName && availablePlugins[0]) {
-                        setNewPluginName(availablePlugins[0].id);
-                      }
-                    }}
+                    onClick={() => setInstallPluginOpen(true)}
                   >
                     <Plus size={18} />
                   </button>
                 </div>
-                {addingPlugin && (
-                  <div className="nested-form space-y-2 rounded-md border border-[var(--border)] bg-[var(--card)] p-3">
-                    <label>
-                      Bundled or Registry Plugin
-                      <select
-                        value={newPluginName}
-                        onChange={(e) => setNewPluginName(e.target.value)}
-                      >
-                        <option value="">Select a bundled plugin...</option>
-                        {availablePlugins.map((ap) => (
-                          <option key={ap.id} value={ap.id}>
-                            {ap.name} ({ap.id})
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      Or custom plugin ID / name
-                      <Input
-                        placeholder="e.g. obsidian, smart-home, or registry plugin id"
-                        value={newPluginName}
-                        onChange={(e) => setNewPluginName(e.target.value)}
-                      />
-                    </label>
-                    {renderPluginConfigEditor(newPluginName, newPluginConfig, setNewPluginConfig)}
-                    <label>
-                      Use proxy
-                      {renderProxySelect(newPluginProxyRef, setNewPluginProxyRef, 'New plugin proxy')}
-                    </label>
-                    <div className="flex gap-2">
-                      <Button
-                        type="button"
-                        disabled={!newPluginName.trim()}
-                        onClick={() =>
-                          void run(async () => {
-                            await ernesteApi.plugins.create({
-                              name: newPluginName.trim(),
-                              configJson: newPluginConfig.trim() || '{}',
-                              proxyRef: newPluginProxyRef || null,
-                              enabled: true,
-                            });
-                            setNewPluginName('');
-                            setNewPluginConfig('{}');
-                            setNewPluginProxyRef('');
-                            setAddingPlugin(false);
-                          })
-                        }
-                      >
-                        Add plugin
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() => setAddingPlugin(false)}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  </div>
-                )}
+                <PluginInstallDialog
+                  open={installPluginOpen}
+                  onOpenChange={setInstallPluginOpen}
+                  proxies={proxies.map((px) => ({ id: px.id, name: px.name }))}
+                  onInstalled={async () => {
+                    await load();
+                    onRefresh();
+                  }}
+                />
                 {plugins.length === 0 && <p>No plugins added.</p>}
                 {plugins.length > 0 && (
                   <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3">
@@ -2223,7 +2224,19 @@ export function SettingsModal({
                             ),
                         )}
                         <span className="min-w-0">
-                          <span className="block truncate font-medium">{pl.name}</span>
+                          <span className="flex items-center gap-2">
+                            <span className="truncate font-medium">{pl.name}</span>
+                            {pl.version && (
+                              <Badge className="shrink-0 px-1.5 py-0 font-mono text-[10px]">
+                                v{pl.version}
+                              </Badge>
+                            )}
+                            {pl.trustState && (
+                              <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
+                                {pl.trustState}
+                              </Badge>
+                            )}
+                          </span>
                           <small className="block truncate font-mono text-[var(--muted-foreground)]">
                             {pl.configJson && pl.configJson !== '{}' ? pl.configJson : 'Default config'}
                           </small>
@@ -2282,125 +2295,300 @@ export function SettingsModal({
                   </div>
                 )}
 
-                <div className="tools-section-heading">
-                  <h3>Plugin registries</h3>
+                <div className="mt-3 rounded-md border border-[var(--border)] bg-[var(--panel)]">
                   <button
                     type="button"
-                    aria-label="Add plugin registry"
-                    onClick={() => setAddingRegistry((v) => !v)}
+                    aria-expanded={registriesTrustOpen}
+                    onClick={() => setRegistriesTrustOpen((v) => !v)}
+                    className="flex w-full items-center justify-between px-3 py-2 text-left text-sm font-medium"
                   >
-                    <Plus size={18} />
+                    <span>Registries &amp; Trust</span>
+                    <span className="text-xs text-[var(--muted-foreground)]">
+                      {registries.length} registries · {trustedKeys.length} keys · {approvedArtifacts.length} approvals{' '}
+                      {registriesTrustOpen ? '▾' : '▸'}
+                    </span>
                   </button>
-                </div>
-                {addingRegistry && (
-                  <div className="nested-form space-y-2 rounded-md border border-[var(--border)] bg-[var(--card)] p-3">
-                    <label>
-                      Registry name
-                      <Input
-                        placeholder="Subpolar Tools"
-                        value={regName}
-                        onChange={(e) => setRegName(e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      catalog.json URL or path
-                      <Input
-                        placeholder="https://.../catalog.json"
-                        value={regSource}
-                        onChange={(e) => setRegSource(e.target.value)}
-                      />
-                    </label>
-                    <div className="flex gap-2">
-                      <Button
-                        type="button"
-                        disabled={!regSource.trim()}
-                        onClick={() =>
-                          void run(async () => {
-                            await ernesteApi.registries.create({
-                              name: regName.trim() || 'Plugin Registry',
-                              source: regSource.trim(),
-                            });
-                            setRegName('');
-                            setRegSource('');
-                            setAddingRegistry(false);
-                          })
-                        }
-                      >
-                        Add registry
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() => setAddingRegistry(false)}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  </div>
-                )}
-                {registries.length === 0 ? (
-                  <p className="text-xs text-[var(--muted-foreground)]">
-                    No external plugin registries added.
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3">
-                    {registries.map((reg) => (
-                      <div
-                        className="group col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
-                        key={reg.id}
-                      >
-                        <span className="min-w-0">
-                          <span className="flex items-center gap-2">
-                            <span className="truncate">{reg.name}</span>
-                            <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
-                              {reg.pluginCount} plugins
-                            </Badge>
-                          </span>
-                          <small className="block truncate text-[var(--muted-foreground)]">
-                            {reg.source}
-                          </small>
-                        </span>
-                        <Popover>
-                          <PopoverTrigger asChild>
-                            <button
-                              type="button"
-                              aria-label={`Actions for ${reg.name}`}
-                              className="m-0! flex size-8 items-center justify-center rounded-md border-0! bg-transparent! p-0! text-[var(--muted-foreground)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 hover:bg-white/5! hover:text-[var(--text)]!"
-                            >
-                              <MoreHorizontal size={16} />
-                            </button>
-                          </PopoverTrigger>
-                          <PopoverPortal>
-                            <PopoverContent
-                              className="session-action-menu z-[200]"
-                              side="bottom"
-                              align="end"
-                              sideOffset={4}
-                            >
-                              <button
+
+                  {registriesTrustOpen && (
+                    <div className="space-y-4 border-t border-[var(--border)] p-3">
+                      {/* 1. Registries */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
+                            Registries
+                          </h4>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setAddingRegistry((v) => !v)}
+                          >
+                            <Plus size={14} /> Add registry
+                          </Button>
+                        </div>
+                        {addingRegistry && (
+                          <div className="nested-form space-y-2 rounded-md border border-[var(--border)] bg-[var(--card)] p-3">
+                            <label>
+                              Registry name
+                              <Input
+                                placeholder="Subpolar Tools"
+                                value={regName}
+                                onChange={(e) => setRegName(e.target.value)}
+                              />
+                            </label>
+                            <label>
+                              catalog.json URL or path
+                              <Input
+                                placeholder="https://.../catalog.json"
+                                value={regSource}
+                                onChange={(e) => setRegSource(e.target.value)}
+                              />
+                            </label>
+                            <div className="flex gap-2">
+                              <Button
                                 type="button"
+                                disabled={!regSource.trim()}
                                 onClick={() =>
-                                  void run(() => ernesteApi.registries.sync(reg.id))
+                                  void run(async () => {
+                                    await ernesteApi.pluginRegistries.create({
+                                      name: regName.trim() || 'Plugin Registry',
+                                      source: regSource.trim(),
+                                    });
+                                    setRegName('');
+                                    setRegSource('');
+                                    setAddingRegistry(false);
+                                  })
                                 }
                               >
-                                Sync
-                              </button>
-                              <button
+                                Save registry
+                              </Button>
+                              <Button
                                 type="button"
-                                className="session-action-delete"
-                                onClick={() =>
-                                  void run(() => ernesteApi.registries.delete(reg.id))
-                                }
+                                variant="secondary"
+                                onClick={() => setAddingRegistry(false)}
                               >
-                                Delete
-                              </button>
-                            </PopoverContent>
-                          </PopoverPortal>
-                        </Popover>
+                                Cancel
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+                        {registries.length === 0 ? (
+                          <p className="text-xs text-[var(--muted-foreground)]">
+                            No plugin registries configured.
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {registries.map((reg) => (
+                              <div
+                                key={reg.id}
+                                className="flex items-center justify-between gap-2 rounded border border-[var(--border)] bg-[var(--card)] px-2.5 py-2"
+                              >
+                                <span className="min-w-0">
+                                  <span className="flex items-center gap-2">
+                                    <span className="truncate text-sm font-medium">{reg.name}</span>
+                                    {typeof reg.pluginCount === 'number' && (
+                                      <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
+                                        {reg.pluginCount} plugins
+                                      </Badge>
+                                    )}
+                                  </span>
+                                  <small className="block truncate font-mono text-[var(--muted-foreground)]">
+                                    {reg.source}
+                                  </small>
+                                </span>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() =>
+                                      void run(() => ernesteApi.pluginRegistries.sync(reg.id))
+                                    }
+                                  >
+                                    Sync
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() =>
+                                      void run(() => ernesteApi.pluginRegistries.remove(reg.id))
+                                    }
+                                  >
+                                    Remove
+                                  </Button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                    ))}
-                  </div>
-                )}
+
+                      {/* 2. Trusted Publisher Keys */}
+                      <div className="space-y-2 border-t border-[var(--border)] pt-3">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
+                            Trusted Publisher Keys
+                          </h4>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setAddingTrustedKey((v) => !v)}
+                          >
+                            <Plus size={14} /> Add key
+                          </Button>
+                        </div>
+                        {addingTrustedKey && (
+                          <div className="nested-form space-y-2 rounded-md border border-[var(--border)] bg-[var(--card)] p-3">
+                            <label>
+                              Publisher Name
+                              <Input
+                                placeholder="e.g. Official Erneste Plugins"
+                                value={keyPublisherName}
+                                onChange={(e) => setKeyPublisherName(e.target.value)}
+                              />
+                            </label>
+                            <label>
+                              Key ID
+                              <Input
+                                placeholder="e.g. erneste-2026-ed25519"
+                                value={keyIdInput}
+                                onChange={(e) => setKeyIdInput(e.target.value)}
+                              />
+                            </label>
+                            <label>
+                              Public Key PEM (Ed25519)
+                              <textarea
+                                rows={4}
+                                placeholder="-----BEGIN PUBLIC KEY-----&#10;...&#10;-----END PUBLIC KEY-----"
+                                value={keyPublicPem}
+                                onChange={(e) => setKeyPublicPem(e.target.value)}
+                                className="w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2 font-mono text-xs"
+                              />
+                            </label>
+                            <div className="flex gap-2">
+                              <Button
+                                type="button"
+                                disabled={
+                                  !keyPublisherName.trim() ||
+                                  !keyIdInput.trim() ||
+                                  !keyPublicPem.trim()
+                                }
+                                onClick={() =>
+                                  void run(async () => {
+                                    await ernesteApi.pluginTrust.addKey({
+                                      publisherName: keyPublisherName.trim(),
+                                      keyId: keyIdInput.trim(),
+                                      algorithm: 'ed25519',
+                                      publicKeyPem: keyPublicPem.trim(),
+                                    });
+                                    setKeyPublisherName('');
+                                    setKeyIdInput('');
+                                    setKeyPublicPem('');
+                                    setAddingTrustedKey(false);
+                                  })
+                                }
+                              >
+                                Add trusted key
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                onClick={() => setAddingTrustedKey(false)}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+                        {trustedKeys.length === 0 ? (
+                          <p className="text-xs text-[var(--muted-foreground)]">
+                            No trusted publisher keys configured.
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {trustedKeys.map((key) => (
+                              <div
+                                key={key.id}
+                                className="flex items-center justify-between gap-2 rounded border border-[var(--border)] bg-[var(--card)] px-2.5 py-2"
+                              >
+                                <span className="min-w-0">
+                                  <span className="flex items-center gap-2">
+                                    <span className="truncate text-sm font-medium">
+                                      {key.publisherName}
+                                    </span>
+                                    <Badge className="shrink-0 px-1.5 py-0 font-mono text-[10px]">
+                                      {key.algorithm}
+                                    </Badge>
+                                  </span>
+                                  <small className="block truncate font-mono text-[var(--muted-foreground)]">
+                                    {key.keyId}
+                                  </small>
+                                </span>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() =>
+                                    void run(() => ernesteApi.pluginTrust.removeKey(key.id))
+                                  }
+                                >
+                                  Remove
+                                </Button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* 3. Approved Unsigned Artifacts */}
+                      <div className="space-y-2 border-t border-[var(--border)] pt-3">
+                        <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
+                          Approved Unsigned Artifacts
+                        </h4>
+                        {approvedArtifacts.length === 0 ? (
+                          <p className="text-xs text-[var(--muted-foreground)]">
+                            No unsigned plugin artifacts approved.
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {approvedArtifacts.map((approval) => (
+                              <div
+                                key={approval.id}
+                                className="flex items-center justify-between gap-2 rounded border border-[var(--border)] bg-[var(--card)] px-2.5 py-2"
+                              >
+                                <span className="min-w-0">
+                                  <span className="block truncate font-mono text-xs font-medium">
+                                    {approval.pluginId}@{approval.version}
+                                  </span>
+                                  <small className="block truncate font-mono text-[11px] text-[var(--muted-foreground)]">
+                                    {approval.registrySource}
+                                  </small>
+                                  <small className="block truncate font-mono text-[10px] text-[var(--muted-foreground)]">
+                                    sha256: {approval.sha256}
+                                  </small>
+                                </span>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() =>
+                                    void run(() =>
+                                      ernesteApi.pluginTrust.revokeApproval(approval.id),
+                                    )
+                                  }
+                                >
+                                  Revoke
+                                </Button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 <div className="tools-section-heading">
                   <h3>Tool Proxies</h3>
@@ -2771,6 +2959,9 @@ export function SettingsModal({
                     </Button>
                   </div>
                 )}
+              </TabsContent>
+              <TabsContent value="Developer" className="space-y-4">
+                <TestPipelinesSettings />
               </TabsContent>
               <TabsContent value="More">
                 <h3>Import from Open WebUI</h3>
@@ -3254,6 +3445,19 @@ export function SettingsModal({
                   e.preventDefault();
                   if (!directModal) return;
                   void run(async () => {
+                    const warmupPayload =
+                      directModal.kind === 'openai'
+                        ? {
+                            warmupConfig: {
+                              enabled: directWarmupDriver !== 'none',
+                              driver: directWarmupDriver,
+                              ...(directWarmupDriver === 'custom_load_endpoint' && directWarmupLoadPath.trim()
+                                ? { loadEndpointPath: directWarmupLoadPath.trim() }
+                                : {}),
+                              autoWarmDirectModel: directWarmupDriver !== 'none' ? directAutoWarmDirectModel : false,
+                            },
+                          }
+                        : {};
                     if (directModal.provider) {
                       await ernesteApi.directApi.update(directModal.provider.id, {
                         name: directName.trim(),
@@ -3261,6 +3465,7 @@ export function SettingsModal({
                         ...(directModal.kind === 'jev' ? { modelId: directModelId.trim() || 'jev-latest' } : {}),
                         ...(directApiKey.trim() ? { apiKey: directApiKey.trim() } : {}),
                         allowInsecureTls: directInsecureTls,
+                        ...warmupPayload,
                       });
                     } else {
                       await ernesteApi.directApi.create({
@@ -3270,6 +3475,7 @@ export function SettingsModal({
                         ...(directModal.kind === 'jev' ? { modelId: directModelId.trim() || 'jev-latest' } : {}),
                         ...(directApiKey.trim() ? { apiKey: directApiKey.trim() } : {}),
                         allowInsecureTls: directInsecureTls,
+                        ...warmupPayload,
                       });
                     }
                     setDirectModal(null);
@@ -3289,6 +3495,44 @@ export function SettingsModal({
                   <span className="text-xs">Skip SSL/TLS verification</span>
                   <Switch checked={directInsecureTls} onCheckedChange={setDirectInsecureTls} />
                 </div>
+                {directModal?.kind === 'openai' && (
+                  <div className="space-y-2 rounded-md border border-[var(--border)] bg-[var(--card)] p-3">
+                    <div className="text-xs font-medium">Model Warm-Up (optional)</div>
+                    <label className="block space-y-1">
+                      <span className="text-xs text-[var(--muted-foreground)]">Driver</span>
+                      <select
+                        aria-label="Model warm-up driver"
+                        value={directWarmupDriver}
+                        onChange={(e) => setDirectWarmupDriver(e.target.value as ProviderWarmupConfig['driver'])}
+                      >
+                        <option value="none">None (disabled)</option>
+                        <option value="lmstudio">LM Studio (/api/v1/models/load)</option>
+                        <option value="ollama">Ollama (native model-only load)</option>
+                        <option value="custom_load_endpoint">Custom Load Path (same host)</option>
+                      </select>
+                    </label>
+                    {directWarmupDriver === 'custom_load_endpoint' && (
+                      <label className="block space-y-1">
+                        <span className="text-xs text-[var(--muted-foreground)]">Load endpoint path</span>
+                        <Input
+                          value={directWarmupLoadPath}
+                          onChange={(e) => setDirectWarmupLoadPath(e.target.value)}
+                          placeholder="/api/load"
+                        />
+                      </label>
+                    )}
+                    {directWarmupDriver !== 'none' && (
+                      <label className="flex items-center gap-2 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={directAutoWarmDirectModel}
+                          onChange={(e) => setDirectAutoWarmDirectModel(e.target.checked)}
+                        />
+                        <span>Background warm-up on direct model selection</span>
+                      </label>
+                    )}
+                  </div>
+                )}
                 <div className="flex justify-end gap-2">
                   <Button type="button" variant="secondary" onClick={() => setDirectModal(null)}>Cancel</Button>
                   <Button type="submit">{directModal?.provider ? 'Save changes' : 'Add'}</Button>

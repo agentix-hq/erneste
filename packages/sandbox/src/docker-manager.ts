@@ -22,6 +22,79 @@ export const defaultRunner: CommandRunner = {
     return { stdout, stderr, exitCode };
   },
 };
+export interface StartInstanceOptions {
+  harness: Harness;
+  connectionId?: string;
+  agentId: string;
+  workspace: string;
+  workspaceDir?: string;
+}
+
+export interface BuildDockerRunArgsParams {
+  name: string;
+  netName: string;
+  proxyHost: string;
+  proxyUrl: string;
+  addHostGateway?: boolean;
+  connectionId: string;
+  agentId: string;
+  identityDir: string;
+  workspaceDir?: string;
+  mcpUrl: string;
+  image: string;
+}
+
+export function buildDockerRunArgs(params: BuildDockerRunArgsParams): string[] {
+  const {
+    name,
+    netName,
+    proxyHost,
+    proxyUrl,
+    addHostGateway = true,
+    connectionId,
+    agentId,
+    identityDir,
+    workspaceDir,
+    mcpUrl,
+    image,
+  } = params;
+
+  const normalizedProxyUrl = proxyUrl.replace(/\/$/, "");
+  const workDir = workspaceDir ? "/workspace" : `/agents/${agentId}`;
+
+  return [
+    "run",
+    "-d",
+    "--name",
+    name,
+    "--network",
+    netName,
+    ...(addHostGateway ? [`--add-host=${proxyHost}:host-gateway`] : []),
+    "-v",
+    `erneste-auth-${connectionId}:/home/agent`,
+    "-v",
+    `${identityDir}:/agents/${agentId}:ro`,
+    ...(workspaceDir ? ["-v", `${workspaceDir}:/workspace:rw`] : []),
+    "-w",
+    workDir,
+    "-e",
+    "HOME=/home/agent",
+    "-e",
+    "XDG_CONFIG_HOME=/home/agent/.config",
+    "-e",
+    "XDG_DATA_HOME=/home/agent/.local/share",
+    "-e",
+    `HTTP_PROXY=${normalizedProxyUrl}`,
+    "-e",
+    `HTTPS_PROXY=${normalizedProxyUrl}`,
+    "-e",
+    `NO_PROXY=${proxyHost},localhost,127.0.0.1`,
+    "-e",
+    `ERNESTE_MCP_URL=${mcpUrl}`,
+    image,
+  ];
+}
+
 export class DockerHarnessManager {
   private activity = new Map<string, number>();
   private timer?: ReturnType<typeof setInterval>;
@@ -68,27 +141,30 @@ export class DockerHarnessManager {
     }
     return netName;
   }
-  async startInstance(options: {
-    harness: Harness;
-    connectionId?: string;
-    agentId: string;
-    workspace: string;
-  }): Promise<string>;
+  async startInstance(options: StartInstanceOptions): Promise<string>;
   async startInstance(
     harness: Harness,
     agentId: string,
     workspace: string,
     connectionId?: string,
+    workspaceDir?: string,
   ): Promise<string>;
   async startInstance(
-    first: Harness | { harness: Harness; connectionId?: string; agentId: string; workspace: string },
+    first: Harness | StartInstanceOptions,
     id?: string,
     path?: string,
     connId?: string,
+    wsDir?: string,
   ) {
-    const { harness, connectionId, agentId, workspace } =
+    const { harness, connectionId, agentId, workspace, workspaceDir } =
       typeof first === "string"
-        ? { harness: first, connectionId: connId ?? first, agentId: id!, workspace: path! }
+        ? {
+            harness: first,
+            connectionId: connId ?? first,
+            agentId: id!,
+            workspace: path!,
+            workspaceDir: wsDir,
+          }
         : { ...first, connectionId: first.connectionId ?? first.harness };
     if (!/^[a-zA-Z0-9_-]+$/.test(agentId)) throw new Error("Invalid agent ID");
     if (!/^[a-zA-Z0-9_-]+$/.test(connectionId)) throw new Error("Invalid connection ID");
@@ -97,38 +173,20 @@ export class DockerHarnessManager {
     const proxyHost = this.options.proxyHost ?? "host.docker.internal";
     const proxyUrl = new URL(this.options.proxyUrl);
     proxyUrl.hostname = proxyHost;
-    await this.docker(
-      "run",
-      "-d",
-      "--name",
+    const runArgs = buildDockerRunArgs({
       name,
-      "--network",
       netName,
-      ...(this.options.addHostGateway ?? true
-        ? [`--add-host=${proxyHost}:host-gateway`]
-        : []),
-      "-v",
-      `erneste-auth-${connectionId}:/home/agent`,
-      "-v",
-      `${workspace}:/agents/${agentId}`,
-      "-w",
-      `/agents/${agentId}`,
-      "-e",
-      "HOME=/home/agent",
-      "-e",
-      "XDG_CONFIG_HOME=/home/agent/.config",
-      "-e",
-      "XDG_DATA_HOME=/home/agent/.local/share",
-      "-e",
-      `HTTP_PROXY=${proxyUrl.toString().replace(/\/$/, "")}`,
-      "-e",
-      `HTTPS_PROXY=${proxyUrl.toString().replace(/\/$/, "")}`,
-      "-e",
-      `NO_PROXY=${proxyHost},localhost,127.0.0.1`,
-      "-e",
-      `ERNESTE_MCP_URL=${this.options.mcpUrl}`,
-      this.options.images[harness],
-    );
+      proxyHost,
+      proxyUrl: proxyUrl.toString(),
+      addHostGateway: this.options.addHostGateway ?? true,
+      connectionId,
+      agentId,
+      identityDir: workspace,
+      workspaceDir,
+      mcpUrl: this.options.mcpUrl,
+      image: this.options.images[harness],
+    });
+    await this.docker(...runArgs);
     this.touch(connectionId);
     if (harness === "codex" && !this.options.runner) {
       const localCodexAuth = join(os.homedir(), ".codex", "auth.json");

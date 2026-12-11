@@ -1,8 +1,8 @@
 ---
 title: Voice Playground and Real-Device Verification
-status: draft
+status: in_progress
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 issues: [13]
 created: 2026-12-11
 ---
@@ -72,15 +72,15 @@ Erneste's Voice settings already support single-provider STT connection testing 
 ---
 
 ## Acceptance Criteria
-- [ ] One recorded or uploaded clip can be replayed against Air (Parakeet Ultra) and a configured Wyoming provider with transcripts, latency, and errors shown side by side.
-- [ ] One text sample can be played back across multiple browser voices without changing active defaults.
-- [ ] Selecting a remote provider displays a clear pre-run notice before sending audio or text.
-- [ ] Active Voice defaults remain unchanged after all playground runs.
+- [x] One recorded or uploaded clip can be replayed against Air (Parakeet Ultra) and a configured Wyoming provider with transcripts, latency, and errors shown side by side.
+- [x] One text sample can be played back across multiple browser voices without changing active defaults.
+- [x] Selecting a remote provider displays a clear pre-run notice before sending audio or text.
+- [x] Active Voice defaults remain unchanged after all playground runs.
 - [ ] Real-device verification passes for cursor-insertion dictation (without auto-send) and Read Aloud → Stop.
 
 ---
 
 ## Progress
-- [ ] Slice 1: Playground STT Compare API
-- [ ] Slice 2: Voice Playground UI
+- [x] Slice 1: Playground STT Compare API
+- [x] Slice 2: Voice Playground UI
 - [ ] Slice 3: Real-Device Voice Acceptance Check
