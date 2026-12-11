@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import { eq } from 'drizzle-orm';
+import { Hono } from 'hono';
 import { createApp } from '../src/app';
 import { createDb } from '../src/db';
 import * as schema from '../src/db/schema';
+import { registerProviderLoginRoutes } from '../src/provider-logins';
 import { decryptSecret } from '../../../packages/mcp-gateway/src/index';
 import { getOAuthSecretKey } from '../src/oauth-store';
 
@@ -75,7 +77,8 @@ describe('Harness Provider Logins API', () => {
     expect(createOAuthJson.login.harness).toBe('pi');
     expect(createOAuthJson.login.authKind).toBe('oauth_native');
     expect(createOAuthJson.login.hasSecret).toBe(false);
-    expect(createOAuthJson.authFlow?.started).toBe(true);
+    expect(typeof createOAuthJson.authFlow?.started).toBe('boolean');
+    expect(typeof createOAuthJson.authFlow?.message).toBe('string');
 
     // GET list redacts secrets
     const listRes = await app.request('/api/harnesses/fx/provider-logins');
@@ -285,5 +288,102 @@ describe('Harness Provider Logins API', () => {
       });
       expect(delRes.status).toBe(400);
     }
+  });
+
+  it('wires HarnessAuth on create, reconnect, and live status check while redacting secrets', async () => {
+    const db = createDb(':memory:');
+    const app = new Hono();
+    const connectCalls: Array<{ harness: string; provider: string; authKind: string; apiKey?: string }> = [];
+    const statusCalls: Array<{ harness: string; provider: string; authKind: string; hasSecret: boolean }> = [];
+
+    let nextStatus: 'connected' | 'disconnected' | 'expired' | 'error' = 'expired';
+    let nextConnectStatus: 'connected' | 'disconnected' | 'expired' | 'error' = 'disconnected';
+
+    registerProviderLoginRoutes(app, {
+      db,
+      harnessAuth: {
+        async connectProviderLogin(harness, opts) {
+          connectCalls.push({ harness, provider: opts.provider, authKind: opts.authKind, apiKey: opts.apiKey });
+          return {
+            status: nextConnectStatus,
+            started: true,
+            message: `Open browser to sign in to ${opts.provider} on ${harness}`,
+            url: 'https://auth.example.com/device',
+          };
+        },
+        async checkProviderLoginStatus(harness, opts) {
+          statusCalls.push({ harness, provider: opts.provider, authKind: opts.authKind, hasSecret: opts.hasSecret });
+          return {
+            status: nextStatus,
+            message: `Checked ${opts.provider}: ${nextStatus}`,
+          };
+        },
+      },
+    });
+
+    // POST oauth_native calls connectProviderLogin and returns real status + authFlow.url
+    const createRes = await app.request('/api/harnesses/opencode/provider-logins', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'anthropic',
+        label: 'OpenCode OAuth',
+        authKind: 'oauth_native',
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const createJson = (await createRes.json()) as {
+      login: { id: string; status: string; hasSecret: boolean };
+      authFlow?: { started: boolean; message: string; url?: string };
+    };
+    expect(connectCalls).toHaveLength(1);
+    expect(connectCalls[0]).toEqual({
+      harness: 'opencode',
+      provider: 'anthropic',
+      authKind: 'oauth_native',
+      apiKey: undefined,
+    });
+    expect(createJson.login.status).toBe('disconnected');
+    expect(createJson.authFlow?.url).toBe('https://auth.example.com/device');
+
+    // GET calls checkProviderLoginStatus and reports expired honestly
+    const listRes = await app.request('/api/harnesses/opencode/provider-logins');
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as { logins: Array<{ id: string; status: string }> };
+    expect(statusCalls).toHaveLength(1);
+    expect(listJson.logins[0]?.status).toBe('expired');
+
+    // PATCH reconnect calls connectProviderLogin and updates status
+    nextConnectStatus = 'connected';
+    const reconnectRes = await app.request(`/api/harnesses/opencode/provider-logins/${createJson.login.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reconnect: true }),
+    });
+    expect(reconnectRes.status).toBe(200);
+    const reconnectJson = (await reconnectRes.json()) as {
+      login: { status: string };
+      authFlow?: { started: boolean; url?: string };
+    };
+    expect(connectCalls).toHaveLength(2);
+    expect(reconnectJson.login.status).toBe('connected');
+    expect(reconnectJson.authFlow?.url).toBe('https://auth.example.com/device');
+
+    // POST api_key passes secret to connectProviderLogin but never leaks it in response
+    const rawKey = 'sk-super-secret-wire-check';
+    const keyRes = await app.request('/api/harnesses/fx/provider-logins', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'openai',
+        label: 'FX Key',
+        authKind: 'api_key',
+        secret: rawKey,
+      }),
+    });
+    expect(keyRes.status).toBe(201);
+    const keyText = await keyRes.text();
+    expect(keyText).not.toContain(rawKey);
+    expect(connectCalls[2]?.apiKey).toBe(rawKey);
   });
 });

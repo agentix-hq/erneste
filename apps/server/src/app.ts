@@ -2764,7 +2764,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       }
     });
 
-  registerProviderLoginRoutes(app, { db });
+  registerProviderLoginRoutes(app, { db, harnessAuth: runtime.harnessAuth });
 
   // Serve built React/Vite Web UI when present (all-in-one Docker / production mode)
   const webDistDir = resolve(process.env.ERNESTE_WEB_DIST ?? resolve(import.meta.dir, '../../web/dist'));

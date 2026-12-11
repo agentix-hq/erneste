@@ -1,6 +1,7 @@
 import { and, desc, eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
-import { encryptSecret } from '../../../packages/mcp-gateway/src/index';
+import { decryptSecret, encryptSecret } from '../../../packages/mcp-gateway/src/index';
+import type { HarnessAuth } from '../../../packages/sandbox/src/harness-auth';
 import type { ErnesteDb } from './db';
 import * as schema from './db/schema';
 import { getOAuthSecretKey } from './oauth-store';
@@ -105,10 +106,15 @@ export function findProviderLoginDependents(
   return [...agents, ...bots];
 }
 
-export function registerProviderLoginRoutes(app: Hono, deps: { db: ErnesteDb }) {
-  const { db } = deps;
+export type ProviderLoginHarnessAuth = Pick<HarnessAuth, 'checkProviderLoginStatus' | 'connectProviderLogin'>;
 
-  app.get('/api/harnesses/:harness/provider-logins', (c) => {
+export function registerProviderLoginRoutes(
+  app: Hono,
+  deps: { db: ErnesteDb; harnessAuth?: ProviderLoginHarnessAuth },
+) {
+  const { db, harnessAuth } = deps;
+
+  app.get('/api/harnesses/:harness/provider-logins', async (c) => {
     const harness = c.req.param('harness');
     if (!isSupportedHarness(harness)) {
       return c.json({ error: `Unsupported harness for provider logins: ${harness}` }, 400);
@@ -119,7 +125,42 @@ export function registerProviderLoginRoutes(app: Hono, deps: { db: ErnesteDb }) 
       .where(eq(schema.harnessProviderLogins.harness, harness))
       .orderBy(desc(schema.harnessProviderLogins.createdAt))
       .all();
-    return c.json({ logins: rows.map(serializeProviderLogin) });
+
+    if (!harnessAuth) {
+      return c.json({ logins: rows.map(serializeProviderLogin) });
+    }
+
+    const now = new Date().toISOString();
+    const logins = await Promise.all(
+      rows.map(async (row) => {
+        try {
+          const check = await harnessAuth.checkProviderLoginStatus(harness, {
+            provider: row.provider,
+            authKind: row.authKind as ProviderLoginAuthKind,
+            hasSecret: Boolean(row.encryptedSecret),
+          });
+          if (check.status !== row.status || !row.lastCheckedAt) {
+            db.update(schema.harnessProviderLogins)
+              .set({ status: check.status, lastCheckedAt: now, updatedAt: now })
+              .where(eq(schema.harnessProviderLogins.id, row.id))
+              .run();
+          }
+          return serializeProviderLogin({
+            ...row,
+            status: check.status,
+            lastCheckedAt: now,
+          });
+        } catch {
+          return serializeProviderLogin({
+            ...row,
+            status: 'error',
+            lastCheckedAt: now,
+          });
+        }
+      }),
+    );
+
+    return c.json({ logins });
   });
 
   app.post('/api/harnesses/:harness/provider-logins', async (c) => {
@@ -150,8 +191,38 @@ export function registerProviderLoginRoutes(app: Hono, deps: { db: ErnesteDb }) 
     const rawSecret = typeof body.secret === 'string' ? body.secret.trim() : '';
     const encryptedSecret = rawSecret ? encryptSecret(rawSecret, getOAuthSecretKey()) : null;
     const now = new Date().toISOString();
-    const status: ProviderLoginStatus = encryptedSecret ? 'connected' : 'disconnected';
-    const lastCheckedAt = encryptedSecret ? now : null;
+    let status: ProviderLoginStatus = encryptedSecret ? 'connected' : 'disconnected';
+    let lastCheckedAt: string | null = encryptedSecret ? now : null;
+    let authFlow: ProviderLoginAuthFlow | undefined;
+
+    if (harnessAuth) {
+      try {
+        const flow = await harnessAuth.connectProviderLogin(harness, {
+          provider,
+          authKind: body.authKind,
+          apiKey: rawSecret || undefined,
+        });
+        status = flow.status;
+        lastCheckedAt = now;
+        authFlow = {
+          started: flow.started,
+          message: flow.message,
+          ...(flow.url ? { url: flow.url } : {}),
+        };
+      } catch (err) {
+        status = 'error';
+        lastCheckedAt = now;
+        authFlow = {
+          started: false,
+          message: err instanceof Error ? err.message : 'Failed to connect provider login',
+        };
+      }
+    } else if (body.authKind === 'oauth_native') {
+      authFlow = {
+        started: true,
+        message: `Native OAuth flow initialized for ${provider} on ${harness}.`,
+      };
+    }
 
     const record: typeof schema.harnessProviderLogins.$inferInsert = {
       id: `pl-${crypto.randomUUID()}`,
@@ -173,14 +244,6 @@ export function registerProviderLoginRoutes(app: Hono, deps: { db: ErnesteDb }) 
       .from(schema.harnessProviderLogins)
       .where(eq(schema.harnessProviderLogins.id, record.id))
       .get()!;
-
-    const authFlow: ProviderLoginAuthFlow | undefined =
-      body.authKind === 'oauth_native'
-        ? {
-            started: true,
-            message: `Native OAuth flow initialized for ${provider} on ${harness}.`,
-          }
-        : undefined;
 
     return c.json(
       {
@@ -241,27 +304,54 @@ export function registerProviderLoginRoutes(app: Hono, deps: { db: ErnesteDb }) 
     let nextLastCheckedAt = existing.lastCheckedAt;
     let authFlow: ProviderLoginAuthFlow | undefined;
 
-    if (secretUpdated) {
-      nextStatus = 'connected';
+    if (harnessAuth && (reconnect || secretUpdated)) {
       nextLastCheckedAt = now;
-    }
-
-    if (reconnect) {
-      nextLastCheckedAt = now;
-      if (nextAuthKind === 'oauth_native') {
+      const decryptedKey =
+        nextAuthKind === 'api_key' && nextEncryptedSecret
+          ? decryptSecret(nextEncryptedSecret, getOAuthSecretKey())
+          : undefined;
+      try {
+        const flow = await harnessAuth.connectProviderLogin(harness, {
+          provider: nextProvider,
+          authKind: nextAuthKind,
+          apiKey: decryptedKey,
+        });
+        nextStatus = flow.status;
+        authFlow = {
+          started: flow.started,
+          message: flow.message,
+          ...(flow.url ? { url: flow.url } : {}),
+        };
+      } catch (err) {
+        nextStatus = 'error';
+        authFlow = {
+          started: false,
+          message: err instanceof Error ? err.message : 'Failed to reconnect provider login',
+        };
+      }
+    } else {
+      if (secretUpdated) {
         nextStatus = 'connected';
-        authFlow = {
-          started: true,
-          message: `Reconnect OAuth flow initiated for ${nextProvider} on ${harness}.`,
-        };
-      } else {
-        nextStatus = nextEncryptedSecret ? 'connected' : 'disconnected';
-        authFlow = {
-          started: true,
-          message: nextEncryptedSecret
-            ? `Verified API key for ${nextProvider} on ${harness}.`
-            : `No API key configured for ${nextProvider} on ${harness}.`,
-        };
+        nextLastCheckedAt = now;
+      }
+
+      if (reconnect) {
+        nextLastCheckedAt = now;
+        if (nextAuthKind === 'oauth_native') {
+          nextStatus = 'connected';
+          authFlow = {
+            started: true,
+            message: `Reconnect OAuth flow initiated for ${nextProvider} on ${harness}.`,
+          };
+        } else {
+          nextStatus = nextEncryptedSecret ? 'connected' : 'disconnected';
+          authFlow = {
+            started: true,
+            message: nextEncryptedSecret
+              ? `Verified API key for ${nextProvider} on ${harness}.`
+              : `No API key configured for ${nextProvider} on ${harness}.`,
+          };
+        }
       }
     }
 
