@@ -337,6 +337,19 @@ export const usageRecords = sqliteTable('usage_records', {
   createdAt: text('created_at').notNull(),
 });
 
+export const harnessProviderLogins = sqliteTable('harness_provider_logins', {
+  id: text('id').primaryKey(),
+  harness: text('harness').notNull(),
+  provider: text('provider').notNull(),
+  label: text('label').notNull(),
+  authKind: text('auth_kind').notNull().default('api_key'),
+  encryptedSecret: text('encrypted_secret'),
+  status: text('status').notNull().default('disconnected'),
+  lastCheckedAt: text('last_checked_at'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
 export const skillSources = sqliteTable('skill_sources', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),

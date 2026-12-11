@@ -31,6 +31,7 @@ import { Badge } from './ui/badge';
 import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
 import { accountChangedEvent } from './Sidebar';
 import { ConnectHarnessModal } from './ConnectHarnessModal';
+import { HarnessProviderLogins } from './HarnessProviderLogins';
 import { OpenWebUiImportModal } from './OpenWebUiImportModal';
 import { RouterModal } from './RouterModal';
 import { PluginInstallDialog } from './PluginInstallDialog';
@@ -1622,6 +1623,9 @@ export function SettingsModal({
                       )}
                       {loginOutput[selectedHarness] && <pre>{loginOutput[selectedHarness]}</pre>}
                     </div>
+                    {(selectedKind === 'fx' || selectedKind === 'pi' || selectedKind === 'opencode') && (
+                      <HarnessProviderLogins harness={selectedKind} onError={onError} />
+                    )}
                     <div className="harness-detail-section">
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <h4 className="!m-0">Models</h4>

@@ -1,4 +1,5 @@
 import { voiceRoutes } from './voice';
+import { registerProviderLoginRoutes } from './provider-logins';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -3549,6 +3550,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         return c.json({ error: 'invalid_grant', error_description: err instanceof Error ? err.message : String(err) }, 400);
       }
     });
+
+  registerProviderLoginRoutes(app, { db, harnessAuth: runtime.harnessAuth });
 
   // Mount modular Projects, Library, and Session Filter routes
   app.route('/', createProjectRoutes(db, runtime));

@@ -248,6 +248,18 @@ CREATE TABLE IF NOT EXISTS usage_records (
   duration_ms INTEGER,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS harness_provider_logins (
+  id TEXT PRIMARY KEY,
+  harness TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  label TEXT NOT NULL,
+  auth_kind TEXT NOT NULL DEFAULT 'api_key',
+  encrypted_secret TEXT,
+  status TEXT NOT NULL DEFAULT 'disconnected',
+  last_checked_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS skill_sources (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
