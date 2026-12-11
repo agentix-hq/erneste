@@ -85,7 +85,7 @@ test("docker command includes isolation and mounts", async () => {
   expect(calls[2]).toContain("HOME=/home/agent");
   expect(calls[2]).toContain("XDG_CONFIG_HOME=/home/agent/.config");
   expect(calls[2]).toContain("XDG_DATA_HOME=/home/agent/.local/share");
-  expect(calls[2]).toContain("/workspace:/agents/agent");
+  expect(calls[2]).toContain("/workspace:/agents/agent:ro");
   expect(calls[2]).toContain("HTTP_PROXY=http://host.docker.internal:8080");
   const custom = new DockerManager({
     runner,

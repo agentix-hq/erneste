@@ -120,8 +120,33 @@ CREATE TABLE IF NOT EXISTS plugins (
   enabled INTEGER NOT NULL DEFAULT 1,
   config_json TEXT NOT NULL DEFAULT '{}',
   proxy_ref TEXT,
+  version TEXT,
+  sha256 TEXT,
+  registry_id TEXT,
+  trust_state TEXT,
+  publisher_key_id TEXT,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS trusted_publisher_keys (
+  id TEXT PRIMARY KEY,
+  publisher_name TEXT NOT NULL,
+  key_id TEXT NOT NULL,
+  algorithm TEXT NOT NULL DEFAULT 'ed25519',
+  public_key_pem TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS approved_plugin_artifacts (
+  id TEXT PRIMARY KEY,
+  registry_source TEXT NOT NULL,
+  plugin_id TEXT NOT NULL,
+  version TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  approved_by_user_id TEXT NOT NULL,
+  approved_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS approved_plugin_artifacts_tuple_idx
+  ON approved_plugin_artifacts(registry_source, plugin_id, version, sha256);
 CREATE TABLE IF NOT EXISTS plugin_registries (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -260,6 +285,38 @@ CREATE TABLE IF NOT EXISTS test_pipeline_results (
   latency_ms INTEGER NOT NULL DEFAULT 0,
   error_message TEXT
 );
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  icon TEXT,
+  color TEXT,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_agent_overrides (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  agent_profile_id TEXT NOT NULL,
+  removed INTEGER NOT NULL DEFAULT 0,
+  overrides_json TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS project_agent_overrides_project_agent_idx
+  ON project_agent_overrides (project_id, agent_profile_id);
+CREATE TABLE IF NOT EXISTS session_filter_presets (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  criteria_json TEXT NOT NULL DEFAULT '{}',
+  is_default INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;
 
 export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite') {
@@ -288,6 +345,12 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   if (!sessCols.some((c) => c.name === 'routed_to_agent_id')) {
     sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN routed_to_agent_id TEXT');
   }
+  if (!sessCols.some((c) => c.name === 'project_id')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN project_id TEXT');
+  }
+  if (!sessCols.some((c) => c.name === 'archived')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
+  }
   const mcpCols = sqlite.query('PRAGMA table_info(remote_mcps)').all() as Array<{ name: string }>;
   const searchCols = sqlite.query('PRAGMA table_info(web_search_providers)').all() as Array<{ name: string }>;
   const pluginCols = sqlite.query('PRAGMA table_info(plugins)').all() as Array<{ name: string }>;
@@ -301,6 +364,21 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   }
   if (!pluginCols.some((c) => c.name === 'proxy_ref')) {
     sqlite.exec('ALTER TABLE plugins ADD COLUMN proxy_ref TEXT');
+  }
+  if (!pluginCols.some((c) => c.name === 'version')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN version TEXT');
+  }
+  if (!pluginCols.some((c) => c.name === 'sha256')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN sha256 TEXT');
+  }
+  if (!pluginCols.some((c) => c.name === 'registry_id')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN registry_id TEXT');
+  }
+  if (!pluginCols.some((c) => c.name === 'trust_state')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN trust_state TEXT');
+  }
+  if (!pluginCols.some((c) => c.name === 'publisher_key_id')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN publisher_key_id TEXT');
   }
   const tokenCols = sqlite.query('PRAGMA table_info(bearer_tokens)').all() as { name: string }[];
   if (!tokenCols.some((c) => c.name === 'token_type')) {

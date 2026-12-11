@@ -3,6 +3,7 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { createApp } from '../src/app';
 import { createDb } from '../src/db';
+import { isRemoteHost } from '../src/voice';
 
 const cleanup: Array<() => void> = [];
 afterEach(() => cleanup.splice(0).forEach((close) => close()));
@@ -174,4 +175,237 @@ test('POST /api/voice/transcribe accepts user API Bearer tokens without session 
   });
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ text: 'from bearer token' });
+});
+
+function createCompareForm(
+  targets: unknown,
+  fileData: Uint8Array | string = recording(),
+  language?: string,
+) {
+  const form = new FormData();
+  if (targets !== undefined) {
+    form.set('targets', typeof targets === 'string' ? targets : JSON.stringify(targets));
+  }
+  if (fileData instanceof Uint8Array) {
+    form.set('file', new Blob([new Uint8Array(fileData)], { type: 'audio/wav' }), 'clip.wav');
+  } else if (typeof fileData === 'string') {
+    form.set('file', new Blob([fileData], { type: 'audio/wav' }), 'clip.wav');
+  }
+  if (language !== undefined) form.set('language', language);
+  return form;
+}
+
+test('isRemoteHost classifies local/LAN hosts vs public remote hosts', () => {
+  expect(isRemoteHost('localhost')).toBe(false);
+  expect(isRemoteHost('http://127.0.0.1:8000/v1')).toBe(false);
+  expect(isRemoteHost('::1')).toBe(false);
+  expect(isRemoteHost('0.0.0.0')).toBe(false);
+  expect(isRemoteHost('http://whisper.local:9000')).toBe(false);
+  expect(isRemoteHost('asr.lan')).toBe(false);
+  expect(isRemoteHost('asr.home')).toBe(false);
+  expect(isRemoteHost('asr.internal')).toBe(false);
+  expect(isRemoteHost('10.0.0.5')).toBe(false);
+  expect(isRemoteHost('172.16.4.2')).toBe(false);
+  expect(isRemoteHost('192.168.1.42')).toBe(false);
+  expect(isRemoteHost('169.254.1.1')).toBe(false);
+  expect(isRemoteHost('100.64.12.34')).toBe(false);
+  expect(isRemoteHost('fd12:3456::1')).toBe(false);
+  expect(isRemoteHost('wyoming-whisper')).toBe(false);
+
+  expect(isRemoteHost('https://api.openai.com/v1')).toBe(true);
+  expect(isRemoteHost('https://api.groq.com/openai/v1')).toBe(true);
+  expect(isRemoteHost('8.8.8.8')).toBe(true);
+});
+
+test('POST /api/voice/playground/stt-compare runs OpenAI and Wyoming targets in parallel with model override and preserves active settings', async () => {
+  const { request } = await setup();
+  const openaiCalls: Array<{ model: FormDataEntryValue | null; language: FormDataEntryValue | null }> = [];
+  const openaiServer = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(req) {
+      const form = await req.formData();
+      openaiCalls.push({ model: form.get('model'), language: form.get('language') });
+      return Response.json({ text: `openai:${form.get('model')}` });
+    },
+  });
+  cleanup.push(() => { void openaiServer.stop(true); });
+
+  const wyomingModels: Array<string | undefined> = [];
+  const wyomingServer = createServer((socket) => {
+    let buffer = Buffer.alloc(0);
+    function reply(type: string, data: object) {
+      const json = JSON.stringify(data);
+      socket.write(JSON.stringify({ type, data_length: Buffer.byteLength(json) }) + '\n');
+      socket.end(json);
+    }
+    socket.on('data', (chunk) => {
+      buffer = Buffer.concat([buffer, Buffer.from(chunk)]);
+      let newline = buffer.indexOf(10);
+      while (newline >= 0) {
+        const { type, data_length: dataLength, payload_length: payloadLength } = JSON.parse(buffer.subarray(0, newline).toString());
+        const start = newline + 1;
+        const end = start + dataLength + payloadLength;
+        if (buffer.length < end) break;
+        const data = dataLength ? JSON.parse(buffer.subarray(start, start + dataLength).toString()) : undefined;
+        buffer = buffer.subarray(end);
+        if (type === 'transcribe') wyomingModels.push(data?.name);
+        if (type === 'audio-stop') reply('transcript', { text: 'wyoming transcript' });
+        newline = buffer.indexOf(10);
+      }
+    });
+  });
+  wyomingServer.listen(0, '127.0.0.1');
+  cleanup.push(() => wyomingServer.close());
+  await once(wyomingServer, 'listening');
+  const address = wyomingServer.address();
+  if (!address || typeof address === 'string') throw new Error('Expected TCP address');
+
+  const savePayload = {
+    providers: [
+      { id: 'openai-local', name: 'Local OpenAI', active: true, provider: 'openai', baseUrl: openaiServer.url.href, model: 'base-model' },
+      { id: 'wyoming-local', name: 'Local Wyoming', active: false, provider: 'wyoming', host: '127.0.0.1', port: address.port, model: 'default-whisper' },
+    ],
+  };
+  expect((await request('settings', 'PUT', JSON.stringify(savePayload))).status).toBe(200);
+  const settingsBefore = await (await request('settings')).json();
+
+  const compareForm = createCompareForm(
+    [
+      { providerId: 'openai-local', model: 'override-model' },
+      { providerId: 'wyoming-local', model: 'wyoming-override' },
+    ],
+    recording(),
+    'en',
+  );
+  const res = await request('playground/stt-compare', 'POST', compareForm);
+  expect(res.status).toBe(200);
+  expect(res.headers.get('cache-control')).toBe('no-store');
+  const body = await res.json() as {
+    results: Array<{
+      providerId: string;
+      providerName: string;
+      provider: string;
+      model?: string;
+      isRemote: boolean;
+      transcript?: string;
+      latencyMs: number;
+      error?: string;
+    }>;
+  };
+  expect(body.results).toHaveLength(2);
+  expect(body.results[0]).toMatchObject({
+    providerId: 'openai-local',
+    providerName: 'Local OpenAI',
+    provider: 'openai',
+    model: 'override-model',
+    isRemote: false,
+    transcript: 'openai:override-model',
+  });
+  expect(body.results[0]!.latencyMs).toBeGreaterThanOrEqual(0);
+  expect(body.results[0]!.error).toBeUndefined();
+
+  expect(body.results[1]).toMatchObject({
+    providerId: 'wyoming-local',
+    providerName: 'Local Wyoming',
+    provider: 'wyoming',
+    model: 'wyoming-override',
+    isRemote: false,
+    transcript: 'wyoming transcript',
+  });
+  expect(body.results[1]!.latencyMs).toBeGreaterThanOrEqual(0);
+  expect(body.results[1]!.error).toBeUndefined();
+
+  expect(openaiCalls).toEqual([{ model: 'override-model', language: 'en' }]);
+  expect(wyomingModels).toEqual(['wyoming-override']);
+
+  const settingsAfter = await (await request('settings')).json();
+  expect(settingsAfter).toEqual(settingsBefore);
+});
+
+test('POST /api/voice/playground/stt-compare isolates partial failures and marks remote providers', async () => {
+  const { request } = await setup();
+  const okServer = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch() {
+      return Response.json({ text: 'healthy transcript' });
+    },
+  });
+  const failServer = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch() {
+      return Response.json({ error: { message: 'Upstream exploded' } }, { status: 500 });
+    },
+  });
+  cleanup.push(() => { void okServer.stop(true); void failServer.stop(true); });
+
+  const savePayload = {
+    providers: [
+      { id: 'ok-1', name: 'Healthy Local', active: true, provider: 'openai', baseUrl: okServer.url.href, model: 'm1' },
+      { id: 'fail-1', name: 'Broken Local', active: false, provider: 'openai', baseUrl: failServer.url.href, model: 'm2' },
+      { id: 'remote-1', name: 'OpenAI Cloud', active: false, provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'whisper-1' },
+    ],
+  };
+  expect((await request('settings', 'PUT', JSON.stringify(savePayload))).status).toBe(200);
+
+  const form = createCompareForm([
+    { providerId: 'ok-1' },
+    { providerId: 'fail-1' },
+    { providerId: 'missing-provider' },
+  ]);
+  const res = await request('playground/stt-compare', 'POST', form);
+  expect(res.status).toBe(200);
+  const { results } = await res.json() as {
+    results: Array<{
+      providerId: string;
+      provider: string;
+      isRemote: boolean;
+      transcript?: string;
+      error?: string;
+      latencyMs: number;
+    }>;
+  };
+  expect(results).toHaveLength(3);
+  expect(results[0]).toMatchObject({ providerId: 'ok-1', provider: 'openai', isRemote: false, transcript: 'healthy transcript' });
+  expect(results[0]!.error).toBeUndefined();
+  expect(results[1]).toMatchObject({ providerId: 'fail-1', provider: 'openai', isRemote: false });
+  expect(results[1]!.transcript).toBeUndefined();
+  expect(results[1]!.error).toContain('HTTP 500');
+  expect(results[2]).toMatchObject({ providerId: 'missing-provider', provider: 'unknown', isRemote: false, error: 'Voice provider not found' });
+});
+
+test('POST /api/voice/playground/stt-compare enforces auth, canConfigure, WAV validation, and target validation', async () => {
+  const { app, request } = await setup();
+
+  // 401 without auth
+  const unauth = await app.request('/api/voice/playground/stt-compare', {
+    method: 'POST',
+    body: createCompareForm([{ providerId: 'p1' }]),
+  });
+  expect(unauth.status).toBe(401);
+
+  // 403 when !canConfigure
+  const oldAdmin = process.env.ERNESTE_VOICE_ADMIN_USER_ID;
+  process.env.ERNESTE_VOICE_ADMIN_USER_ID = 'someone-else';
+  try {
+    const forbidden = await request('playground/stt-compare', 'POST', createCompareForm([{ providerId: 'p1' }]));
+    expect(forbidden.status).toBe(403);
+  } finally {
+    if (oldAdmin === undefined) delete process.env.ERNESTE_VOICE_ADMIN_USER_ID;
+    else process.env.ERNESTE_VOICE_ADMIN_USER_ID = oldAdmin;
+  }
+
+  // 400 invalid WAV
+  const badWav = await request('playground/stt-compare', 'POST', createCompareForm([{ providerId: 'p1' }], 'not-a-wav'));
+  expect(badWav.status).toBe(400);
+
+  // 400 invalid targets (empty array)
+  const emptyTargets = await request('playground/stt-compare', 'POST', createCompareForm([]));
+  expect(emptyTargets.status).toBe(400);
+
+  // 400 invalid targets (malformed JSON)
+  const badJsonTargets = await request('playground/stt-compare', 'POST', createCompareForm('{not-json'));
+  expect(badJsonTargets.status).toBe(400);
 });
