@@ -259,12 +259,7 @@ export function HarnessProviderLogins({
   return (
     <div className="harness-detail-section">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <div>
-          <h4 className="!m-0">Provider Logins</h4>
-          <p className="mt-0.5 text-xs text-[var(--muted-foreground)]">
-            Manage per-provider credentials and native sign-ins for this harness.
-          </p>
-        </div>
+        <h4 className="!m-0">Provider Logins</h4>
         <Button size="sm" onClick={openCreateDialog}>
           <Plus size={14} className="mr-1" />
           New login
@@ -328,12 +323,7 @@ export function HarnessProviderLogins({
         <DialogPortal>
           <DialogOverlay />
           <DialogContent className="max-w-md space-y-4">
-            <div>
-              <DialogTitle>New provider login</DialogTitle>
-              <DialogDescription className="mt-1 text-xs">
-                Add a provider credential or native sign-in for {harness}.
-              </DialogDescription>
-            </div>
+            <DialogTitle>New provider login</DialogTitle>
 
             {createAuthFlow ? (
               <div className="space-y-3 rounded-md border border-[var(--border)] bg-[var(--card)] p-3 text-xs">
@@ -444,12 +434,7 @@ export function HarnessProviderLogins({
         <DialogPortal>
           <DialogOverlay />
           <DialogContent className="max-w-md space-y-4">
-            <div>
-              <DialogTitle>Edit provider login</DialogTitle>
-              <DialogDescription className="mt-1 text-xs">
-                Update label, provider, credentials, or re-authenticate.
-              </DialogDescription>
-            </div>
+            <DialogTitle>Edit provider login</DialogTitle>
 
             {editing && (
               <div className="space-y-3 text-xs">
