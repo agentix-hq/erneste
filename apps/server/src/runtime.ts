@@ -45,6 +45,7 @@ import {
 } from '@erneste/sandbox';
 import type { ErnesteDb } from './db';
 import * as schema from './db/schema';
+import { createSkillsService } from './skills';
 
 interface RuntimeOptions {
   vaultDir?: string;
@@ -73,6 +74,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     for (const listener of listeners) listener(event, data);
   };
 
+  const skillsService = createSkillsService(db, getOAuthSecretKey());
   const pluginHost = new PluginHost();
   pluginHost.register(obsidianPlugin(options.vaultDir ?? workspaceRoot));
   pluginHost.register(smartHomePlugin({
@@ -527,6 +529,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   syncConnectionsFromDb();
 
   return {
+    skillsService,
     pluginHost,
     approvalManager,
     connectorHub,

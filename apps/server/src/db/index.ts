@@ -260,6 +260,41 @@ CREATE TABLE IF NOT EXISTS harness_provider_logins (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS skill_sources (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  repo_url TEXT,
+  branch TEXT,
+  encrypted_token TEXT,
+  pinned_commit TEXT,
+  latest_commit TEXT,
+  last_checked_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS skills (
+  id TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL REFERENCES skill_sources(id),
+  slug TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL,
+  source_path TEXT,
+  min_context_tier TEXT NOT NULL DEFAULT 'standard',
+  pinned_commit TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_skills_source_slug ON skills(source_id, slug);
+CREATE TABLE IF NOT EXISTS skill_assignments (
+  id TEXT PRIMARY KEY,
+  owner_type TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  skill_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_assignments_owner_skill ON skill_assignments(owner_type, owner_id, skill_id);
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -316,6 +351,12 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   }
   if (!sessCols.some((c) => c.name === 'routed_to_agent_id')) {
     sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN routed_to_agent_id TEXT');
+  }
+  if (!sessCols.some((c) => c.name === 'compacted_summary')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN compacted_summary TEXT');
+  }
+  if (!sessCols.some((c) => c.name === 'compacted_at_message_id')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN compacted_at_message_id TEXT');
   }
   if (!sessCols.some((c) => c.name === 'project_id')) {
     sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN project_id TEXT');

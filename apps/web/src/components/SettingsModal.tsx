@@ -1,5 +1,6 @@
 import { VoiceSettings } from './VoiceSettings';
-import { Mic } from 'lucide-react';
+import { SkillsSettings } from './SkillsSettings';
+import { Mic, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff } from 'lucide-react';
 import { isModelFavorite, isModelHidden, sortModelsForHarness, useModelPrefs } from '../lib/model-prefs';
@@ -592,7 +593,7 @@ export function SettingsModal({
                 {([
                   ['Account', UserRound], ['Appearance', Palette], ['Voice', Mic], ['Sessions', MessageSquare],
                   ['Routers', Route], ['Direct API', Cpu],
-                  ['Harnesses', Boxes], ['Tools', Wrench], ['Connectors', Cable], ['More', Ellipsis],
+                  ['Harnesses', Boxes], ['Tools', Wrench], ['Skills', Sparkles], ['Connectors', Cable], ['More', Ellipsis],
                 ] as const).map(([label, Icon]) => (
                   <TabsTrigger key={label} value={label} className="settings-tab">
                     <Icon size={16} aria-hidden="true" />{label}
@@ -805,6 +806,9 @@ export function SettingsModal({
                     </Button>
                   </div>
                 )}
+              </TabsContent>
+              <TabsContent value="Skills">
+                <SkillsSettings onError={onError} />
               </TabsContent>
               <TabsContent value="Sessions" className="space-y-4">
                 <div>

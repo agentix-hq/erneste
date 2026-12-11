@@ -78,6 +78,8 @@ export const chatSessions = sqliteTable('chat_sessions', {
   guardianReview: integer('guardian_review', { mode: 'boolean' }).notNull().default(true),
   routerId: text('router_id'),
   routedToAgentId: text('routed_to_agent_id'),
+  compactedSummary: text('compacted_summary'),
+  compactedAtMessageId: text('compacted_at_message_id'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
@@ -346,4 +348,42 @@ export const harnessProviderLogins = sqliteTable('harness_provider_logins', {
   lastCheckedAt: text('last_checked_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
+});
+
+export const skillSources = sqliteTable('skill_sources', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  kind: text('kind').notNull(),
+  repoUrl: text('repo_url'),
+  branch: text('branch'),
+  encryptedToken: text('encrypted_token'),
+  pinnedCommit: text('pinned_commit'),
+  latestCommit: text('latest_commit'),
+  lastCheckedAt: text('last_checked_at'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const skills = sqliteTable('skills', {
+  id: text('id').primaryKey(),
+  sourceId: text('source_id')
+    .notNull()
+    .references(() => skillSources.id),
+  slug: text('slug').notNull(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  content: text('content').notNull(),
+  sourcePath: text('source_path'),
+  minContextTier: text('min_context_tier').notNull().default('standard'),
+  pinnedCommit: text('pinned_commit'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const skillAssignments = sqliteTable('skill_assignments', {
+  id: text('id').primaryKey(),
+  ownerType: text('owner_type').notNull(),
+  ownerId: text('owner_id').notNull(),
+  skillId: text('skill_id').notNull(),
+  createdAt: text('created_at').notNull(),
 });

@@ -1,8 +1,8 @@
 ---
 title: Skills Library and Unified Command Picker
-status: draft
+status: approved
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 issues: [16]
 created: 2026-12-11
 ---
@@ -105,15 +105,15 @@ Erneste's Identity Layer already supports injecting `.skills/` into a sandbox, b
 ---
 
 ## Acceptance Criteria
-- [ ] Import a skill manually via `SKILL.md` and import a read-only Git repo (e.g., `ai-infra`) pinned to a specific commit SHA.
-- [ ] When upstream advances, Erneste flags the update and displays a diff without auto-updating until approved.
-- [ ] Typing `/` surfaces `/compact` and typing `$` surfaces only skills assigned to the current session's Agent/Bot in the same popover.
-- [ ] Invoking `$skill` loads its instructions without granting extra tools or bypassing `ask` approvals.
-- [ ] Running `/compact` compacts working context while preserving the full visible transcript.
+- [x] Import a skill manually via `SKILL.md` and import a read-only Git repo (e.g., `ai-infra`) pinned to a specific commit SHA.
+- [x] When upstream advances, Erneste flags the update and displays a diff without auto-updating until approved.
+- [x] Typing `/` surfaces `/compact` and typing `$` surfaces only skills assigned to the current session's Agent/Bot in the same popover.
+- [x] Invoking `$skill` loads its instructions without granting extra tools or bypassing `ask` approvals.
+- [x] Running `/compact` compacts working context while preserving the full visible transcript.
 
 ---
 
 ## Progress
-- [ ] Slice 1: Schema, Manual Import & Git Pinned Source Service
-- [ ] Slice 2: Identity Layer Integration & `/compact` Endpoint
-- [ ] Slice 3: Web UI (Skills Library & Unified Composer Popover)
+- [x] Slice 1: Schema, Manual Import & Git Pinned Source Service
+- [x] Slice 2: Identity Layer Integration & `/compact` Endpoint
+- [x] Slice 3: Web UI (Skills Library & Unified Composer Popover)

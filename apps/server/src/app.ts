@@ -443,6 +443,128 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       return c.json({ deleted: true });
     })
 
+    // Skills, Skill Sources & Assignments
+    .get('/api/skill-sources', (c) => {
+      return c.json(runtime.skillsService.listSources());
+    })
+
+    .post(
+      '/api/skill-sources',
+      rpcInput<{ json: { name: string; repoUrl: string; branch?: string | null; token?: string | null } }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const name = String(body.name ?? '').trim();
+        const repoUrl = String(body.repoUrl ?? '').trim();
+        if (!name || !repoUrl) {
+          return c.json({ error: 'name and repoUrl are required' }, 400);
+        }
+        try {
+          const result = await runtime.skillsService.createGitSource({
+            name,
+            repoUrl,
+            branch: body.branch !== undefined && body.branch !== null ? String(body.branch) : null,
+            token: body.token !== undefined && body.token !== null ? String(body.token) : null,
+          });
+          return c.json(result, 201);
+        } catch (err) {
+          return c.json({ error: err instanceof Error ? err.message : 'Failed to create skill source' }, 400);
+        }
+      },
+    )
+
+    .delete('/api/skill-sources/:id', (c) => {
+      runtime.skillsService.deleteSource(c.req.param('id'));
+      return c.json({ ok: true });
+    })
+
+    .post('/api/skill-sources/:id/check-updates', async (c) => {
+      try {
+        const result = await runtime.skillsService.checkSourceUpdates(c.req.param('id'));
+        return c.json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Failed to check updates';
+        const status = message.includes('not found') ? 404 : 400;
+        return c.json({ error: message }, status);
+      }
+    })
+
+    .post('/api/skill-sources/:id/apply-update', async (c) => {
+      try {
+        const result = await runtime.skillsService.applySourceUpdate(c.req.param('id'));
+        return c.json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Failed to apply update';
+        const status = message.includes('not found') ? 404 : 400;
+        return c.json({ error: message }, status);
+      }
+    })
+
+    .get('/api/skills', (c) => {
+      return c.json(runtime.skillsService.listSkills());
+    })
+
+    .post(
+      '/api/skills/manual',
+      rpcInput<{
+        json: {
+          name?: string;
+          slug?: string;
+          description?: string;
+          content: string;
+          minContextTier?: ContextTier;
+        };
+      }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const content = String(body.content ?? '');
+        if (!content.trim()) {
+          return c.json({ error: 'content is required' }, 400);
+        }
+        if (body.minContextTier !== undefined && !validTier(body.minContextTier)) {
+          return c.json({ error: 'Invalid minContextTier' }, 400);
+        }
+        const skill = runtime.skillsService.importManualSkill({
+          name: body.name !== undefined ? String(body.name) : undefined,
+          slug: body.slug !== undefined ? String(body.slug) : undefined,
+          description: body.description !== undefined ? String(body.description) : undefined,
+          content,
+          minContextTier: body.minContextTier as ContextTier | undefined,
+        });
+        return c.json(skill, 201);
+      },
+    )
+
+    .delete('/api/skills/:id', (c) => {
+      runtime.skillsService.deleteSkill(c.req.param('id'));
+      return c.json({ ok: true });
+    })
+
+    .get('/api/agents/:id/skills', (c) => {
+      return c.json(runtime.skillsService.getAssignedSkills('agent', c.req.param('id')));
+    })
+
+    .put('/api/agents/:id/skills', rpcInput<{ json: { skillIds: string[] } }>(), async (c) => {
+      const body = await c.req.json();
+      if (!Array.isArray(body.skillIds)) {
+        return c.json({ error: 'skillIds must be an array' }, 400);
+      }
+      const skillIds = body.skillIds.map((id: unknown) => String(id)).filter(Boolean);
+      return c.json(runtime.skillsService.setAssignedSkills('agent', c.req.param('id'), skillIds));
+    })
+
+    .get('/api/bots/:id/skills', (c) => {
+      return c.json(runtime.skillsService.getAssignedSkills('bot', c.req.param('id')));
+    })
+
+    .put('/api/bots/:id/skills', rpcInput<{ json: { skillIds: string[] } }>(), async (c) => {
+      const body = await c.req.json();
+      if (!Array.isArray(body.skillIds)) {
+        return c.json({ error: 'skillIds must be an array' }, 400);
+      }
+      const skillIds = body.skillIds.map((id: unknown) => String(id)).filter(Boolean);
+      return c.json(runtime.skillsService.setAssignedSkills('bot', c.req.param('id'), skillIds));
+    })
+
     // Sessions & Handoff
     .get('/api/sessions', (c) => {
       const parseMultiParam = (key: string): string[] => {
@@ -731,7 +853,60 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       );
     })
 
-    .post('/api/sessions/:id/messages', rpcInput<{ json: { content: string } }>(), async (c) => {
+    .post('/api/sessions/:id/compact', (c) => {
+      const id = c.req.param('id');
+      const session = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
+      if (!session) return c.json({ error: 'Session not found' }, 404);
+
+      const history = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
+      const priorCheckpointIdx = session.compactedAtMessageId
+        ? history.findIndex((m) => m.id === session.compactedAtMessageId)
+        : -1;
+      const messagesToCompact = (
+        priorCheckpointIdx >= 0 ? history.slice(priorCheckpointIdx + 1) : history
+      )
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .map((m) => ({ role: m.role as 'user' | 'assistant' | 'system', content: m.content }));
+      if (session.compactedSummary) {
+        messagesToCompact.unshift({ role: 'system', content: session.compactedSummary });
+      }
+      const compactedSummary = compactSessionForHandoff(
+        messagesToCompact,
+        session.contextTier as ContextTier,
+      );
+
+      // Reset any active harness session so the next turn starts with a fresh working context
+      // while leaving all persisted messages in the database completely intact.
+      runtime.harnessSessions.delete(id);
+
+      const now = new Date().toISOString();
+      const markerMessage = {
+        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+        sessionId: id,
+        role: 'system',
+        content: 'Working context compacted (visible transcript preserved).',
+        createdAt: now,
+      };
+      db.insert(schema.messages).values(markerMessage).run();
+      db.update(schema.chatSessions)
+        .set({
+          compactedSummary,
+          compactedAtMessageId: markerMessage.id,
+          updatedAt: now,
+        })
+        .where(eq(schema.chatSessions.id, id))
+        .run();
+      broadcast('session:compacted', { sessionId: id, markerMessage });
+
+      return c.json({
+        ok: true,
+        supported: true,
+        message: 'Working context compacted.',
+        markerMessage,
+      });
+    })
+
+    .post('/api/sessions/:id/messages', rpcInput<{ json: { content: string; invokedSkillIds?: string[] } }>(), async (c) => {
       const id = c.req.param('id');
       const session = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
       if (!session) return c.json({ error: 'Session not found' }, 404);
@@ -739,6 +914,21 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const body = await c.req.json();
       const content = String(body.content ?? '').trim();
       if (!content) return c.json({ error: 'content is required' }, 400);
+
+      const invokedSkillIds: string[] = Array.isArray(body.invokedSkillIds)
+        ? body.invokedSkillIds.map((x: unknown) => String(x)).filter(Boolean)
+        : [];
+      let invokedSkills: ReturnType<typeof runtime.skillsService.getAssignedSkills> = [];
+      if (invokedSkillIds.length > 0) {
+        const assignedForAgent = runtime.skillsService.getAssignedSkills('agent', session.agentProfileId);
+        const assignedById = new Map(assignedForAgent.map((s) => [s.id, s]));
+        for (const skillId of invokedSkillIds) {
+          if (!assignedById.has(skillId)) {
+            return c.json({ error: 'One or more invoked skills are not assigned to this agent' }, 403);
+          }
+        }
+        invokedSkills = invokedSkillIds.map((skillId) => assignedById.get(skillId)!);
+      }
 
       const now = new Date().toISOString();
       const userMsg = {
@@ -935,11 +1125,17 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             }
           }
 
+          const assignedSkills = runtime.skillsService.getAssignedSkills('agent', currentSession.agentProfileId);
           const effectiveIdentity = {
             agentId: currentSession.agentProfileId,
             root: runtime.agentWorkspaceRoot,
             tier: currentSession.contextTier as ContextTier,
             instructions: currentProfile?.instructions ?? '',
+            skills: assignedSkills.map((s) => ({
+              name: s.slug,
+              content: s.content,
+              tier: s.minContextTier,
+            })),
           };
           const adapter = runtime.adapters.get(currentSession.harness as Harness);
           if (!adapter) throw new Error('Unknown harness');
@@ -1035,18 +1231,31 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                 `Available tools (via Erneste MCP — use \`search_tools\` with a specific tool name to inspect its schema, then \`execute\` to run it):\n\`\`\`json\n${JSON.stringify(byProvider, null, 2)}\n\`\`\``;
             }
           }
-          const preamble = starting || handoff ? buildTurnOnePreamble(identity) : '';
-          const priorTurns = starting && !handoff
-            ? history
-                .slice(0, -1)
-                .filter((m) => m.role === 'user' || m.role === 'assistant')
-                .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
-                .join('\n\n')
-            : '';
+          const preamble = starting || handoff ? buildTurnOnePreamble(effectiveIdentity) : '';
+          const compactedContextBlock =
+            starting && !handoff && currentSession.compactedSummary
+              ? `<compacted-context>\n${currentSession.compactedSummary}\n</compacted-context>`
+              : '';
+          const historySliceForReplay = (() => {
+            if (!starting || handoff) return [];
+            const beforeCurrent = history.slice(0, -1);
+            if (!currentSession.compactedSummary) return beforeCurrent;
+            const checkpointIdx = currentSession.compactedAtMessageId
+              ? beforeCurrent.findIndex((m) => m.id === currentSession.compactedAtMessageId)
+              : -1;
+            return checkpointIdx >= 0 ? beforeCurrent.slice(checkpointIdx + 1) : [];
+          })();
+          const priorTurns = historySliceForReplay
+            .filter((m) => m.role === 'user' || m.role === 'assistant')
+            .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
+            .join('\n\n');
           const historyBlock = priorTurns
             ? `<conversation-history>\n${priorTurns}\n</conversation-history>`
             : '';
-          const prompt = [preamble, availableToolsBlock, handoff?.content, historyBlock, content].filter(Boolean).join('\n\n');
+          const invokedSkillsBlock = invokedSkills
+            .map((s) => `<invoked-skill slug="${s.slug}">\n${s.content}\n</invoked-skill>`)
+            .join('\n\n');
+          const prompt = [preamble, availableToolsBlock, handoff?.content, compactedContextBlock, historyBlock, invokedSkillsBlock, content].filter(Boolean).join('\n\n');
           const harnessSession = active.id;
           const streamedToolCalls = new Map<string, Record<string, unknown>>();
           let activeThoughtKey: string | null = null;
