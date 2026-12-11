@@ -20,9 +20,66 @@ export interface Agent {
   metaCapabilities?: MetaCapability[];
   pinned: boolean;
 }
+export type AgentProfile = Agent;
+
+export type SessionStatus = 'active' | 'idle' | 'waiting_approval' | 'archived';
+
+export interface SessionFilterCriteria {
+  projectIds?: string[];
+  agentProfileIds?: string[];
+  statuses?: SessionStatus[];
+}
+
+export interface SessionFilterPreset {
+  id: string;
+  userId: string;
+  name: string;
+  criteria: SessionFilterCriteria;
+  isDefault: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  icon?: string | null;
+  color?: string | null;
+  pinned: boolean;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+  sessionCount?: number;
+  fileCount?: number;
+}
+
+export interface ResolvedProjectAgent extends AgentProfile {
+  isOverridden: boolean;
+  overriddenFields: string[];
+  removed?: boolean;
+}
+
+export interface LibraryFile {
+  path: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  updatedAt: string;
+  scope: 'project' | 'session';
+  ownerId: string;
+  projectId?: string | null;
+  sessionId?: string | null;
+  ownerName?: string;
+}
+
 export interface Session {
   id: string;
   agentProfileId: string;
+  projectId?: string | null;
+  archived?: boolean;
+  status?: SessionStatus;
   title: string;
   harness: string;
   model: string;
@@ -215,6 +272,216 @@ function readSuccess<R extends JsonResponse>(pending: Promise<R>) {
   return readJson<Awaited<ReturnType<Exclude<R, { ok: false }>['json']>>>(pending);
 }
 
+async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  return readJson<T>(fetch(url, { credentials: 'include', ...init, headers }));
+}
+
+export type ProjectCreateInput = {
+  name: string;
+  description?: string;
+  icon?: string | null;
+  color?: string | null;
+  pinned?: boolean;
+};
+
+export type ProjectUpdateInput = Partial<ProjectCreateInput> & {
+  archived?: boolean;
+};
+
+export type ProjectAgentOverrideInput = {
+  removed?: boolean;
+  overrides?: Partial<
+    Pick<
+      AgentProfile,
+      'name' | 'description' | 'defaultHarness' | 'defaultModel' | 'contextTier' | 'guardianReview' | 'instructions'
+    >
+  >;
+};
+
+export type SessionFilterCreateInput = {
+  name: string;
+  criteria: SessionFilterCriteria;
+  isDefault?: boolean;
+  sortOrder?: number;
+};
+
+export type SessionFilterUpdateInput = Partial<SessionFilterCreateInput>;
+
+export function listProjects() {
+  return requestJson<{ projects: Project[] }>('/api/projects');
+}
+
+export function createProject(data: ProjectCreateInput) {
+  return requestJson<{ project: Project }>('/api/projects', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export function getProject(id: string) {
+  return requestJson<{
+    project: Project;
+    agents?: ResolvedProjectAgent[];
+    sessions?: Session[];
+  }>(`/api/projects/${encodeURIComponent(id)}`);
+}
+
+export function updateProject(id: string, data: ProjectUpdateInput) {
+  return requestJson<{ project: Project }>(`/api/projects/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+  });
+}
+
+export function deleteProject(id: string) {
+  return requestJson<{ deleted: boolean; archivedSessions?: number }>(
+    `/api/projects/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function getProjectAgents(projectId: string) {
+  return requestJson<{ agents: ResolvedProjectAgent[]; removedAgents?: ResolvedProjectAgent[] }>(
+    `/api/projects/${encodeURIComponent(projectId)}/agents`,
+  );
+}
+
+export function upsertProjectAgentOverride(
+  projectId: string,
+  agentId: string,
+  data: ProjectAgentOverrideInput,
+) {
+  return requestJson<{ agent?: ResolvedProjectAgent; ok?: boolean }>(
+    `/api/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(agentId)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    },
+  );
+}
+
+export function resetProjectAgentOverride(projectId: string, agentId: string) {
+  return requestJson<{ reset?: boolean; ok?: boolean }>(
+    `/api/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(agentId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function listLibraryFiles(params?: { projectId?: string; q?: string }) {
+  const qs = new URLSearchParams();
+  if (params?.projectId) qs.set('projectId', params.projectId);
+  if (params?.q) qs.set('q', params.q);
+  const query = qs.toString();
+  return requestJson<{ files: LibraryFile[] }>(`/api/library/files${query ? `?${query}` : ''}`);
+}
+
+export function getLibraryFileContentUrl(
+  scope: 'project' | 'session',
+  ownerId: string,
+  path: string,
+  download = false,
+) {
+  const qs = new URLSearchParams({ scope, ownerId, path });
+  if (download) qs.set('download', '1');
+  return `/api/library/files/content?${qs.toString()}`;
+}
+
+export async function fetchLibraryFileText(
+  scope: 'project' | 'session',
+  ownerId: string,
+  path: string,
+): Promise<string> {
+  const res = await fetch(getLibraryFileContentUrl(scope, ownerId, path, false), {
+    credentials: 'include',
+  });
+  if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
+  return res.text();
+}
+
+export async function uploadLibraryFile(
+  scope: 'project' | 'session',
+  ownerId: string,
+  file: File,
+  path?: string,
+) {
+  const form = new FormData();
+  form.append('scope', scope);
+  form.append('ownerId', ownerId);
+  form.append('file', file);
+  if (path) form.append('path', path);
+  return requestJson<{ file: LibraryFile }>('/api/library/files/upload', {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export function deleteLibraryFile(scope: 'project' | 'session', ownerId: string, path: string) {
+  return requestJson<{ deleted: boolean }>('/api/library/files', {
+    method: 'DELETE',
+    body: JSON.stringify({ scope, ownerId, path }),
+  });
+}
+
+export async function listSessionFilters(): Promise<{ filters: SessionFilterPreset[] }> {
+  const res = await requestJson<{ presets?: SessionFilterPreset[]; filters?: SessionFilterPreset[] }>(
+    '/api/session-filters',
+  );
+  return { filters: res.presets ?? res.filters ?? [] };
+}
+
+export async function createSessionFilter(
+  data: SessionFilterCreateInput,
+): Promise<{ filter: SessionFilterPreset }> {
+  const res = await requestJson<{ preset?: SessionFilterPreset; filter?: SessionFilterPreset }>(
+    '/api/session-filters',
+    {
+      method: 'POST',
+      body: JSON.stringify(data),
+    },
+  );
+  const filter = res.preset ?? res.filter;
+  if (!filter) throw new Error('Invalid session filter response');
+  return { filter };
+}
+
+export async function updateSessionFilter(
+  id: string,
+  data: SessionFilterUpdateInput,
+): Promise<{ filter: SessionFilterPreset }> {
+  const res = await requestJson<{ preset?: SessionFilterPreset; filter?: SessionFilterPreset }>(
+    `/api/session-filters/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    },
+  );
+  const filter = res.preset ?? res.filter;
+  if (!filter) throw new Error('Invalid session filter response');
+  return { filter };
+}
+
+export function deleteSessionFilter(id: string) {
+  return requestJson<{ deleted: boolean }>(
+    `/api/session-filters/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function listSessions(filters?: SessionFilterCriteria) {
+  if (!filters) return readSuccess(rpc.api.sessions.$get());
+  const qs = new URLSearchParams();
+  for (const projectId of filters.projectIds ?? []) qs.append('projectId', projectId);
+  for (const agentProfileId of filters.agentProfileIds ?? []) qs.append('agentProfileId', agentProfileId);
+  for (const status of filters.statuses ?? []) qs.append('status', status);
+  const query = qs.toString();
+  if (!query) return readSuccess(rpc.api.sessions.$get());
+  return requestJson<{ sessions: Session[] }>(`/api/sessions?${query}`);
+}
+
 // Compatibility for callers that supply a path and RequestInit directly.
 export function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const { method = 'GET', headers: inputHeaders, ...init } = options;
@@ -319,9 +586,12 @@ export const ernesteApi = {
       })),
   },
   sessions: {
-    list: () => readSuccess(rpc.api.sessions.$get()),
-    create: (json: SessionInput & { agentProfileId?: string }) =>
-      readSuccess(rpc.api.sessions.$post({ json })),
+    list: listSessions,
+    create: (json: SessionInput & { agentProfileId?: string; projectId?: string | null }) =>
+      requestJson<{ session: Session }>('/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify(json),
+      }),
     get: (id: string, signal?: AbortSignal) =>
       readSuccess(rpc.api.sessions[':id'].$get({ param: idParam(id) }, { init: { signal } })),
     update: (id: string, json: SessionInput) =>
@@ -621,6 +891,31 @@ export const ernesteApi = {
       if (!response.ok)
         throw new Error(`MCP session close failed (${response.status})`);
     },
+  },
+  projects: {
+    list: listProjects,
+    create: createProject,
+    get: getProject,
+    update: updateProject,
+    delete: deleteProject,
+    agents: {
+      list: getProjectAgents,
+      upsertOverride: upsertProjectAgentOverride,
+      resetOverride: resetProjectAgentOverride,
+    },
+  },
+  library: {
+    listFiles: listLibraryFiles,
+    getContentUrl: getLibraryFileContentUrl,
+    fetchText: fetchLibraryFileText,
+    uploadFile: uploadLibraryFile,
+    deleteFile: deleteLibraryFile,
+  },
+  sessionFilters: {
+    list: listSessionFilters,
+    create: createSessionFilter,
+    update: updateSessionFilter,
+    delete: deleteSessionFilter,
   },
   events: subscribeToEvents,
 };
