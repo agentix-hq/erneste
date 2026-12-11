@@ -11,6 +11,9 @@ import {
   FolderOpen,
   FolderKanban,
   Filter,
+  Bell,
+  CalendarClock,
+  Bot as BotIcon,
 } from 'lucide-react';
 import { HatIcon } from './HatIcon';
 import { SessionActions } from './SessionActions';
@@ -25,6 +28,7 @@ import {
   type SessionFilterCriteria,
   type SessionFilterPreset,
 } from '../lib/api';
+import type { Bot } from './BotWorkspace';
 
 export const accountChangedEvent = 'erneste:account-changed';
 
@@ -74,17 +78,26 @@ export function selectSessionFilterPreset(
 
 export function Sidebar({
   agents,
+  bots = [],
+  activeBotId = '',
   projects = [],
   sessions,
   sessionStatuses,
   agentId,
   sessionId,
+  unreadNotifications = 0,
+  notificationsActive = false,
+  scheduledTasksActive = false,
   activeView = 'chat',
   activeProjectId = null,
   filterPresets = [],
   activePresetId = null,
   activeFilterCriteria = {},
   onAgent,
+  onBot,
+  onBotNew,
+  onNotifications,
+  onScheduledTasks,
   onProject,
   onAllProjects,
   onLibrary,
@@ -109,17 +122,26 @@ export function Sidebar({
   onClearFilter,
 }: {
   agents: Agent[];
+  bots?: Bot[];
+  activeBotId?: string;
   projects?: Project[];
   sessions: Session[];
   sessionStatuses?: Record<string, MarkerStatus>;
   agentId: string;
   sessionId: string;
+  unreadNotifications?: number;
+  notificationsActive?: boolean;
+  scheduledTasksActive?: boolean;
   activeView?: ActiveView;
   activeProjectId?: string | null;
   filterPresets?: SessionFilterPreset[];
   activePresetId?: string | null;
   activeFilterCriteria?: SessionFilterCriteria;
   onAgent: (id: string) => void;
+  onBot?: (id: string) => void;
+  onBotNew?: () => void;
+  onNotifications?: () => void;
+  onScheduledTasks?: () => void;
   onProject?: (id: string) => void;
   onAllProjects?: () => void;
   onLibrary?: () => void;
@@ -256,6 +278,27 @@ export function Sidebar({
             </>
           )}
         </button>
+        {onNotifications && (
+          <button
+            className={
+              'sideitem relative ' +
+              (notificationsActive ? 'active ' : '') +
+              (collapsed ? 'justify-center px-0!' : '')
+            }
+            aria-label="Notifications"
+            aria-current={notificationsActive ? 'page' : undefined}
+            title="Notifications"
+            onClick={onNotifications}
+          >
+            <Bell size={16} />
+            {!collapsed && <span className="flex-1 text-left">Notifications</span>}
+            {unreadNotifications > 0 && (
+              <span className="rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
+                {unreadNotifications > 99 ? '99+' : unreadNotifications}
+              </span>
+            )}
+          </button>
+        )}
         {onLibrary && (
           <button
             type="button"
@@ -272,6 +315,58 @@ export function Sidebar({
             <FolderOpen size={16} />
             {!collapsed && <span className="flex-1 text-left">Library</span>}
           </button>
+        )}
+        {onScheduledTasks && (
+          <button
+            className={
+              'sideitem ' +
+              (scheduledTasksActive ? 'active ' : '') +
+              (collapsed ? 'justify-center px-0!' : '')
+            }
+            aria-label="Scheduled Tasks"
+            aria-current={scheduledTasksActive ? 'page' : undefined}
+            title="Scheduled Tasks"
+            onClick={onScheduledTasks}
+          >
+            <CalendarClock size={16} />
+            {!collapsed && <span className="flex-1 text-left">Scheduled Tasks</span>}
+          </button>
+        )}
+        {onBot && (
+          <>
+            {collapsed ? (
+              <div className="my-1 h-px w-8 shrink-0 bg-[var(--border)]" role="separator" />
+            ) : (
+              <div className="label" title="Persistent Assistants">Bots</div>
+            )}
+            {bots.map((b) => (
+              <button
+                key={b.id}
+                className={
+                  'sideitem ' +
+                  (activeBotId === b.id ? 'active ' : '') +
+                  (collapsed ? 'justify-center px-0!' : '')
+                }
+                aria-current={activeBotId === b.id ? 'page' : undefined}
+                title={b.projectId ? `${b.name} (Project: ${b.projectId})` : b.name}
+                onClick={() => onBot(b.id)}
+              >
+                <BotIcon size={16} style={{ color: b.hatColor || 'var(--accent)' }} />
+                {!collapsed && (
+                  <span className="flex-1 truncate text-left">{b.name}</span>
+                )}
+              </button>
+            ))}
+            {onBotNew && (
+              <button
+                className={'sideitem muted' + (collapsed ? ' justify-center px-0!' : '')}
+                title="New bot"
+                onClick={onBotNew}
+              >
+                <Plus size={15} /> {!collapsed && 'New bot'}
+              </button>
+            )}
+          </>
         )}
         {collapsed ? (
           <div className="my-1 h-px w-8 shrink-0 bg-[var(--border)]" role="separator" />

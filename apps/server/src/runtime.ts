@@ -43,8 +43,9 @@ import {
   type CommandRunner,
   type Harness,
 } from '@erneste/sandbox';
-import type { ErnesteDb } from './db';
+import { createDb, type ErnesteDb } from './db';
 import * as schema from './db/schema';
+import { TaskScheduler } from './scheduler';
 import { createSkillsService } from './skills';
 
 interface RuntimeOptions {
@@ -528,6 +529,8 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   }
   syncConnectionsFromDb();
 
+  const scheduler = new TaskScheduler({ db, broadcast });
+
   return {
     skillsService,
     pluginHost,
@@ -536,6 +539,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     remoteMcpRegistry,
     webSearchRouter,
     gateway,
+    scheduler,
     setActiveProfileId(id: string | null) {
       activeMetaProfileId = id;
     },
@@ -550,8 +554,15 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     dockerManager,
     harnessAuth,
     egressProxy,
-    start: () => egressProxy.start(),
-    stop: () => egressProxy.stop(),
+    start: async () => {
+      await egressProxy.start();
+      await scheduler.recoverOnBoot();
+      scheduler.start();
+    },
+    stop: async () => {
+      scheduler.stop();
+      await egressProxy.stop();
+    },
     workspace: workspaceRoot,
     dataDir,
     workspaceManager,
