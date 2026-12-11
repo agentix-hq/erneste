@@ -6,7 +6,7 @@ export interface IdentityOptions {
   root: string;
   tier: ContextTier;
   instructions: string;
-  skills?: { name: string; content: string; tier?: "standard" | "full" }[];
+  skills?: { name: string; content: string; tier?: ContextTier }[];
   conciseHints?: string;
   detailedHints?: string;
   schemaDescriptions?: string;
@@ -34,11 +34,12 @@ export async function generateIdentityLayer(o: IdentityOptions) {
   for (const skill of o.skills ?? []) {
     if (!/^[a-zA-Z0-9_-]+$/.test(skill.name))
       throw new Error("Invalid skill name");
-    if (
-      o.tier === "compact" ||
-      (o.tier === "standard" && skill.tier === "full")
-    )
-      continue;
+    const skillTier: ContextTier = skill.tier ?? "standard";
+    const include =
+      o.tier === "full" ||
+      (o.tier === "standard" && (skillTier === "compact" || skillTier === "standard")) ||
+      (o.tier === "compact" && skillTier === "compact");
+    if (!include) continue;
     await writeFile(join(skills, `${skill.name}.md`), skill.content);
   }
   return workspace;

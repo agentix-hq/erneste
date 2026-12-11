@@ -15,6 +15,81 @@ export type VoiceOutputProvider =
   | { id: string; name: string; active: boolean; provider: 'openai'; baseUrl: string; model: string; voice?: string; hasKey?: boolean; apiKey?: string }
   | { id: string; name: string; active: boolean; provider: 'wyoming'; host: string; port: number; voice?: string };
 
+export type SttCompareTarget = { providerId: string; model?: string };
+
+export type SttCompareResult = {
+  providerId: string;
+  providerName: string;
+  provider: 'openai' | 'wyoming' | 'browser' | 'unknown';
+  model?: string;
+  isRemote: boolean;
+  transcript?: string;
+  latencyMs: number;
+  error?: string;
+};
+
+function extractHostname(hostOrUrl: string): string {
+  const trimmed = hostOrUrl.trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('://')) {
+    try {
+      return new URL(trimmed).hostname.toLowerCase();
+    } catch {
+      return trimmed.toLowerCase();
+    }
+  }
+  if (trimmed.startsWith('[')) {
+    const end = trimmed.indexOf(']');
+    if (end !== -1) return trimmed.slice(1, end).toLowerCase();
+  }
+  const colonCount = (trimmed.match(/:/g) ?? []).length;
+  if (colonCount === 1) {
+    return trimmed.slice(0, trimmed.indexOf(':')).toLowerCase();
+  }
+  return trimmed.toLowerCase();
+}
+
+export function isRemoteHost(hostOrUrl: string): boolean {
+  const raw = extractHostname(hostOrUrl).replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!raw) return false;
+  if (raw === 'localhost' || raw === '127.0.0.1' || raw === '::1' || raw === '0.0.0.0') {
+    return false;
+  }
+  if (
+    raw.endsWith('.local') ||
+    raw.endsWith('.lan') ||
+    raw.endsWith('.home') ||
+    raw.endsWith('.internal')
+  ) {
+    return false;
+  }
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(raw);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (a === 10 || a === 127) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && b === 168) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+    return true;
+  }
+  if (raw.includes(':')) {
+    // IPv6: loopback (::1 already handled), ULA (fc00::/7 -> fc* / fd*), link-local (fe80::/10)
+    if (raw.startsWith('fc') || raw.startsWith('fd') || raw.startsWith('fe80:')) return false;
+    return true;
+  }
+  // Single-label hostnames (e.g. Docker Compose service names like "wyoming-whisper")
+  if (!raw.includes('.')) return false;
+  return true;
+}
+
+export function isRemoteInputProvider(provider: VoiceInputProvider): boolean {
+  if (provider.provider === 'browser') return false;
+  if (provider.provider === 'openai') return isRemoteHost(provider.baseUrl);
+  return isRemoteHost(provider.host);
+}
+
 export async function voiceRequest<T>(operation: string, init?: RequestInit): Promise<T> {
   const response = await fetch('/api/voice/' + operation, {
     ...init, credentials: 'same-origin', headers: { 'X-Erneste-Voice': '1', ...init?.headers },
@@ -57,7 +132,7 @@ function getSpeechRecognitionCtor(): (new () => BrowserSpeechRecognition) | unde
 
 export const speechRecognitionSupported = Boolean(getSpeechRecognitionCtor());
 
-async function toWav(recording: Blob) {
+export async function toWav(recording: Blob): Promise<Blob> {
   // Offline decoding resamples to 16 kHz. Rendering into one channel applies the browser's downmix.
   const decoder = new OfflineAudioContext(1, 1, 16000);
   const decoded = await decoder.decodeAudioData(await recording.arrayBuffer());

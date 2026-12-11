@@ -1,0 +1,605 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Mic, Play, Square, Trash2, Upload } from 'lucide-react';
+import { Badge } from './ui/badge';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import {
+  isRemoteInputProvider,
+  speechSupported,
+  toWav,
+  type SttCompareResult,
+  type SttCompareTarget,
+  type VoiceInputProvider,
+} from '../lib/voice';
+
+export type VoicePlaygroundProps = {
+  inputProviders: VoiceInputProvider[];
+  voices: SpeechSynthesisVoice[];
+  canConfigureStt?: boolean;
+  initialResults?: SttCompareResult[];
+  initialSelectedIds?: string[];
+  initialTab?: 'stt' | 'tts';
+};
+
+type AudioClip = {
+  blob: Blob;
+  label: string;
+  sizeBytes: number;
+};
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function VoicePlayground({
+  inputProviders,
+  voices,
+  canConfigureStt = true,
+  initialResults = [],
+  initialSelectedIds,
+  initialTab,
+}: VoicePlaygroundProps) {
+  const defaultTab = initialTab ?? (canConfigureStt ? 'stt' : 'tts');
+  const [tab, setTab] = useState<'stt' | 'tts'>(defaultTab);
+  const userPickedTabRef = useRef(Boolean(initialTab));
+
+  useEffect(() => {
+    if (!canConfigureStt && tab === 'stt') {
+      setTab('tts');
+    } else if (canConfigureStt && !userPickedTabRef.current && tab === 'tts') {
+      setTab('stt');
+    }
+  }, [canConfigureStt, tab]);
+
+  const effectiveTab: 'stt' | 'tts' = !canConfigureStt ? 'tts' : tab;
+
+  // Server-side STT providers only (openai + wyoming)
+  const serverSttProviders = useMemo(
+    () => inputProviders.filter((p) => p.provider === 'openai' || p.provider === 'wyoming'),
+    [inputProviders],
+  );
+
+  // STT state
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => initialSelectedIds ?? []);
+  const [modelOverrides, setModelOverrides] = useState<Record<string, string>>({});
+  const [clip, setClip] = useState<AudioClip | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [sttError, setSttError] = useState('');
+  const [comparing, setComparing] = useState(false);
+  const [results, setResults] = useState<SttCompareResult[]>(initialResults);
+
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // TTS state
+  const [sampleText, setSampleText] = useState(
+    'The quick brown fox jumps over the lazy dog.',
+  );
+  const [selectedVoiceUris, setSelectedVoiceUris] = useState<string[]>([]);
+  const [playingVoiceUri, setPlayingVoiceUri] = useState<string | null>(null);
+  const [ttsError, setTtsError] = useState('');
+  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+
+  useEffect(() => {
+    const onSpeechStart = () => {
+      utteranceRef.current = null;
+      setPlayingVoiceUri(null);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('erneste:speech-start', onSpeechStart);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('erneste:speech-start', onSpeechStart);
+      }
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        try {
+          recorderRef.current.onstop = null;
+          recorderRef.current.onerror = null;
+          recorderRef.current.stop();
+        } catch {}
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      if (utteranceRef.current && typeof speechSynthesis !== 'undefined') {
+        speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const selectedProviders = useMemo(
+    () => serverSttProviders.filter((p) => selectedIds.includes(p.id)),
+    [serverSttProviders, selectedIds],
+  );
+
+  const remoteSelectedProviders = useMemo(
+    () => selectedProviders.filter((p) => isRemoteInputProvider(p)),
+    [selectedProviders],
+  );
+
+  const selectedVoices = useMemo(
+    () => voices.filter((v) => selectedVoiceUris.includes(v.voiceURI)),
+    [voices, selectedVoiceUris],
+  );
+
+  const remoteVoices = useMemo(
+    () => voices.filter((v) => v.localService === false),
+    [voices],
+  );
+
+  const remoteSelectedVoices = useMemo(
+    () => selectedVoices.filter((v) => v.localService === false),
+    [selectedVoices],
+  );
+
+  function toggleProvider(id: string) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  }
+
+  function toggleVoice(uri: string) {
+    setSelectedVoiceUris((prev) =>
+      prev.includes(uri) ? prev.filter((item) => item !== uri) : [...prev, uri],
+    );
+  }
+
+  async function toggleRecording() {
+    if (recording && recorderRef.current) {
+      recorderRef.current.stop();
+      return;
+    }
+    setSttError('');
+    if (
+      typeof window === 'undefined' ||
+      !window.isSecureContext ||
+      typeof navigator.mediaDevices?.getUserMedia !== 'function' ||
+      typeof MediaRecorder === 'undefined' ||
+      typeof OfflineAudioContext === 'undefined'
+    ) {
+      setSttError('Microphone recording requires a supported browser and a secure connection.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const recorder = new MediaRecorder(stream);
+      recorderRef.current = recorder;
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onerror = () => {
+        setSttError('Microphone recording failed.');
+        setRecording(false);
+        stream.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        recorderRef.current = null;
+      };
+      recorder.onstop = async () => {
+        setRecording(false);
+        stream.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        recorderRef.current = null;
+        try {
+          const raw = new Blob(chunks, { type: recorder.mimeType });
+          const wav = await toWav(raw);
+          setClip({ blob: wav, label: 'Recorded clip', sizeBytes: wav.size });
+        } catch (err) {
+          setSttError(
+            err instanceof Error ? err.message : 'Failed to encode recording to WAV.',
+          );
+        }
+      };
+      recorder.start();
+      setRecording(true);
+    } catch (err) {
+      setSttError(
+        err instanceof DOMException && err.name === 'NotAllowedError'
+          ? 'Microphone permission was denied.'
+          : err instanceof Error
+            ? err.message
+            : 'Could not start recording.',
+      );
+    }
+  }
+
+  async function handleFileUpload(file: File | undefined) {
+    if (!file) return;
+    setSttError('');
+    try {
+      const wav = await toWav(file);
+      setClip({ blob: wav, label: file.name, sizeBytes: wav.size });
+    } catch (err) {
+      setSttError(
+        err instanceof Error ? err.message : 'Could not decode the uploaded audio file.',
+      );
+    }
+  }
+
+  async function runSttCompare() {
+    if (!clip || selectedProviders.length === 0) return;
+    setComparing(true);
+    setSttError('');
+    try {
+      const targets: SttCompareTarget[] = selectedProviders.map((p) => {
+        const override = modelOverrides[p.id]?.trim();
+        return override ? { providerId: p.id, model: override } : { providerId: p.id };
+      });
+      const formData = new FormData();
+      formData.append('file', clip.blob, 'clip.wav');
+      formData.append('targets', JSON.stringify(targets));
+
+      const response = await fetch('/api/voice/playground/stt-compare', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'X-Erneste-Voice': '1' },
+        body: formData,
+      });
+      const data = (await response.json()) as {
+        results?: SttCompareResult[];
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(data.error || 'STT comparison failed.');
+      }
+      setResults(data.results ?? []);
+    } catch (err) {
+      setSttError(err instanceof Error ? err.message : 'STT comparison failed.');
+    } finally {
+      setComparing(false);
+    }
+  }
+
+  function stopTts() {
+    if (typeof speechSynthesis !== 'undefined') {
+      speechSynthesis.cancel();
+    }
+    utteranceRef.current = null;
+    setPlayingVoiceUri(null);
+  }
+
+  function playVoice(voice: SpeechSynthesisVoice) {
+    if (!speechSupported) {
+      setTtsError('Speech playback is unavailable in this browser.');
+      return;
+    }
+    const text = sampleText.trim();
+    if (!text) {
+      setTtsError('Enter sample text to preview.');
+      return;
+    }
+    setTtsError('');
+    speechSynthesis.cancel();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('erneste:speech-start'));
+    }
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.voice = voice;
+    utterance.lang = voice.lang;
+    utterance.onend = () => {
+      if (utteranceRef.current === utterance) {
+        utteranceRef.current = null;
+        setPlayingVoiceUri(null);
+      }
+    };
+    utterance.onerror = () => {
+      if (utteranceRef.current === utterance) {
+        utteranceRef.current = null;
+        setPlayingVoiceUri(null);
+        setTtsError(`Playback failed for ${voice.name}.`);
+      }
+    };
+    utteranceRef.current = utterance;
+    setPlayingVoiceUri(voice.voiceURI);
+    speechSynthesis.speak(utterance);
+  }
+
+  return (
+    <section className="space-y-3 border-t border-[var(--border)] pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3>Voice playground</h3>
+          <p className="text-xs text-[var(--muted-foreground)]">
+            Playground runs never change your active default voice settings.
+          </p>
+        </div>
+        <div className="flex items-center gap-1" role="tablist" aria-label="Voice playground mode">
+          {canConfigureStt && (
+            <Button
+              type="button"
+              role="tab"
+              aria-selected={effectiveTab === 'stt'}
+              variant={effectiveTab === 'stt' ? 'default' : 'outline'}
+              size="sm"
+              onClick={() => {
+                userPickedTabRef.current = true;
+                setTab('stt');
+              }}
+            >
+              STT Compare
+            </Button>
+          )}
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === 'tts'}
+            variant={effectiveTab === 'tts' ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => {
+              userPickedTabRef.current = true;
+              setTab('tts');
+            }}
+          >
+            TTS Compare
+          </Button>
+        </div>
+      </div>
+
+      {effectiveTab === 'stt' && canConfigureStt && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant={recording ? 'destructive' : 'outline'}
+              size="sm"
+              onClick={() => void toggleRecording()}
+              disabled={comparing}
+            >
+              {recording ? <Square size={14} /> : <Mic size={14} />}
+              {recording ? 'Stop recording' : 'Record clip'}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={comparing || recording}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload size={14} />
+              Upload audio
+            </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="audio/*"
+              className="hidden"
+              onChange={(e) => {
+                void handleFileUpload(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+            {clip && (
+              <div className="flex items-center gap-2 text-xs text-[var(--muted-foreground)]">
+                <span>
+                  Ready: {clip.label} ({formatBytes(clip.sizeBytes)})
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setClip(null)}
+                  aria-label="Clear audio clip"
+                >
+                  <Trash2 size={14} />
+                  Clear
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {serverSttProviders.length === 0 ? (
+            <p className="text-sm text-[var(--muted-foreground)]">
+              Add an OpenAI-compatible or Wyoming voice input provider above to compare STT
+              targets.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {serverSttProviders.map((provider) => {
+                const checked = selectedIds.includes(provider.id);
+                const remote = isRemoteInputProvider(provider);
+                const defaultModel = provider.model ?? '';
+                return (
+                  <div
+                    key={provider.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border)] p-2.5"
+                  >
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleProvider(provider.id)}
+                      />
+                      <span>{provider.name}</span>
+                      <Badge
+                        className={
+                          remote
+                            ? 'border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] text-amber-400'
+                            : 'border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[10px] text-emerald-400'
+                        }
+                      >
+                        {remote ? 'Remote' : 'Local'}
+                      </Badge>
+                    </label>
+                    {checked && (
+                      <div className="flex items-center gap-2">
+                        <label className="text-xs text-[var(--muted-foreground)]">
+                          Model
+                          <Input
+                            className="ml-2 inline-block h-7 w-44 text-xs"
+                            value={modelOverrides[provider.id] ?? defaultModel}
+                            placeholder={defaultModel || 'Default model'}
+                            onChange={(e) =>
+                              setModelOverrides((prev) => ({
+                                ...prev,
+                                [provider.id]: e.target.value,
+                              }))
+                            }
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {remoteSelectedProviders.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+            >
+              <strong>Remote Provider Notice:</strong> Audio will be sent to a remote host for{' '}
+              {remoteSelectedProviders.map((p) => p.name).join(', ')}.
+            </div>
+          )}
+
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={!clip || selectedProviders.length === 0 || comparing || recording}
+              onClick={() => void runSttCompare()}
+            >
+              {comparing ? 'Comparing…' : 'Compare'}
+            </Button>
+            {sttError && (
+              <p role="status" className="text-xs text-red-400">
+                {sttError}
+              </p>
+            )}
+          </div>
+
+          {results.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {results.map((r, idx) => (
+                <div
+                  key={`${r.providerId}-${r.model ?? ''}-${idx}`}
+                  className="space-y-1.5 rounded-md border border-[var(--border)] p-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-sm font-medium">{r.providerName}</span>
+                      <Badge
+                        className={
+                          r.isRemote
+                            ? 'shrink-0 border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] text-amber-400'
+                            : 'shrink-0 border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[10px] text-emerald-400'
+                        }
+                      >
+                        {r.isRemote ? 'Remote' : 'Local'}
+                      </Badge>
+                    </div>
+                    <span className="shrink-0 text-xs text-[var(--muted-foreground)]">
+                      {r.latencyMs} ms
+                    </span>
+                  </div>
+                  {r.model && (
+                    <div className="text-xs text-[var(--muted-foreground)]">Model: {r.model}</div>
+                  )}
+                  {r.error ? (
+                    <p className="text-xs text-red-400">{r.error}</p>
+                  ) : (
+                    <p className="text-sm whitespace-pre-wrap">
+                      {r.transcript || '(empty transcript)'}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {effectiveTab === 'tts' && (
+        <div className="space-y-4">
+          <label className="block space-y-1">
+            <span className="text-xs text-[var(--muted-foreground)]">Sample text</span>
+            <textarea
+              className="w-full rounded-md border border-[var(--border)] bg-transparent p-2 text-sm"
+              rows={3}
+              value={sampleText}
+              onChange={(e) => setSampleText(e.target.value)}
+            />
+          </label>
+
+          {(remoteSelectedVoices.length > 0 || remoteVoices.length > 0) && (
+            <div
+              role="alert"
+              className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+            >
+              <strong>Remote Provider Notice:</strong>{' '}
+              {remoteSelectedVoices.length > 0
+                ? `Sample text will be sent to a remote speech service for ${remoteSelectedVoices.map((v) => v.name).join(', ')}.`
+                : 'Playing voices marked Remote will send sample text to a remote speech service.'}
+            </div>
+          )}
+
+          {ttsError && (
+            <p role="status" className="text-xs text-red-400">
+              {ttsError}
+            </p>
+          )}
+
+          {voices.length === 0 ? (
+            <p className="text-sm text-[var(--muted-foreground)]">
+              No browser speech synthesis voices available.
+            </p>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {voices.map((voice) => {
+                const isPlaying = playingVoiceUri === voice.voiceURI;
+                const isRemote = voice.localService === false;
+                const checked = selectedVoiceUris.includes(voice.voiceURI);
+                return (
+                  <div
+                    key={voice.voiceURI}
+                    className="flex items-center justify-between gap-2 rounded-md border border-[var(--border)] p-2.5"
+                  >
+                    <label className="flex min-w-0 items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleVoice(voice.voiceURI)}
+                      />
+                      <span className="min-w-0">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate">{voice.name}</span>
+                          <Badge
+                            className={
+                              isRemote
+                                ? 'shrink-0 border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] text-amber-400'
+                                : 'shrink-0 border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[10px] text-emerald-400'
+                            }
+                          >
+                            {isRemote ? 'Remote' : 'Local'}
+                          </Badge>
+                        </span>
+                        <small className="block truncate text-xs text-[var(--muted-foreground)]">
+                          {voice.lang}
+                        </small>
+                      </span>
+                    </label>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => (isPlaying ? stopTts() : playVoice(voice))}
+                      aria-label={isPlaying ? `Stop ${voice.name}` : `Play ${voice.name}`}
+                    >
+                      {isPlaying ? <Square size={14} /> : <Play size={14} />}
+                      {isPlaying ? 'Stop' : 'Play'}
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

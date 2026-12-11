@@ -2,22 +2,27 @@ import { voiceRoutes } from './voice';
 import { createScheduledTasksRoutes } from './routes/scheduled-tasks';
 import { createBotsRoutes } from './routes/bots';
 import { createNotificationsRoutes } from './routes/notifications';
+import { registerProviderLoginRoutes } from './provider-logins';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { serveStatic } from 'hono/bun';
 import { createMiddleware } from 'hono/factory';
 import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { compactSessionForHandoff } from '@erneste/acp-bridge';
-import { handleMcpHttpRequest, type ApprovalChoice } from '@erneste/mcp-gateway';
+import { handleMcpHttpRequest, HOST_PROCESS_WARNING, verifyPluginArtifact, type ApprovalChoice, type PluginManifest } from '@erneste/mcp-gateway';
 import { buildTurnOnePreamble, generateIdentityLayer, startInteractiveLogin, type ContextTier, type Harness, type HarnessLoginSession } from '@erneste/sandbox';
 import { createRuntime, type ErnesteRuntime } from './runtime';
 import { createAuth, createAuthHandler } from './auth';
 import { createDb, type ErnesteDb } from './db';
 import * as schema from './db/schema';
+import { createProjectRoutes } from './routes/projects';
+import { createLibraryRoutes } from './routes/library';
+import { createSessionFilterRoutes } from './routes/session-filters';
+import { resolveProjectAgent } from './project-agents';
 
 function hashToken(raw: string): string {
   return createHash('sha256').update(raw).digest('hex');
@@ -32,7 +37,27 @@ const validTier = (value: unknown): value is ContextTier =>
 const rpcInput = <Input extends { json?: object; query?: object }>() =>
   createMiddleware<{}, string, { in: Input }>(async (_c, next) => next());
 
-import { MetaCapabilitySchema, type MetaCapability } from '@erneste/shared';
+import {
+  AgentModelOverrideSchema,
+  MetaCapabilitySchema,
+  ProviderWarmupConfigSchema,
+  RouterLocalityPolicySchema,
+  resolveEffectiveExecutionModel,
+  resolveEffectiveRouterModel,
+  type ConfiguredProviderInfo,
+  type MetaCapability,
+  type ProviderWarmupConfig,
+  type RouterPresetConfig,
+  type SessionStatus,
+} from '@erneste/shared';
+import { modelPreloadManager } from './model-preload';
+import {
+  executeTestPipelineRun,
+  getTestPipelineRun,
+  listTestPipelineRuns,
+  rerunTestPipeline,
+  validateTestPipelineSuite,
+} from './test-pipelines';
 import {
   buildAuthorizationUrl,
   decryptSecret,
@@ -82,18 +107,80 @@ function parseMetaCapabilities(raw: string | null | undefined): MetaCapability[]
 function serializeAgent(row: typeof schema.agentProfiles.$inferSelect) {
   return { ...row, metaCapabilities: parseMetaCapabilities(row.metaCapabilitiesJson) };
 }
+
+function parseWarmupConfig(raw: string | null | undefined): ProviderWarmupConfig {
+  try {
+    const parsed = JSON.parse(raw || '{}');
+    const checked = ProviderWarmupConfigSchema.safeParse(parsed);
+    if (checked.success) return checked.data;
+  } catch {}
+  return { enabled: false, driver: 'none' };
+}
+
+function loadConfiguredProviders(db: ErnesteDb): ConfiguredProviderInfo[] {
+  return db
+    .select()
+    .from(schema.directApiProviders)
+    .all()
+    .map((p) => {
+      let models: string[] = [];
+      try {
+        const parsed = JSON.parse(p.modelsJson || '[]');
+        if (Array.isArray(parsed)) models = parsed.map(String);
+      } catch {}
+      return {
+        id: p.id,
+        kind: p.kind === 'jev' ? 'jev' : 'openai',
+        name: p.name,
+        baseUrl: p.baseUrl,
+        enabled: p.enabled,
+        models,
+        warmupConfig: p.kind === 'openai' ? parseWarmupConfig(p.warmupConfigJson) : { enabled: false, driver: 'none' },
+      };
+    });
+}
+
+function serializeRouterPreset(row: typeof schema.routerPresets.$inferSelect): RouterPresetConfig {
+  let agentModelOverrides: RouterPresetConfig['agentModelOverrides'] = {};
+  try {
+    const parsed = JSON.parse(row.agentModelOverridesJson || '{}');
+    if (parsed && typeof parsed === 'object') {
+      const result: RouterPresetConfig['agentModelOverrides'] = {};
+      for (const [agentId, val] of Object.entries(parsed as Record<string, unknown>)) {
+        const checked = AgentModelOverrideSchema.safeParse(val);
+        if (checked.success) result[agentId] = checked.data;
+      }
+      agentModelOverrides = result;
+    }
+  } catch {}
+  const policyChecked = RouterLocalityPolicySchema.safeParse(row.policy);
+  return {
+    id: row.id,
+    routerId: row.routerId,
+    name: row.name,
+    routingProviderId: row.routingProviderId ?? null,
+    routingHarness: row.routingHarness ?? null,
+    routingModel: row.routingModel,
+    policy: policyChecked.success ? policyChecked.data : 'any',
+    agentModelOverrides,
+    isDefault: row.isDefault,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
 type SessionInput = Partial<Pick<typeof schema.chatSessions.$inferSelect,
-  'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId'>>;
+  'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId' | 'presetId' | 'projectId' | 'archived'>>;
 type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>>;
 type Credentials = { email: string; password: string };
 
-export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime } = {}) {
+export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime; dataDir?: string } = {}) {
   const app = new Hono();
   const auth = createAuth(db);
   const voice = voiceRoutes(db, auth);
   app.use('/api/voice/*', async (c) => voice.fetch(c.req.raw));
   const requireAuth = options.requireAuth ?? true;
-  const runtime = options.runtime ?? createRuntime(db);
+  const runtime = options.runtime ?? createRuntime(db, { dataDir: options.dataDir });
   const { broadcast } = runtime;
   const inboundOAuth = new InboundOAuthServer(db);
   const sseListeners = runtime.listeners;
@@ -210,6 +297,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             .where(eq(schema.bearerTokens.tokenHash, hashToken(raw)))
             .get();
           if (found && found.tokenType === 'api') {
+            if (found.scope === 'test' && !path.startsWith('/api/test-pipelines')) {
+              return c.json(
+                { error: 'Forbidden: test-scoped API token is restricted to /api/test-pipelines/*' },
+                403,
+              );
+            }
             if (!found.userId || db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.id, found.userId)).get()) {
               return next();
             }
@@ -440,9 +533,178 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       return c.json({ deleted: true });
     })
 
+    // Skills, Skill Sources & Assignments
+    .get('/api/skill-sources', (c) => {
+      return c.json(runtime.skillsService.listSources());
+    })
+
+    .post(
+      '/api/skill-sources',
+      rpcInput<{ json: { name: string; repoUrl: string; branch?: string | null; token?: string | null } }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const name = String(body.name ?? '').trim();
+        const repoUrl = String(body.repoUrl ?? '').trim();
+        if (!name || !repoUrl) {
+          return c.json({ error: 'name and repoUrl are required' }, 400);
+        }
+        try {
+          const result = await runtime.skillsService.createGitSource({
+            name,
+            repoUrl,
+            branch: body.branch !== undefined && body.branch !== null ? String(body.branch) : null,
+            token: body.token !== undefined && body.token !== null ? String(body.token) : null,
+          });
+          return c.json(result, 201);
+        } catch (err) {
+          return c.json({ error: err instanceof Error ? err.message : 'Failed to create skill source' }, 400);
+        }
+      },
+    )
+
+    .delete('/api/skill-sources/:id', (c) => {
+      runtime.skillsService.deleteSource(c.req.param('id'));
+      return c.json({ ok: true });
+    })
+
+    .post('/api/skill-sources/:id/check-updates', async (c) => {
+      try {
+        const result = await runtime.skillsService.checkSourceUpdates(c.req.param('id'));
+        return c.json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Failed to check updates';
+        const status = message.includes('not found') ? 404 : 400;
+        return c.json({ error: message }, status);
+      }
+    })
+
+    .post('/api/skill-sources/:id/apply-update', async (c) => {
+      try {
+        const result = await runtime.skillsService.applySourceUpdate(c.req.param('id'));
+        return c.json(result);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Failed to apply update';
+        const status = message.includes('not found') ? 404 : 400;
+        return c.json({ error: message }, status);
+      }
+    })
+
+    .get('/api/skills', (c) => {
+      return c.json(runtime.skillsService.listSkills());
+    })
+
+    .post(
+      '/api/skills/manual',
+      rpcInput<{
+        json: {
+          name?: string;
+          slug?: string;
+          description?: string;
+          content: string;
+          minContextTier?: ContextTier;
+        };
+      }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const content = String(body.content ?? '');
+        if (!content.trim()) {
+          return c.json({ error: 'content is required' }, 400);
+        }
+        if (body.minContextTier !== undefined && !validTier(body.minContextTier)) {
+          return c.json({ error: 'Invalid minContextTier' }, 400);
+        }
+        const skill = runtime.skillsService.importManualSkill({
+          name: body.name !== undefined ? String(body.name) : undefined,
+          slug: body.slug !== undefined ? String(body.slug) : undefined,
+          description: body.description !== undefined ? String(body.description) : undefined,
+          content,
+          minContextTier: body.minContextTier as ContextTier | undefined,
+        });
+        return c.json(skill, 201);
+      },
+    )
+
+    .delete('/api/skills/:id', (c) => {
+      runtime.skillsService.deleteSkill(c.req.param('id'));
+      return c.json({ ok: true });
+    })
+
+    .get('/api/agents/:id/skills', (c) => {
+      return c.json(runtime.skillsService.getAssignedSkills('agent', c.req.param('id')));
+    })
+
+    .put('/api/agents/:id/skills', rpcInput<{ json: { skillIds: string[] } }>(), async (c) => {
+      const body = await c.req.json();
+      if (!Array.isArray(body.skillIds)) {
+        return c.json({ error: 'skillIds must be an array' }, 400);
+      }
+      const skillIds = body.skillIds.map((id: unknown) => String(id)).filter(Boolean);
+      return c.json(runtime.skillsService.setAssignedSkills('agent', c.req.param('id'), skillIds));
+    })
+
+    .get('/api/bots/:id/skills', (c) => {
+      return c.json(runtime.skillsService.getAssignedSkills('bot', c.req.param('id')));
+    })
+
+    .put('/api/bots/:id/skills', rpcInput<{ json: { skillIds: string[] } }>(), async (c) => {
+      const body = await c.req.json();
+      if (!Array.isArray(body.skillIds)) {
+        return c.json({ error: 'skillIds must be an array' }, 400);
+      }
+      const skillIds = body.skillIds.map((id: unknown) => String(id)).filter(Boolean);
+      return c.json(runtime.skillsService.setAssignedSkills('bot', c.req.param('id'), skillIds));
+    })
+
     // Sessions & Handoff
     .get('/api/sessions', (c) => {
-      const sessions = db.select().from(schema.chatSessions).orderBy(desc(schema.chatSessions.updatedAt)).all();
+      const parseMultiParam = (key: string): string[] => {
+        const raw = c.req.queries(key) ?? [];
+        return raw
+          .flatMap((v) => v.split(','))
+          .map((v) => v.trim())
+          .filter(Boolean);
+      };
+      const projectIds = parseMultiParam('projectId');
+      const agentProfileIds = parseMultiParam('agentProfileId');
+      const statuses = parseMultiParam('status');
+
+      const allSessions = db.select().from(schema.chatSessions).orderBy(desc(schema.chatSessions.updatedAt)).all();
+      const pendingApprovals = db
+        .select({ sessionId: schema.approvalRequests.sessionId })
+        .from(schema.approvalRequests)
+        .where(eq(schema.approvalRequests.status, 'pending'))
+        .all();
+      const waitingApprovalIds = new Set(pendingApprovals.map((a) => a.sessionId));
+
+      const computeStatus = (s: typeof schema.chatSessions.$inferSelect): SessionStatus => {
+        if (s.archived) return 'archived';
+        if (waitingApprovalIds.has(s.id)) return 'waiting_approval';
+        if (runtime.harnessSessions.has(s.id)) return 'active';
+        return 'idle';
+      };
+
+      const sessions = allSessions
+        .map((s) => ({
+          ...s,
+          projectId: s.projectId ?? null,
+          archived: Boolean(s.archived),
+          status: computeStatus(s),
+        }))
+        .filter((s) => {
+          if (projectIds.length > 0) {
+            const matchStandalone = projectIds.includes('standalone') && s.projectId === null;
+            const matchProject = s.projectId !== null && projectIds.includes(s.projectId);
+            if (!matchStandalone && !matchProject) return false;
+          }
+          if (agentProfileIds.length > 0 && !agentProfileIds.includes(s.agentProfileId)) {
+            return false;
+          }
+          if (statuses.length > 0 && !statuses.includes(s.status)) {
+            return false;
+          }
+          return true;
+        });
+
       return c.json({ sessions });
     })
 
@@ -455,8 +717,30 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         return c.json({ error: 'Invalid contextTier' }, 400);
       }
       const agentProfileId = String(body.agentProfileId ?? 'agent-research');
-      const profile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, agentProfileId)).get();
-      if (!profile) return c.json({ error: 'Agent profile not found' }, 404);
+      const rawProfile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, agentProfileId)).get();
+      if (!rawProfile) return c.json({ error: 'Agent profile not found' }, 404);
+      const projectId =
+        typeof body.projectId === 'string' && body.projectId.trim()
+          ? body.projectId.trim()
+          : null;
+      let profile = rawProfile;
+      if (projectId) {
+        const proj = db.select({ id: schema.projects.id }).from(schema.projects).where(eq(schema.projects.id, projectId)).get();
+        if (!proj) return c.json({ error: 'Project not found' }, 404);
+        const override = db
+          .select()
+          .from(schema.projectAgentOverrides)
+          .where(
+            and(
+              eq(schema.projectAgentOverrides.projectId, projectId),
+              eq(schema.projectAgentOverrides.agentProfileId, agentProfileId),
+            ),
+          )
+          .get();
+        const resolved = resolveProjectAgent(rawProfile, override);
+        if (!resolved) return c.json({ error: 'Agent profile is removed from this project' }, 403);
+        profile = resolved;
+      }
       const now = new Date().toISOString();
       const resolvedHarness =
         body.harness ??
@@ -472,6 +756,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const session = {
         id: `session-${crypto.randomUUID().slice(0, 8)}`,
         agentProfileId,
+        projectId,
+        archived: false,
         title: String(body.title ?? 'New Session'),
         harness: resolvedHarness,
         model: resolvedModel,
@@ -484,11 +770,13 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               ? false
               : true,
         routerId: body.routerId ? String(body.routerId) : null,
+        presetId: body.presetId ? String(body.presetId) : null,
         routedToAgentId: null,
         createdAt: now,
         updatedAt: now,
       };
       db.insert(schema.chatSessions).values(session).run();
+      runtime.resolveSessionWorkspaceDir(session);
       return c.json({ session }, 201);
     })
 
@@ -526,6 +814,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         ...(body.thinkingLevel !== undefined ? { thinkingLevel: String(body.thinkingLevel) } : {}),
         contextTier: nextTier,
         ...(body.guardianReview !== undefined ? { guardianReview: Boolean(body.guardianReview) } : {}),
+        ...(body.routerId !== undefined ? { routerId: body.routerId ? String(body.routerId) : null } : {}),
+        ...(body.presetId !== undefined ? { presetId: body.presetId ? String(body.presetId) : null } : {}),
         updatedAt: new Date().toISOString(),
       };
       db.update(schema.chatSessions).set(updated).where(eq(schema.chatSessions.id, id)).run();
@@ -656,13 +946,82 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       );
     })
 
-    .post('/api/sessions/:id/messages', rpcInput<{ json: { content: string } }>(), async (c) => {
+    .post('/api/sessions/:id/compact', (c) => {
       const id = c.req.param('id');
       const session = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
       if (!session) return c.json({ error: 'Session not found' }, 404);
+
+      const history = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
+      const priorCheckpointIdx = session.compactedAtMessageId
+        ? history.findIndex((m) => m.id === session.compactedAtMessageId)
+        : -1;
+      const messagesToCompact = (
+        priorCheckpointIdx >= 0 ? history.slice(priorCheckpointIdx + 1) : history
+      )
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .map((m) => ({ role: m.role as 'user' | 'assistant' | 'system', content: m.content }));
+      if (session.compactedSummary) {
+        messagesToCompact.unshift({ role: 'system', content: session.compactedSummary });
+      }
+      const compactedSummary = compactSessionForHandoff(
+        messagesToCompact,
+        session.contextTier as ContextTier,
+      );
+
+      // Reset any active harness session so the next turn starts with a fresh working context
+      // while leaving all persisted messages in the database completely intact.
+      runtime.harnessSessions.delete(id);
+
+      const now = new Date().toISOString();
+      const markerMessage = {
+        id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+        sessionId: id,
+        role: 'system',
+        content: 'Working context compacted (visible transcript preserved).',
+        createdAt: now,
+      };
+      db.insert(schema.messages).values(markerMessage).run();
+      db.update(schema.chatSessions)
+        .set({
+          compactedSummary,
+          compactedAtMessageId: markerMessage.id,
+          updatedAt: now,
+        })
+        .where(eq(schema.chatSessions.id, id))
+        .run();
+      broadcast('session:compacted', { sessionId: id, markerMessage });
+
+      return c.json({
+        ok: true,
+        supported: true,
+        message: 'Working context compacted.',
+        markerMessage,
+      });
+    })
+
+    .post('/api/sessions/:id/messages', rpcInput<{ json: { content: string; invokedSkillIds?: string[] } }>(), async (c) => {
+      const id = c.req.param('id');
+      const session = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
+      if (!session) return c.json({ error: 'Session not found' }, 404);
+      if (session.archived) return c.json({ error: 'Cannot send messages to an archived session' }, 403);
       const body = await c.req.json();
       const content = String(body.content ?? '').trim();
       if (!content) return c.json({ error: 'content is required' }, 400);
+
+      const invokedSkillIds: string[] = Array.isArray(body.invokedSkillIds)
+        ? body.invokedSkillIds.map((x: unknown) => String(x)).filter(Boolean)
+        : [];
+      let invokedSkills: ReturnType<typeof runtime.skillsService.getAssignedSkills> = [];
+      if (invokedSkillIds.length > 0) {
+        const assignedForAgent = runtime.skillsService.getAssignedSkills('agent', session.agentProfileId);
+        const assignedById = new Map(assignedForAgent.map((s) => [s.id, s]));
+        for (const skillId of invokedSkillIds) {
+          if (!assignedById.has(skillId)) {
+            return c.json({ error: 'One or more invoked skills are not assigned to this agent' }, 403);
+          }
+        }
+        invokedSkills = invokedSkillIds.map((skillId) => assignedById.get(skillId)!);
+      }
 
       const now = new Date().toISOString();
       const userMsg = {
@@ -690,7 +1049,23 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           .run();
       });
 
-      const profile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, session.agentProfileId)).get();
+      const rawProfile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, session.agentProfileId)).get();
+      let profile = rawProfile;
+      if (rawProfile && session.projectId) {
+        const override = db
+          .select()
+          .from(schema.projectAgentOverrides)
+          .where(
+            and(
+              eq(schema.projectAgentOverrides.projectId, session.projectId),
+              eq(schema.projectAgentOverrides.agentProfileId, session.agentProfileId),
+            ),
+          )
+          .get();
+        const resolved = resolveProjectAgent(rawProfile, override);
+        if (!resolved) return c.json({ error: 'Agent profile is removed from this project' }, 403);
+        profile = resolved;
+      }
       const history = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
       const lastAssistant = history.findLastIndex(m => m.role === 'assistant');
       const handoff = history.slice(lastAssistant + 1).find(m => m.role === 'system' && m.content.startsWith('Handoff from '));
@@ -714,9 +1089,43 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               .where(eq(schema.routers.id, currentSession.routerId))
               .get();
             if (routerRow && routerRow.enabled) {
+              const allProviders = loadConfiguredProviders(db);
+              const presetRow = currentSession.presetId
+                ? db
+                    .select()
+                    .from(schema.routerPresets)
+                    .where(
+                      and(
+                        eq(schema.routerPresets.id, currentSession.presetId),
+                        eq(schema.routerPresets.routerId, routerRow.id),
+                      ),
+                    )
+                    .get()
+                : db
+                    .select()
+                    .from(schema.routerPresets)
+                    .where(
+                      and(
+                        eq(schema.routerPresets.routerId, routerRow.id),
+                        eq(schema.routerPresets.isDefault, true),
+                      ),
+                    )
+                    .get();
+              const activePreset = presetRow ? serializeRouterPreset(presetRow) : null;
+              const resolvedRouter = resolveEffectiveRouterModel({
+                router: routerRow,
+                preset: activePreset,
+                providers: allProviders,
+              });
+
               await stream.writeSSE({
                 event: 'routing_started',
-                data: JSON.stringify({ routerId: routerRow.id, routerName: routerRow.name }),
+                data: JSON.stringify({
+                  routerId: routerRow.id,
+                  routerName: routerRow.name,
+                  presetId: activePreset?.id ?? null,
+                  presetName: activePreset?.name ?? null,
+                }),
               });
               const allAgents = db.select().from(schema.agentProfiles).all();
               let whitelist: string[] = [];
@@ -732,16 +1141,16 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               let usedFallback = false;
               if (candidates.length > 0) {
                 try {
-                  if (routerRow.engineType === 'jev' && routerRow.directProviderId) {
+                  if (resolvedRouter.engineType === 'jev' && resolvedRouter.providerId) {
                     const dp = db
                       .select()
                       .from(schema.directApiProviders)
-                      .where(eq(schema.directApiProviders.id, routerRow.directProviderId))
+                      .where(eq(schema.directApiProviders.id, resolvedRouter.providerId))
                       .get();
                     if (dp && dp.enabled) {
                       const jevRes = await runJevChoice({
                         baseUrl: dp.baseUrl,
-                        model: dp.modelId || 'jev-latest',
+                        model: resolvedRouter.model || dp.modelId || 'jev-latest',
                         apiKey: dp.apiKeyEnc ? decryptSecret(dp.apiKeyEnc, getOAuthSecretKey()) : undefined,
                         allowInsecureTls: dp.allowInsecureTls,
                         state: content,
@@ -752,16 +1161,16 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                       });
                       chosenId = parseRoutedAgentId(jevRes.selected, candidates);
                     }
-                  } else if (routerRow.engineType === 'direct-openai' && routerRow.directProviderId) {
+                  } else if (resolvedRouter.engineType === 'direct-openai' && resolvedRouter.providerId) {
                     const dp = db
                       .select()
                       .from(schema.directApiProviders)
-                      .where(eq(schema.directApiProviders.id, routerRow.directProviderId))
+                      .where(eq(schema.directApiProviders.id, resolvedRouter.providerId))
                       .get();
                     if (dp && dp.enabled) {
                       const rawOut = await runOpenAiChatCompletion({
                         baseUrl: dp.baseUrl,
-                        model: routerRow.model,
+                        model: resolvedRouter.model,
                         apiKey: dp.apiKeyEnc ? decryptSecret(dp.apiKeyEnc, getOAuthSecretKey()) : undefined,
                         allowInsecureTls: dp.allowInsecureTls,
                         prompt: buildRouterPrompt(content, candidates, routerRow.instructions),
@@ -769,11 +1178,11 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                       chosenId = parseRoutedAgentId(rawOut, candidates);
                     }
                   } else {
-                    const routerAdapter = runtime.adapters.get(routerRow.harness as Harness);
+                    const routerAdapter = runtime.adapters.get(resolvedRouter.harness as Harness);
                     if (routerAdapter) {
                       const rWorkspace = runtime.getAgentWorkspaceDir(currentSession.agentProfileId);
                       const rSessId = await routerAdapter.startSession(rWorkspace, []);
-                      if (routerRow.model) await routerAdapter.setModel?.(rSessId, routerRow.model);
+                      if (resolvedRouter.model) await routerAdapter.setModel?.(rSessId, resolvedRouter.model);
                       let out = '';
                       for await (const ev of routerAdapter.sendPrompt(
                         rSessId,
@@ -797,14 +1206,26 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                 }
                 const targetAgent = allAgents.find((a) => a.id === chosenId);
                 if (targetAgent) {
-                  const nextHarness =
-                    targetAgent.defaultHarness && targetAgent.defaultHarness !== 'default'
-                      ? targetAgent.defaultHarness
-                      : currentSession.harness;
-                  const nextModel =
-                    targetAgent.defaultModel && targetAgent.defaultModel !== 'default'
-                      ? targetAgent.defaultModel
-                      : currentSession.model;
+                  const resolution = resolveEffectiveExecutionModel({
+                    preset: activePreset,
+                    targetAgent,
+                    providers: allProviders,
+                    fallbackHarness: currentSession.harness,
+                    fallbackModel: currentSession.model,
+                  });
+                  if (!resolution.ok) {
+                    await stream.writeSSE({
+                      event: 'error',
+                      data: JSON.stringify({
+                        code: resolution.error.code,
+                        error: resolution.error.message,
+                        agentId: resolution.error.agentId,
+                      }),
+                    });
+                    return;
+                  }
+                  const nextHarness = resolution.resolved.harness;
+                  const nextModel = resolution.resolved.model;
                   currentSession = {
                     ...currentSession,
                     agentProfileId: targetAgent.id,
@@ -831,10 +1252,13 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                     data: JSON.stringify({
                       routerId: routerRow.id,
                       routerName: routerRow.name,
+                      presetId: activePreset?.id ?? null,
+                      presetName: activePreset?.name ?? null,
                       targetAgentId: targetAgent.id,
                       targetAgentName: targetAgent.name,
                       harness: nextHarness,
                       model: nextModel,
+                      modelSource: resolution.resolved.source,
                       fallback: usedFallback,
                     }),
                   });
@@ -843,11 +1267,17 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             }
           }
 
+          const assignedSkills = runtime.skillsService.getAssignedSkills('agent', currentSession.agentProfileId);
           const effectiveIdentity = {
             agentId: currentSession.agentProfileId,
             root: runtime.agentWorkspaceRoot,
             tier: currentSession.contextTier as ContextTier,
             instructions: currentProfile?.instructions ?? '',
+            skills: assignedSkills.map((s) => ({
+              name: s.slug,
+              content: s.content,
+              tier: s.minContextTier,
+            })),
           };
           const adapter = runtime.adapters.get(currentSession.harness as Harness);
           if (!adapter) throw new Error('Unknown harness');
@@ -855,7 +1285,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           await generateIdentityLayer(effectiveIdentity);
           const starting = !active || active.harness !== currentSession.harness;
           if (!active || starting) {
-            const workspace = runtime.getAgentWorkspaceDir(currentSession.agentProfileId);
+            const workspace = runtime.resolveSessionWorkspaceDir(currentSession);
             let mcpToken = runtime.sandboxMcpTokens.get(currentSession.agentProfileId);
             if (!mcpToken) {
               mcpToken = `erneste_sandbox_${crypto.randomUUID().replace(/-/g, '')}`;
@@ -943,22 +1373,44 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                 `Available tools (via Erneste MCP — use \`search_tools\` with a specific tool name to inspect its schema, then \`execute\` to run it):\n\`\`\`json\n${JSON.stringify(byProvider, null, 2)}\n\`\`\``;
             }
           }
-          const preamble = starting || handoff ? buildTurnOnePreamble(identity) : '';
-          const priorTurns = starting && !handoff
-            ? history
-                .slice(0, -1)
-                .filter((m) => m.role === 'user' || m.role === 'assistant')
-                .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
-                .join('\n\n')
-            : '';
+          const preamble = starting || handoff ? buildTurnOnePreamble(effectiveIdentity) : '';
+          const compactedContextBlock =
+            starting && !handoff && currentSession.compactedSummary
+              ? `<compacted-context>\n${currentSession.compactedSummary}\n</compacted-context>`
+              : '';
+          const historySliceForReplay = (() => {
+            if (!starting || handoff) return [];
+            const beforeCurrent = history.slice(0, -1);
+            if (!currentSession.compactedSummary) return beforeCurrent;
+            const checkpointIdx = currentSession.compactedAtMessageId
+              ? beforeCurrent.findIndex((m) => m.id === currentSession.compactedAtMessageId)
+              : -1;
+            return checkpointIdx >= 0 ? beforeCurrent.slice(checkpointIdx + 1) : [];
+          })();
+          const priorTurns = historySliceForReplay
+            .filter((m) => m.role === 'user' || m.role === 'assistant')
+            .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
+            .join('\n\n');
           const historyBlock = priorTurns
             ? `<conversation-history>\n${priorTurns}\n</conversation-history>`
             : '';
-          const prompt = [preamble, availableToolsBlock, handoff?.content, historyBlock, content].filter(Boolean).join('\n\n');
+          const invokedSkillsBlock = invokedSkills
+            .map((s) => `<invoked-skill slug="${s.slug}">\n${s.content}\n</invoked-skill>`)
+            .join('\n\n');
+          const prompt = [preamble, availableToolsBlock, handoff?.content, compactedContextBlock, historyBlock, invokedSkillsBlock, content].filter(Boolean).join('\n\n');
           const harnessSession = active.id;
           const streamedToolCalls = new Map<string, Record<string, unknown>>();
           let activeThoughtKey: string | null = null;
           let thoughtCount = 0;
+          const capturedRunUsage: Array<{
+            model: string;
+            inputTokens: number;
+            outputTokens: number;
+            cacheReadTokens: number;
+            cacheWriteTokens: number;
+            rawUsageJson: string;
+            createdAt: string;
+          }> = [];
           for await (const event of adapter.sendPrompt(harnessSession, prompt)) {
             if (event.type === 'error') throw new Error(event.message);
             if (event.type === 'text_delta') replyText += event.text;
@@ -995,6 +1447,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                 .run();
             }
             if (event.type === 'usage') {
+              const nowIso = new Date().toISOString();
               db.insert(schema.usageRecords).values({
                 id: `usage-${crypto.randomUUID()}`,
                 sessionId: id,
@@ -1007,8 +1460,17 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                 cacheCreationInputTokens: event.usage.cacheCreationInputTokens ?? 0,
                 totalCostUsd: event.usage.totalCostUsd !== undefined ? String(event.usage.totalCostUsd) : null,
                 durationMs: event.usage.durationMs ?? null,
-                createdAt: new Date().toISOString(),
+                createdAt: nowIso,
               }).run();
+              capturedRunUsage.push({
+                model: event.usage.model || session.model || '',
+                inputTokens: event.usage.inputTokens,
+                outputTokens: event.usage.outputTokens,
+                cacheReadTokens: event.usage.cacheReadInputTokens ?? 0,
+                cacheWriteTokens: event.usage.cacheCreationInputTokens ?? 0,
+                rawUsageJson: (event.usage as { rawUsageJson?: string }).rawUsageJson ?? JSON.stringify(event.usage),
+                createdAt: nowIso,
+              });
             }
             if (event.type !== 'done') await stream.writeSSE({ event: event.type, data: JSON.stringify(event.type === 'text_delta' ? { delta: event.text } : event) });
           }
@@ -1021,6 +1483,21 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             createdAt: new Date().toISOString(),
           };
           db.insert(schema.messages).values(assistantMsg).run();
+          for (const u of capturedRunUsage) {
+            db.insert(schema.runUsageRecords).values({
+              id: `run-usage-${crypto.randomUUID()}`,
+              sessionId: id,
+              messageId: assistantMsg.id,
+              harness: session.harness,
+              model: u.model,
+              inputTokens: u.inputTokens,
+              outputTokens: u.outputTokens,
+              cacheReadTokens: u.cacheReadTokens,
+              cacheWriteTokens: u.cacheWriteTokens,
+              rawUsageJson: u.rawUsageJson,
+              createdAt: u.createdAt,
+            }).run();
+          }
 
           // Direct API Title Generation fallback (only when Harness Default didn't emit session_title)
           if (shouldAutoTitle && !emittedTitle) {
@@ -1438,6 +1915,479 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       return c.json({ plugin: updated });
     })
 
+    // Plugin Registries, Catalog Disambiguation & Trust Management (Plans #8 & #19)
+    .get('/api/plugin-registries', (c) =>
+      c.json({ registries: db.select().from(schema.pluginRegistries).all() }),
+    )
+    .post('/api/plugin-registries', rpcInput<{ json: { name: string; source: string } }>(), async (c) => {
+      const body = await c.req.json();
+      const source = String(body.source ?? '').trim();
+      if (!source) return c.json({ error: 'Registry source is required' }, 400);
+      const record = {
+        id: `reg-${crypto.randomUUID().slice(0, 8)}`,
+        name: String(body.name ?? 'Plugin Registry').trim() || 'Plugin Registry',
+        source,
+        lastSyncedAt: null as string | null,
+        pluginCount: 0,
+        createdAt: new Date().toISOString(),
+      };
+      db.insert(schema.pluginRegistries).values(record).run();
+      return c.json({ registry: record }, 201);
+    })
+    .post('/api/plugin-registries/:id/sync', async (c) => {
+      const id = c.req.param('id');
+      const existing = db.select().from(schema.pluginRegistries).where(eq(schema.pluginRegistries.id, id)).get();
+      if (!existing) return c.json({ error: 'Registry not found' }, 404);
+      try {
+        const manifests = await runtime.pluginHost.loadRegistryForId(existing.id, existing.name, existing.source);
+        const now = new Date().toISOString();
+        const updated = { ...existing, lastSyncedAt: now, pluginCount: manifests.length };
+        db.update(schema.pluginRegistries).set(updated).where(eq(schema.pluginRegistries.id, id)).run();
+        return c.json({ registry: updated, plugins: manifests });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    })
+    .delete('/api/plugin-registries/:id', (c) => {
+      const id = c.req.param('id');
+      runtime.pluginHost.removeRegistry(id);
+      db.delete(schema.pluginRegistries).where(eq(schema.pluginRegistries.id, id)).run();
+      return c.json({ ok: true });
+    })
+
+    .get('/api/plugin-trust/keys', (c) =>
+      c.json({ keys: db.select().from(schema.trustedPublisherKeys).all() }),
+    )
+    .post(
+      '/api/plugin-trust/keys',
+      rpcInput<{
+        json: {
+          publisherName: string;
+          keyId: string;
+          algorithm?: string;
+          publicKeyPem: string;
+          enabled?: boolean;
+        };
+      }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const publisherName = String(body.publisherName ?? '').trim();
+        const keyId = String(body.keyId ?? '').trim();
+        const publicKeyPem = String(body.publicKeyPem ?? '').trim();
+        if (!publisherName || !keyId || !publicKeyPem) {
+          return c.json({ error: 'publisherName, keyId, and publicKeyPem are required' }, 400);
+        }
+        const record = {
+          id: `pk-${crypto.randomUUID().slice(0, 8)}`,
+          publisherName,
+          keyId,
+          algorithm: String(body.algorithm ?? 'ed25519').trim() || 'ed25519',
+          publicKeyPem,
+          enabled: body.enabled ?? true,
+          createdAt: new Date().toISOString(),
+        };
+        db.insert(schema.trustedPublisherKeys).values(record).run();
+        return c.json({ key: record }, 201);
+      },
+    )
+    .delete('/api/plugin-trust/keys/:id', (c) => {
+      db.delete(schema.trustedPublisherKeys).where(eq(schema.trustedPublisherKeys.id, c.req.param('id'))).run();
+      return c.json({ ok: true });
+    })
+
+    .get('/api/plugin-trust/approvals', (c) =>
+      c.json({ approvals: db.select().from(schema.approvedPluginArtifacts).all() }),
+    )
+    .delete('/api/plugin-trust/approvals/:id', (c) => {
+      db.delete(schema.approvedPluginArtifacts).where(eq(schema.approvedPluginArtifacts.id, c.req.param('id'))).run();
+      return c.json({ ok: true });
+    })
+
+    .get('/api/plugin-catalog', async (c) => {
+      const starterCatalogUrl = new URL('../../../packages/mcp-gateway/src/starter-plugins/catalog.json', import.meta.url);
+      await runtime.pluginHost.loadRegistryForId('builtin', 'Built-in Starter', starterCatalogUrl).catch(() => []);
+      const registries = db.select().from(schema.pluginRegistries).all();
+      for (const reg of registries) {
+        await runtime.pluginHost.loadRegistryForId(reg.id, reg.name, reg.source).catch(() => []);
+      }
+
+      const normalizeManifestFields = (manifest: PluginManifest) => ({
+        configFields:
+          manifest.configFields ??
+          manifest.configSchema?.configFields ??
+          (manifest.config ?? []).map((name) => ({ name, required: true })),
+        secretFields:
+          manifest.secretFields ??
+          manifest.configSchema?.secretFields ??
+          (manifest.secrets ?? []).map((name) => ({ name, required: true })),
+      });
+
+      const groupMap = new Map<
+        string,
+        {
+          registryId: string;
+          registryName: string;
+          registrySource: string;
+          plugins: Array<{
+            registryId: string;
+            registryName: string;
+            registrySource: string;
+            pluginId: string;
+            name: string;
+            description: string;
+            version: string;
+            sha256: string | null;
+            signed: boolean;
+            publisherKeyId: string | null;
+            requestedAccess: string[];
+            configFields: Array<{ name: string; required?: boolean; default?: string; description?: string }>;
+            secretFields: Array<{ name: string; required?: boolean; default?: string; description?: string }>;
+          }>;
+        }
+      >();
+
+      for (const entry of runtime.pluginHost.listCatalogEntries()) {
+        const { manifest } = entry;
+        const { configFields, secretFields } = normalizeManifestFields(manifest);
+        let group = groupMap.get(entry.registryId);
+        if (!group) {
+          group = {
+            registryId: entry.registryId,
+            registryName: entry.registryName,
+            registrySource: entry.registrySource,
+            plugins: [],
+          };
+          groupMap.set(entry.registryId, group);
+        }
+        group.plugins.push({
+          registryId: entry.registryId,
+          registryName: entry.registryName,
+          registrySource: entry.registrySource,
+          pluginId: manifest.id,
+          name: manifest.name ?? manifest.id,
+          description: manifest.description ?? '',
+          version: manifest.version ?? '0.0.0',
+          sha256: manifest.sha256 ?? null,
+          signed: Boolean(manifest.signature && manifest.signature.trim()),
+          publisherKeyId: manifest.publisherKeyId ?? null,
+          requestedAccess: manifest.requestedAccess ?? [],
+          configFields,
+          secretFields,
+        });
+      }
+
+      return c.json({ groups: [...groupMap.values()] });
+    })
+
+    .post(
+      '/api/plugins/install/preview',
+      rpcInput<{ json: { registryId: string; pluginId: string; version?: string } }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const registryId = String(body.registryId ?? '').trim();
+        const pluginId = String(body.pluginId ?? '').trim();
+        const requestedVersion = body.version !== undefined ? String(body.version).trim() : undefined;
+        if (!registryId || !pluginId) {
+          return c.json({ error: 'registryId and pluginId are required' }, 400);
+        }
+
+        let entry = runtime.pluginHost.getCatalogEntry(registryId, pluginId);
+        if (!entry) {
+          if (registryId === 'builtin') {
+            const starterCatalogUrl = new URL('../../../packages/mcp-gateway/src/starter-plugins/catalog.json', import.meta.url);
+            await runtime.pluginHost.loadRegistryForId('builtin', 'Built-in Starter', starterCatalogUrl).catch(() => []);
+          } else {
+            const reg = db.select().from(schema.pluginRegistries).where(eq(schema.pluginRegistries.id, registryId)).get();
+            if (reg) {
+              await runtime.pluginHost.loadRegistryForId(reg.id, reg.name, reg.source).catch(() => []);
+            }
+          }
+          entry = runtime.pluginHost.getCatalogEntry(registryId, pluginId);
+        }
+        if (!entry) {
+          return c.json({ error: `Plugin "${pluginId}" not found in registry "${registryId}"` }, 404);
+        }
+
+        const { manifest } = entry;
+        const version = manifest.version ?? '0.0.0';
+        if (requestedVersion && version !== requestedVersion) {
+          return c.json({ error: `Requested version "${requestedVersion}" does not match catalog version "${version}"` }, 404);
+        }
+
+        let bytes: Uint8Array;
+        try {
+          const resolved = await runtime.pluginHost.resolveArtifactBytes(entry);
+          bytes = resolved.bytes;
+        } catch (err) {
+          return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+        }
+
+        const trustedKeys = db
+          .select()
+          .from(schema.trustedPublisherKeys)
+          .where(eq(schema.trustedPublisherKeys.enabled, true))
+          .all();
+
+        const verification = verifyPluginArtifact({
+          bytes,
+          expectedSha256: manifest.sha256 ?? '',
+          signature: manifest.signature,
+          publisherKeyId: manifest.publisherKeyId,
+          trustedKeys,
+        });
+
+        const existingApproval = db
+          .select()
+          .from(schema.approvedPluginArtifacts)
+          .where(
+            and(
+              eq(schema.approvedPluginArtifacts.registrySource, entry.registrySource),
+              eq(schema.approvedPluginArtifacts.pluginId, pluginId),
+              eq(schema.approvedPluginArtifacts.version, version),
+              eq(schema.approvedPluginArtifacts.sha256, verification.computedSha256),
+            ),
+          )
+          .get();
+
+        const configFields =
+          manifest.configFields ??
+          manifest.configSchema?.configFields ??
+          (manifest.config ?? []).map((name) => ({ name, required: true }));
+        const secretFields =
+          manifest.secretFields ??
+          manifest.configSchema?.secretFields ??
+          (manifest.secrets ?? []).map((name) => ({ name, required: true }));
+
+        return c.json({
+          status: verification.status,
+          trustState: verification.status,
+          alreadyApproved: Boolean(existingApproval),
+          registryId: entry.registryId,
+          registryName: entry.registryName,
+          registrySource: entry.registrySource,
+          pluginId,
+          name: manifest.name ?? pluginId,
+          version,
+          sha256: verification.computedSha256,
+          computedSha256: verification.computedSha256,
+          expectedSha256: verification.expectedSha256,
+          keyId: verification.matchedKeyId ?? null,
+          matchedKeyId: verification.matchedKeyId ?? null,
+          publisherName: verification.matchedPublisherName ?? null,
+          matchedPublisherName: verification.matchedPublisherName ?? null,
+          requestedAccess: manifest.requestedAccess ?? [],
+          configFields,
+          secretFields,
+          reason: verification.reason,
+          warning: HOST_PROCESS_WARNING,
+        });
+      },
+    )
+
+    .post(
+      '/api/plugins/install',
+      rpcInput<{
+        json: {
+          registryId: string;
+          pluginId: string;
+          version?: string;
+          config?: Record<string, string>;
+          secrets?: Record<string, string>;
+          proxyRef?: string | null;
+          approveUnsigned?: boolean;
+          expectedSha256?: string;
+        };
+      }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const registryId = String(body.registryId ?? '').trim();
+        const pluginId = String(body.pluginId ?? '').trim();
+        const requestedVersion = body.version !== undefined ? String(body.version).trim() : undefined;
+        if (!registryId || !pluginId) {
+          return c.json({ error: 'registryId and pluginId are required' }, 400);
+        }
+
+        let entry = runtime.pluginHost.getCatalogEntry(registryId, pluginId);
+        if (!entry) {
+          if (registryId === 'builtin') {
+            const starterCatalogUrl = new URL('../../../packages/mcp-gateway/src/starter-plugins/catalog.json', import.meta.url);
+            await runtime.pluginHost.loadRegistryForId('builtin', 'Built-in Starter', starterCatalogUrl).catch(() => []);
+          } else {
+            const reg = db.select().from(schema.pluginRegistries).where(eq(schema.pluginRegistries.id, registryId)).get();
+            if (reg) {
+              await runtime.pluginHost.loadRegistryForId(reg.id, reg.name, reg.source).catch(() => []);
+            }
+          }
+          entry = runtime.pluginHost.getCatalogEntry(registryId, pluginId);
+        }
+        if (!entry) {
+          return c.json({ error: `Plugin "${pluginId}" not found in registry "${registryId}"` }, 404);
+        }
+
+        const { manifest } = entry;
+        const version = manifest.version ?? '0.0.0';
+        if (requestedVersion && version !== requestedVersion) {
+          return c.json({ error: `Requested version "${requestedVersion}" does not match catalog version "${version}"` }, 404);
+        }
+
+        let bytes: Uint8Array;
+        try {
+          const resolved = await runtime.pluginHost.resolveArtifactBytes(entry);
+          bytes = resolved.bytes;
+        } catch (err) {
+          return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+        }
+
+        const trustedKeys = db
+          .select()
+          .from(schema.trustedPublisherKeys)
+          .where(eq(schema.trustedPublisherKeys.enabled, true))
+          .all();
+
+        const verification = verifyPluginArtifact({
+          bytes,
+          expectedSha256: manifest.sha256 ?? '',
+          signature: manifest.signature,
+          publisherKeyId: manifest.publisherKeyId,
+          trustedKeys,
+        });
+
+        if (
+          verification.status === 'blocked_hash_mismatch' ||
+          verification.status === 'blocked_invalid_signature'
+        ) {
+          return c.json(
+            {
+              error: verification.reason,
+              status: verification.status,
+              verification,
+            },
+            403,
+          );
+        }
+
+        if (verification.status === 'unsigned_requires_approval') {
+          const existingApproval = db
+            .select()
+            .from(schema.approvedPluginArtifacts)
+            .where(
+              and(
+                eq(schema.approvedPluginArtifacts.registrySource, entry.registrySource),
+                eq(schema.approvedPluginArtifacts.pluginId, pluginId),
+                eq(schema.approvedPluginArtifacts.version, version),
+                eq(schema.approvedPluginArtifacts.sha256, verification.computedSha256),
+              ),
+            )
+            .get();
+
+          if (!existingApproval) {
+            const expectedSha256Normalized =
+              typeof body.expectedSha256 === 'string' && body.expectedSha256.trim()
+                ? body.expectedSha256.trim().toLowerCase().replace(/^sha256:/, '')
+                : null;
+            const hashMatchesRequest =
+              !expectedSha256Normalized || expectedSha256Normalized === verification.computedSha256;
+
+            if (body.approveUnsigned !== true || !hashMatchesRequest) {
+              return c.json(
+                {
+                  error: 'Unsigned plugin requires explicit operator approval for this exact artifact hash',
+                  status: 'unsigned_requires_approval',
+                  verification,
+                },
+                403,
+              );
+            }
+
+            db.insert(schema.approvedPluginArtifacts)
+              .values({
+                id: `appr-art-${crypto.randomUUID().slice(0, 8)}`,
+                registrySource: entry.registrySource,
+                pluginId,
+                version,
+                sha256: verification.computedSha256,
+                approvedByUserId: 'operator',
+                approvedAt: new Date().toISOString(),
+              })
+              .run();
+          }
+        }
+
+        // Ensure pluginHost's active registry map points to this exact registryId's entry before configuring
+        await runtime.pluginHost.loadRegistryForId(entry.registryId, entry.registryName, entry.registrySource);
+
+        const configValues: Record<string, string> = {};
+        if (body.config && typeof body.config === 'object') {
+          for (const [k, v] of Object.entries(body.config)) {
+            if (v !== undefined && v !== null) configValues[k] = String(v);
+          }
+        }
+        if (body.secrets && typeof body.secrets === 'object') {
+          for (const [k, v] of Object.entries(body.secrets)) {
+            if (v !== undefined && v !== null) configValues[k] = String(v);
+          }
+        }
+
+        const proxyRef = body.proxyRef ? String(body.proxyRef) : null;
+        try {
+          await runtime.pluginHost.configure(
+            pluginId,
+            configValues,
+            getOAuthSecretKey(),
+            undefined,
+            runtime.getProxiedFetch(proxyRef),
+            verification.computedSha256,
+          );
+        } catch (err) {
+          return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+        }
+
+        const storedConfig = runtime.pluginHost.configurations.get(pluginId);
+        const configJson = JSON.stringify({
+          ...(storedConfig?.config ?? {}),
+          ...(storedConfig?.secrets ?? {}),
+        });
+        const trustState = verification.status === 'verified' ? 'verified' : 'approved_unsigned';
+        const existingPlugin = db
+          .select()
+          .from(schema.plugins)
+          .where(eq(schema.plugins.name, pluginId))
+          .get();
+
+        if (existingPlugin) {
+          const updated = {
+            ...existingPlugin,
+            enabled: true,
+            configJson,
+            proxyRef,
+            version,
+            sha256: verification.computedSha256,
+            registryId,
+            trustState,
+            publisherKeyId: verification.matchedKeyId ?? null,
+          };
+          db.update(schema.plugins).set(updated).where(eq(schema.plugins.id, existingPlugin.id)).run();
+          return c.json({ plugin: updated, verification }, 201);
+        }
+
+        const record = {
+          id: `plugin-${crypto.randomUUID().slice(0, 8)}`,
+          name: pluginId,
+          enabled: true,
+          configJson,
+          proxyRef,
+          version,
+          sha256: verification.computedSha256,
+          registryId,
+          trustState,
+          publisherKeyId: verification.matchedKeyId ?? null,
+          createdAt: new Date().toISOString(),
+        };
+        db.insert(schema.plugins).values(record).run();
+        return c.json({ plugin: record, verification }, 201);
+      },
+    )
+
     // Tool Proxies & Proxy Groups
     .get('/api/tools/proxies', (c) => {
       const proxies = db.select().from(schema.toolProxies).all().map((p) => ({
@@ -1762,6 +2712,50 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       return c.json({ records, totals });
     })
 
+    .get('/api/sessions/:id/usage', (c) => {
+      const id = c.req.param('id');
+      const existing = db.select({ id: schema.chatSessions.id }).from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
+      if (!existing) return c.json({ error: 'Session not found' }, 404);
+      const runs = db
+        .select()
+        .from(schema.runUsageRecords)
+        .where(eq(schema.runUsageRecords.sessionId, id))
+        .orderBy(asc(schema.runUsageRecords.createdAt))
+        .all();
+      const totals = runs.reduce(
+        (acc, r) => ({
+          inputTokens: acc.inputTokens + r.inputTokens,
+          outputTokens: acc.outputTokens + r.outputTokens,
+          cacheReadTokens: acc.cacheReadTokens + r.cacheReadTokens,
+          cacheWriteTokens: acc.cacheWriteTokens + r.cacheWriteTokens,
+        }),
+        { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      );
+      return c.json({ sessionId: id, totals, runs });
+    })
+
+    .get('/api/harnesses/antigravity/quota', async (c) => {
+      const connectionId = c.req.query('connectionId') || 'antigravity';
+      const refresh = c.req.query('refresh');
+      if (refresh === '1' || refresh === 'true') {
+        runtime.harnessAuth.clearAntigravityUsageCache(connectionId);
+      }
+      const authInfo = await runtime.harnessAuth.checkStatus('antigravity', connectionId).catch(() => null);
+      return c.json({
+        harness: 'antigravity',
+        connectionId,
+        authenticated: Boolean(authInfo?.authenticated),
+        summary: authInfo?.usageLimits?.summary ?? 'Antigravity Account Quota',
+        windows: (authInfo?.usageLimits?.windows ?? []).map((w) => ({
+          label: w.label,
+          usedPercent: w.usedPercent ?? 0,
+          remainingPercent: Math.max(0, Math.min(100, 100 - (w.usedPercent ?? 0))),
+          resetsAt: w.resetsAt,
+        })),
+        fetchedAt: new Date().toISOString(),
+      });
+    })
+
     // Connectors
     .get('/api/connectors', (c) => {
       const list = db.select().from(schema.connectors).all().map(({ tokenHash: _, ...rest }) => { const live = runtime.connectorHub.connectors.find(c => c.id === rest.id); return { ...rest, status: live ? 'online' : 'offline', exposedToolsJson: JSON.stringify(live?.servers.flatMap(s => s.tools) ?? []), lastSeenAt: live ? new Date(live.lastSeen).toISOString() : rest.lastSeenAt }; });
@@ -1903,10 +2897,22 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       addHarness(conn.id);
       return c.json({ added: true });
     })
-    .post('/api/sandboxes/:harness/start', rpcInput<{ json: { agentId?: string } }>(), async (c) => {
+    .post('/api/sandboxes/:harness/start', rpcInput<{ json: { agentId?: string; sessionId?: string; projectId?: string } }>(), async (c) => {
       const conn = resolveConnection(c.req.param('harness')); if (!conn) return c.json({ error: 'Unknown harness' }, 400);
       const body = await c.req.json().catch(() => ({}));
-      const name = await runtime.dockerManager.startInstance(conn.kind, String(body.agentId ?? 'default'), runtime.workspace, conn.id);
+      let workspaceDir: string | undefined;
+      if (typeof body.sessionId === 'string' && body.sessionId.trim()) {
+        const sess = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, body.sessionId.trim())).get();
+        if (sess) {
+          workspaceDir = runtime.resolveSessionWorkspaceDir(sess);
+        }
+      } else if (typeof body.projectId === 'string' && body.projectId.trim()) {
+        const projId = body.projectId.trim();
+        const proj = db.select({ id: schema.projects.id }).from(schema.projects).where(eq(schema.projects.id, projId)).get();
+        if (!proj) return c.json({ error: 'Project not found' }, 404);
+        workspaceDir = runtime.workspaceManager.ensureWorkspace('project', projId);
+      }
+      const name = await runtime.dockerManager.startInstance(conn.kind, String(body.agentId ?? 'default'), runtime.workspace, conn.id, workspaceDir);
       addHarness(conn.id);
       broadcast('sandbox:status', { harness: conn.id, status: 'running' }); return c.json({ sandbox: { harness: conn.id, status: 'running' as const, name } });
     })
@@ -2261,6 +3267,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           hasApiKey: Boolean(p.apiKeyEnc),
           allowInsecureTls: p.allowInsecureTls,
           models,
+          warmupConfig: p.kind === 'openai' ? parseWarmupConfig(p.warmupConfigJson) : { enabled: false, driver: 'none' },
           enabled: p.enabled,
           createdAt: p.createdAt,
         };
@@ -2277,6 +3284,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           modelId?: string;
           apiKey?: string;
           allowInsecureTls?: boolean;
+          warmupConfig?: ProviderWarmupConfig;
           enabled?: boolean;
         };
       }>(),
@@ -2296,6 +3304,10 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             timeoutMs: 6_000,
           }).catch(() => []);
         }
+        const warmupConfig: ProviderWarmupConfig =
+          kind === 'openai' && body.warmupConfig
+            ? ProviderWarmupConfigSchema.parse(body.warmupConfig)
+            : { enabled: false, driver: 'none' };
         const record = {
           id: `dapi-${crypto.randomUUID().slice(0, 8)}`,
           kind,
@@ -2305,6 +3317,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           apiKeyEnc: apiKey ? encryptSecret(apiKey, getOAuthSecretKey()) : null,
           allowInsecureTls: Boolean(body.allowInsecureTls),
           modelsJson: JSON.stringify(models),
+          warmupConfigJson: JSON.stringify(warmupConfig),
           enabled: body.enabled ?? true,
           createdAt: new Date().toISOString(),
         };
@@ -2320,6 +3333,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               hasApiKey: Boolean(record.apiKeyEnc),
               allowInsecureTls: record.allowInsecureTls,
               models,
+              warmupConfig,
               enabled: record.enabled,
               createdAt: record.createdAt,
             },
@@ -2337,6 +3351,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           modelId?: string | null;
           apiKey?: string | null;
           allowInsecureTls?: boolean;
+          warmupConfig?: ProviderWarmupConfig;
           enabled?: boolean;
         };
       }>(),
@@ -2345,6 +3360,10 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         const body = await c.req.json();
         const existing = db.select().from(schema.directApiProviders).where(eq(schema.directApiProviders.id, id)).get();
         if (!existing) return c.json({ error: 'Direct API provider not found' }, 404);
+        const nextWarmup =
+          body.warmupConfig !== undefined && existing.kind === 'openai'
+            ? JSON.stringify(ProviderWarmupConfigSchema.parse(body.warmupConfig))
+            : existing.warmupConfigJson;
         const updated = {
           ...existing,
           ...(body.name !== undefined ? { name: String(body.name).trim() || existing.name } : {}),
@@ -2354,6 +3373,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             ? { apiKeyEnc: body.apiKey ? encryptSecret(String(body.apiKey).trim(), getOAuthSecretKey()) : null }
             : {}),
           ...(body.allowInsecureTls !== undefined ? { allowInsecureTls: Boolean(body.allowInsecureTls) } : {}),
+          warmupConfigJson: nextWarmup,
           ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
         };
         db.update(schema.directApiProviders).set(updated).where(eq(schema.directApiProviders.id, id)).run();
@@ -2530,8 +3550,307 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       },
     )
     .delete('/api/routers/:id', (c) => {
-      db.delete(schema.routers).where(eq(schema.routers.id, c.req.param('id'))).run();
+      const id = c.req.param('id');
+      db.delete(schema.routerPresets).where(eq(schema.routerPresets.routerId, id)).run();
+      db.delete(schema.routers).where(eq(schema.routers.id, id)).run();
       return c.json({ deleted: true });
+    })
+
+    // Router Presets (#12)
+    .get('/api/routers/:id/presets', (c) => {
+      const routerId = c.req.param('id');
+      const rows = db
+        .select()
+        .from(schema.routerPresets)
+        .where(eq(schema.routerPresets.routerId, routerId))
+        .all();
+      return c.json({ presets: rows.map(serializeRouterPreset) });
+    })
+    .post(
+      '/api/routers/:id/presets',
+      rpcInput<{
+        json: {
+          name: string;
+          routingProviderId?: string | null;
+          routingHarness?: string | null;
+          routingModel?: string;
+          policy?: 'any' | 'local_only';
+          agentModelOverrides?: Record<string, { providerId?: string | null; harness?: string | null; model: string }>;
+          isDefault?: boolean;
+        };
+      }>(),
+      async (c) => {
+        const routerId = c.req.param('id');
+        const routerRow = db.select().from(schema.routers).where(eq(schema.routers.id, routerId)).get();
+        if (!routerRow) return c.json({ error: 'Router not found' }, 404);
+        const body = await c.req.json();
+        const name = String(body.name ?? '').trim();
+        if (!name) return c.json({ error: 'Preset name is required' }, 400);
+        const policy = body.policy === 'local_only' ? 'local_only' : 'any';
+        const isDefault = Boolean(body.isDefault);
+        if (isDefault) {
+          db.update(schema.routerPresets)
+            .set({ isDefault: false })
+            .where(eq(schema.routerPresets.routerId, routerId))
+            .run();
+        }
+        const now = new Date().toISOString();
+        const record = {
+          id: `preset-${crypto.randomUUID().slice(0, 8)}`,
+          routerId,
+          name,
+          routingProviderId: body.routingProviderId ? String(body.routingProviderId) : null,
+          routingHarness: body.routingHarness ? String(body.routingHarness) : null,
+          routingModel: String(body.routingModel ?? ''),
+          policy,
+          agentModelOverridesJson: JSON.stringify(body.agentModelOverrides ?? {}),
+          isDefault,
+          createdAt: now,
+          updatedAt: now,
+        };
+        db.insert(schema.routerPresets).values(record).run();
+        return c.json({ preset: serializeRouterPreset(record) }, 201);
+      },
+    )
+    .patch(
+      '/api/routers/:id/presets/:presetId',
+      rpcInput<{
+        json: {
+          name?: string;
+          routingProviderId?: string | null;
+          routingHarness?: string | null;
+          routingModel?: string;
+          policy?: 'any' | 'local_only';
+          agentModelOverrides?: Record<string, { providerId?: string | null; harness?: string | null; model: string }>;
+          isDefault?: boolean;
+        };
+      }>(),
+      async (c) => {
+        const routerId = c.req.param('id');
+        const presetId = c.req.param('presetId');
+        const existing = db
+          .select()
+          .from(schema.routerPresets)
+          .where(and(eq(schema.routerPresets.id, presetId), eq(schema.routerPresets.routerId, routerId)))
+          .get();
+        if (!existing) return c.json({ error: 'Router preset not found' }, 404);
+        const body = await c.req.json();
+        if (body.isDefault === true) {
+          db.update(schema.routerPresets)
+            .set({ isDefault: false })
+            .where(eq(schema.routerPresets.routerId, routerId))
+            .run();
+        }
+        const updated = {
+          ...existing,
+          ...(body.name !== undefined ? { name: String(body.name).trim() || existing.name } : {}),
+          ...(body.routingProviderId !== undefined
+            ? { routingProviderId: body.routingProviderId ? String(body.routingProviderId) : null }
+            : {}),
+          ...(body.routingHarness !== undefined
+            ? { routingHarness: body.routingHarness ? String(body.routingHarness) : null }
+            : {}),
+          ...(body.routingModel !== undefined ? { routingModel: String(body.routingModel) } : {}),
+          ...(body.policy !== undefined ? { policy: body.policy === 'local_only' ? 'local_only' : 'any' } : {}),
+          ...(body.agentModelOverrides !== undefined
+            ? { agentModelOverridesJson: JSON.stringify(body.agentModelOverrides ?? {}) }
+            : {}),
+          ...(body.isDefault !== undefined ? { isDefault: Boolean(body.isDefault) } : {}),
+          updatedAt: new Date().toISOString(),
+        };
+        db.update(schema.routerPresets).set(updated).where(eq(schema.routerPresets.id, presetId)).run();
+        return c.json({ preset: serializeRouterPreset(updated) });
+      },
+    )
+    .delete('/api/routers/:id/presets/:presetId', (c) => {
+      const routerId = c.req.param('id');
+      const presetId = c.req.param('presetId');
+      db.delete(schema.routerPresets)
+        .where(and(eq(schema.routerPresets.id, presetId), eq(schema.routerPresets.routerId, routerId)))
+        .run();
+      return c.json({ deleted: true });
+    })
+
+    // Local Model Preloading (#14)
+    .get('/api/models/preload/status', (c) => {
+      const routerId = c.req.query('routerId');
+      const presetId = c.req.query('presetId');
+      let providerId = c.req.query('providerId') ?? null;
+      let model = c.req.query('model') ?? '';
+      const allProviders = loadConfiguredProviders(db);
+
+      if (routerId) {
+        const routerRow = db.select().from(schema.routers).where(eq(schema.routers.id, routerId)).get();
+        if (!routerRow) return c.json({ error: 'Router not found' }, 404);
+        const presetRow = presetId
+          ? db
+              .select()
+              .from(schema.routerPresets)
+              .where(and(eq(schema.routerPresets.id, presetId), eq(schema.routerPresets.routerId, routerId)))
+              .get()
+          : db
+              .select()
+              .from(schema.routerPresets)
+              .where(and(eq(schema.routerPresets.routerId, routerId), eq(schema.routerPresets.isDefault, true)))
+              .get();
+        const resolved = resolveEffectiveRouterModel({
+          router: routerRow,
+          preset: presetRow ? serializeRouterPreset(presetRow) : null,
+          providers: allProviders,
+        });
+        if (!resolved.canPreload || !resolved.providerId) {
+          return c.json({
+            canPreload: false,
+            skipReason: resolved.skipReason ?? 'unsupported',
+            providerId: resolved.providerId,
+            model: resolved.model,
+            state: { status: 'idle', updatedAt: new Date().toISOString() },
+          });
+        }
+        providerId = resolved.providerId;
+        model = resolved.model;
+      }
+
+      if (!providerId || !model) {
+        return c.json({
+          canPreload: false,
+          skipReason: 'missing_target',
+          providerId,
+          model,
+          state: { status: 'idle', updatedAt: new Date().toISOString() },
+        });
+      }
+      const provider = allProviders.find((p) => p.id === providerId);
+      const canPreload = Boolean(provider?.warmupConfig?.enabled && provider.warmupConfig.driver !== 'none');
+      const state = modelPreloadManager.getState(providerId, model);
+      return c.json({
+        canPreload,
+        skipReason: canPreload ? undefined : 'warmup_disabled',
+        providerId,
+        model,
+        state,
+      });
+    })
+    .post(
+      '/api/models/preload',
+      rpcInput<{
+        json: {
+          providerId?: string;
+          model?: string;
+          routerId?: string;
+          presetId?: string;
+        };
+      }>(),
+      async (c) => {
+        const body = await c.req.json();
+        const allProviders = loadConfiguredProviders(db);
+        let providerId: string | null = body.providerId ? String(body.providerId) : null;
+        let model = body.model ? String(body.model) : '';
+
+        if (body.routerId) {
+          const routerRow = db
+            .select()
+            .from(schema.routers)
+            .where(eq(schema.routers.id, String(body.routerId)))
+            .get();
+          if (!routerRow) return c.json({ error: 'Router not found' }, 404);
+          const presetRow = body.presetId
+            ? db
+                .select()
+                .from(schema.routerPresets)
+                .where(
+                  and(
+                    eq(schema.routerPresets.id, String(body.presetId)),
+                    eq(schema.routerPresets.routerId, routerRow.id),
+                  ),
+                )
+                .get()
+            : db
+                .select()
+                .from(schema.routerPresets)
+                .where(
+                  and(
+                    eq(schema.routerPresets.routerId, routerRow.id),
+                    eq(schema.routerPresets.isDefault, true),
+                  ),
+                )
+                .get();
+          const resolved = resolveEffectiveRouterModel({
+            router: routerRow,
+            preset: presetRow ? serializeRouterPreset(presetRow) : null,
+            providers: allProviders,
+          });
+          if (!resolved.canPreload || !resolved.providerId || !resolved.provider) {
+            return c.json({
+              status: 'unsupported',
+              reason: resolved.skipReason ?? 'unsupported',
+              providerId: resolved.providerId,
+              model: resolved.model,
+            });
+          }
+          providerId = resolved.providerId;
+          model = resolved.model;
+        }
+
+        if (!providerId || !model) {
+          return c.json({ status: 'unsupported', reason: 'missing_target' });
+        }
+        const rawProvider = db
+          .select()
+          .from(schema.directApiProviders)
+          .where(eq(schema.directApiProviders.id, providerId))
+          .get();
+        const providerInfo = allProviders.find((p) => p.id === providerId);
+        if (!rawProvider || !providerInfo) {
+          return c.json({ status: 'unsupported', reason: 'provider_not_found' });
+        }
+        const result = await modelPreloadManager.preload({
+          provider: providerInfo,
+          model,
+          apiKey: rawProvider.apiKeyEnc ? decryptSecret(rawProvider.apiKeyEnc, getOAuthSecretKey()) : undefined,
+          allowInsecureTls: rawProvider.allowInsecureTls,
+        });
+        return c.json(result, result.status === 'error' ? 502 : 200);
+      },
+    )
+
+    // Test Pipelines (#20)
+    .post('/api/test-pipelines/validate', async (c) => {
+      const body = await c.req.json();
+      const result = validateTestPipelineSuite(db, body);
+      return c.json(result, result.valid ? 200 : 400);
+    })
+    .post('/api/test-pipelines/runs', async (c) => {
+      const body = await c.req.json();
+      const validation = validateTestPipelineSuite(db, body);
+      if (!validation.valid) {
+        return c.json(validation, 400);
+      }
+      const session = await auth.api.getSession({ headers: c.req.raw.headers });
+      const result = await executeTestPipelineRun(db, runtime, {
+        suite: validation.suite,
+        userId: session?.user?.id ?? null,
+      });
+      return c.json({ runId: result.run.id, ...result }, 201);
+    })
+    .get('/api/test-pipelines/runs', (c) => {
+      return c.json({ runs: listTestPipelineRuns(db) });
+    })
+    .get('/api/test-pipelines/runs/:id', (c) => {
+      const found = getTestPipelineRun(db, c.req.param('id'));
+      if (!found) return c.json({ error: 'Test pipeline run not found' }, 404);
+      return c.json(found);
+    })
+    .post('/api/test-pipelines/runs/:id/rerun', async (c) => {
+      const session = await auth.api.getSession({ headers: c.req.raw.headers });
+      try {
+        const result = await rerunTestPipeline(db, runtime, c.req.param('id'), {
+          userId: session?.user?.id ?? null,
+        });
+        return c.json({ runId: result.run.id, ...result }, 201);
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+      }
     })
 
     // External MCP Gateway Bearer Tokens
@@ -2545,14 +3864,21 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       return c.json({ tokens });
     })
 
-    .post('/api/settings/tokens', rpcInput<{ json: { tokenType?: 'mcp' | 'api'; agentProfileId?: string; label?: string } }>(), async (c) => {
+    .post('/api/settings/tokens', rpcInput<{ json: { tokenType?: 'mcp' | 'api'; scope?: 'full' | 'mcp' | 'test'; agentProfileId?: string; label?: string } }>(), async (c) => {
       const body = await c.req.json();
       const tokenType = body.tokenType === 'api' ? 'api' : 'mcp';
+      const scope =
+        tokenType === 'mcp'
+          ? 'mcp'
+          : body.scope === 'test'
+            ? 'test'
+            : 'full';
       const session = await auth.api.getSession({ headers: c.req.raw.headers });
       const rawToken = `${tokenType === 'api' ? 'ern_api_' : 'ern_mcp_'}${randomBytes(20).toString('hex')}`;
       const record = {
         id: `tok-${crypto.randomUUID().slice(0, 8)}`,
         tokenType,
+        scope,
         userId: session?.user?.id ?? null,
         agentProfileId: tokenType === 'api' ? '' : String(body.agentProfileId ?? 'agent-research'),
         label: String(body.label ?? (tokenType === 'api' ? 'External API Token' : 'External Agent')),
@@ -2769,6 +4095,13 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   app.route('/api/scheduled-tasks', createScheduledTasksRoutes({ db, scheduler: runtime.scheduler, broadcast }));
   app.route('/api/bots', createBotsRoutes({ db, broadcast, runTask: (taskId, opts) => runtime.scheduler.runTask(taskId, opts) }));
   app.route('/api/notifications', createNotificationsRoutes({ db, broadcast }));
+
+  registerProviderLoginRoutes(app, { db, harnessAuth: runtime.harnessAuth });
+
+  // Mount modular Projects, Library, and Session Filter routes
+  app.route('/', createProjectRoutes(db, runtime));
+  app.route('/', createLibraryRoutes(db, runtime));
+  app.route('/', createSessionFilterRoutes(db, auth));
 
   // Serve built React/Vite Web UI when present (all-in-one Docker / production mode)
   const webDistDir = resolve(process.env.ERNESTE_WEB_DIST ?? resolve(import.meta.dir, '../../web/dist'));

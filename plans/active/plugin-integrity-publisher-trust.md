@@ -1,8 +1,8 @@
 ---
 title: Plugin Integrity and Publisher Trust
-status: draft
+status: approved
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 issues: [8]
 created: 2026-12-11
 ---
@@ -92,15 +92,15 @@ When `unsigned_requires_approval` is returned, the UI must display:
 ---
 
 ## Acceptance Criteria
-- [ ] A signed plugin from a trusted publisher key verifies and installs without an unsigned-approval prompt.
-- [ ] An unsigned plugin prompts for explicit approval showing registry/source, plugin, version, SHA-256, requested access, and host-process warning; approving records that exact artifact only.
-- [ ] Updating an approved unsigned plugin to a new version requires a fresh approval.
-- [ ] A hash mismatch or broken/untrusted signature always blocks installation and activation (never downgraded to unsigned).
-- [ ] Modifying an installed plugin's bytes on disk causes activation to fail closed on next load.
+- [x] A signed plugin from a trusted publisher key verifies and installs without an unsigned-approval prompt.
+- [x] An unsigned plugin prompts for explicit approval showing registry/source, plugin, version, SHA-256, requested access, and host-process warning; approving records that exact artifact only.
+- [x] Updating an approved unsigned plugin to a new version requires a fresh approval.
+- [x] A hash mismatch or broken/untrusted signature always blocks installation and activation (never downgraded to unsigned).
+- [x] Modifying an installed plugin's bytes on disk causes activation to fail closed on next load.
 
 ---
 
 ## Progress
-- [ ] Slice 1: Artifact Verifier Core
-- [ ] Slice 2: Schema, Trust Store & Pre-Activation Guard
-- [ ] Slice 3: Trust Management & Unsigned Approval UI
+- [x] Slice 1: Artifact Verifier Core
+- [x] Slice 2: Schema, Trust Store & Pre-Activation Guard
+- [x] Slice 3: Trust Management & Unsigned Approval UI

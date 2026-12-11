@@ -120,8 +120,33 @@ CREATE TABLE IF NOT EXISTS plugins (
   enabled INTEGER NOT NULL DEFAULT 1,
   config_json TEXT NOT NULL DEFAULT '{}',
   proxy_ref TEXT,
+  version TEXT,
+  sha256 TEXT,
+  registry_id TEXT,
+  trust_state TEXT,
+  publisher_key_id TEXT,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS trusted_publisher_keys (
+  id TEXT PRIMARY KEY,
+  publisher_name TEXT NOT NULL,
+  key_id TEXT NOT NULL,
+  algorithm TEXT NOT NULL DEFAULT 'ed25519',
+  public_key_pem TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS approved_plugin_artifacts (
+  id TEXT PRIMARY KEY,
+  registry_source TEXT NOT NULL,
+  plugin_id TEXT NOT NULL,
+  version TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  approved_by_user_id TEXT NOT NULL,
+  approved_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS approved_plugin_artifacts_tuple_idx
+  ON approved_plugin_artifacts(registry_source, plugin_id, version, sha256);
 CREATE TABLE IF NOT EXISTS plugin_registries (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -169,6 +194,7 @@ CREATE TABLE IF NOT EXISTS connectors (
 CREATE TABLE IF NOT EXISTS bearer_tokens (
   id TEXT PRIMARY KEY,
   token_type TEXT NOT NULL DEFAULT 'mcp',
+  scope TEXT NOT NULL DEFAULT 'full',
   user_id TEXT,
   agent_profile_id TEXT NOT NULL,
   label TEXT NOT NULL,
@@ -190,6 +216,7 @@ CREATE TABLE IF NOT EXISTS direct_api_providers (
   api_key_enc TEXT,
   allow_insecure_tls INTEGER NOT NULL DEFAULT 0,
   models_json TEXT NOT NULL DEFAULT '[]',
+  warmup_config_json TEXT NOT NULL DEFAULT '{}',
   enabled INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL
 );
@@ -304,6 +331,133 @@ CREATE TABLE IF NOT EXISTS notifications (
   read_at TEXT,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS run_usage_records (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  message_id TEXT,
+  harness TEXT NOT NULL,
+  model TEXT NOT NULL DEFAULT '',
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+  raw_usage_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS harness_provider_logins (
+  id TEXT PRIMARY KEY,
+  harness TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  label TEXT NOT NULL,
+  auth_kind TEXT NOT NULL DEFAULT 'api_key',
+  encrypted_secret TEXT,
+  status TEXT NOT NULL DEFAULT 'disconnected',
+  last_checked_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS skill_sources (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  repo_url TEXT,
+  branch TEXT,
+  encrypted_token TEXT,
+  pinned_commit TEXT,
+  latest_commit TEXT,
+  last_checked_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS skills (
+  id TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL REFERENCES skill_sources(id),
+  slug TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL,
+  source_path TEXT,
+  min_context_tier TEXT NOT NULL DEFAULT 'standard',
+  pinned_commit TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_skills_source_slug ON skills(source_id, slug);
+CREATE TABLE IF NOT EXISTS skill_assignments (
+  id TEXT PRIMARY KEY,
+  owner_type TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  skill_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_assignments_owner_skill ON skill_assignments(owner_type, owner_id, skill_id);
+CREATE TABLE IF NOT EXISTS router_presets (
+  id TEXT PRIMARY KEY,
+  router_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  routing_provider_id TEXT,
+  routing_harness TEXT,
+  routing_model TEXT NOT NULL DEFAULT '',
+  policy TEXT NOT NULL DEFAULT 'any',
+  agent_model_overrides_json TEXT NOT NULL DEFAULT '{}',
+  is_default INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS test_pipeline_runs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT,
+  suite_name TEXT NOT NULL,
+  suite_snapshot_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued',
+  summary_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS test_pipeline_results (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL,
+  variant_id TEXT NOT NULL,
+  case_id TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  expected_agent TEXT NOT NULL,
+  actual_agent TEXT,
+  outcome TEXT NOT NULL,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT
+);
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  icon TEXT,
+  color TEXT,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_agent_overrides (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  agent_profile_id TEXT NOT NULL,
+  removed INTEGER NOT NULL DEFAULT 0,
+  overrides_json TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS project_agent_overrides_project_agent_idx
+  ON project_agent_overrides (project_id, agent_profile_id);
+CREATE TABLE IF NOT EXISTS session_filter_presets (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  criteria_json TEXT NOT NULL DEFAULT '{}',
+  is_default INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;
 
 export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite') {
@@ -326,8 +480,23 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   if (!sessCols.some((c) => c.name === 'router_id')) {
     sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN router_id TEXT');
   }
+  if (!sessCols.some((c) => c.name === 'preset_id')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN preset_id TEXT');
+  }
   if (!sessCols.some((c) => c.name === 'routed_to_agent_id')) {
     sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN routed_to_agent_id TEXT');
+  }
+  if (!sessCols.some((c) => c.name === 'compacted_summary')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN compacted_summary TEXT');
+  }
+  if (!sessCols.some((c) => c.name === 'compacted_at_message_id')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN compacted_at_message_id TEXT');
+  }
+  if (!sessCols.some((c) => c.name === 'project_id')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN project_id TEXT');
+  }
+  if (!sessCols.some((c) => c.name === 'archived')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
   }
   const mcpCols = sqlite.query('PRAGMA table_info(remote_mcps)').all() as Array<{ name: string }>;
   const searchCols = sqlite.query('PRAGMA table_info(web_search_providers)').all() as Array<{ name: string }>;
@@ -343,12 +512,34 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   if (!pluginCols.some((c) => c.name === 'proxy_ref')) {
     sqlite.exec('ALTER TABLE plugins ADD COLUMN proxy_ref TEXT');
   }
+  if (!pluginCols.some((c) => c.name === 'version')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN version TEXT');
+  }
+  if (!pluginCols.some((c) => c.name === 'sha256')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN sha256 TEXT');
+  }
+  if (!pluginCols.some((c) => c.name === 'registry_id')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN registry_id TEXT');
+  }
+  if (!pluginCols.some((c) => c.name === 'trust_state')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN trust_state TEXT');
+  }
+  if (!pluginCols.some((c) => c.name === 'publisher_key_id')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN publisher_key_id TEXT');
+  }
   const tokenCols = sqlite.query('PRAGMA table_info(bearer_tokens)').all() as { name: string }[];
   if (!tokenCols.some((c) => c.name === 'token_type')) {
     sqlite.exec("ALTER TABLE bearer_tokens ADD COLUMN token_type TEXT NOT NULL DEFAULT 'mcp'");
   }
   if (!tokenCols.some((c) => c.name === 'user_id')) {
     sqlite.exec('ALTER TABLE bearer_tokens ADD COLUMN user_id TEXT');
+  }
+  if (!tokenCols.some((c) => c.name === 'scope')) {
+    sqlite.exec("ALTER TABLE bearer_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'full'");
+  }
+  const dpCols = sqlite.query('PRAGMA table_info(direct_api_providers)').all() as { name: string }[];
+  if (!dpCols.some((c) => c.name === 'warmup_config_json')) {
+    sqlite.exec("ALTER TABLE direct_api_providers ADD COLUMN warmup_config_json TEXT NOT NULL DEFAULT '{}'");
   }
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS harness_connections (

@@ -12,6 +12,7 @@ import {
 import { Input } from './ui/input';
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from './ui/popover';
 import { Switch } from './ui/switch';
+import { VoicePlayground } from './VoicePlayground';
 import {
   speechSupported,
   useDictation,
@@ -678,6 +679,12 @@ export function VoiceSettings() {
         )}
         {speech.error && <p role="status">{speech.error}</p>}
       </section>
+
+      <VoicePlayground
+        inputProviders={inputProviders}
+        voices={voices}
+        canConfigureStt={Boolean(status?.canConfigure)}
+      />
 
       <Dialog open={inputDialogOpen} onOpenChange={setInputDialogOpen}>
         <DialogPortal>

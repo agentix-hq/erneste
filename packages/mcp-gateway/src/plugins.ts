@@ -3,8 +3,12 @@ import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { encryptSecret, decryptSecret } from './secrets';
+import { computeSha256Hex } from './plugin-trust';
 import { obsidianPlugin } from './starter-plugins/obsidian';
 import { smartHomePlugin } from './starter-plugins/smart-home';
+import { imapPlugin } from './starter-plugins/imap';
+import { caldavPlugin } from './starter-plugins/caldav';
+import { opencodeBrowsePlugin } from './starter-plugins/opencode-browse';
 import type { ConnectorToolTransport } from './remote-mcp';
 
 export interface ToolDefinition {
@@ -26,11 +30,29 @@ export interface PluginManifest {
   entrypoint?: string;
   artifact?: string;
   enabled?: boolean;
+  sha256?: string;
+  signature?: string;
+  publisherKeyId?: string;
+  requestedAccess?: string[];
+  configSchema?: {
+    configFields?: PluginFieldSpec[];
+    secretFields?: PluginFieldSpec[];
+  };
+  registryId?: string;
+  registryName?: string;
+  registrySource?: string;
   config?: string[];
   secrets?: string[];
   configFields?: PluginFieldSpec[];
   secretFields?: PluginFieldSpec[];
   tools?: ToolDefinition[];
+}
+export interface PluginCatalogEntry {
+  registryId: string;
+  registryName: string;
+  registrySource: string;
+  manifest: PluginManifest;
+  baseDir?: string;
 }
 export interface SubpolarRegistryDocument {
   version?: string | number;
@@ -98,12 +120,12 @@ export class PluginHost implements ConnectorToolTransport {
     string,
     { manifest: PluginManifest; baseDir?: string }
   >();
+  private catalogByRegistry = new Map<string, PluginCatalogEntry>();
 
-  /** Load a local or remote subpolar-tools plugin registry (catalog.json). */
-  async loadRegistry(
+  private async fetchRegistryCatalog(
     source: string | URL,
     fetcher: typeof fetch = fetch,
-  ): Promise<PluginManifest[]> {
+  ): Promise<{ manifests: PluginManifest[]; baseDir?: string; sourceStr: string }> {
     let raw: unknown;
     let baseDir: string | undefined;
     const sourceStr = source instanceof URL ? source.href : source;
@@ -118,11 +140,119 @@ export class PluginHost implements ConnectorToolTransport {
       baseDir = dirname(filePath);
       raw = JSON.parse(await readFile(filePath, 'utf8'));
     }
-    const manifests = parseRegistryCatalog(raw);
+    return { manifests: parseRegistryCatalog(raw), baseDir, sourceStr };
+  }
+
+  /** Load a local or remote subpolar-tools plugin registry (catalog.json). */
+  async loadRegistry(
+    source: string | URL,
+    fetcher: typeof fetch = fetch,
+  ): Promise<PluginManifest[]> {
+    const { manifests, baseDir } = await this.fetchRegistryCatalog(source, fetcher);
     for (const manifest of manifests) {
       this.registry.set(manifest.id, { manifest, baseDir });
     }
     return manifests;
+  }
+
+  /** Load a registry scoped to a specific registryId so duplicate plugin IDs across registries never collide. */
+  async loadRegistryForId(
+    registryId: string,
+    registryName: string,
+    source: string | URL,
+    fetcher: typeof fetch = fetch,
+  ): Promise<PluginManifest[]> {
+    const { manifests, baseDir, sourceStr } = await this.fetchRegistryCatalog(source, fetcher);
+    this.removeRegistry(registryId);
+    const enriched: PluginManifest[] = [];
+    for (const rawManifest of manifests) {
+      const manifest: PluginManifest = {
+        ...rawManifest,
+        registryId,
+        registryName,
+        registrySource: sourceStr,
+      };
+      this.catalogByRegistry.set(`${registryId}::${manifest.id}`, {
+        registryId,
+        registryName,
+        registrySource: sourceStr,
+        manifest,
+        baseDir,
+      });
+      this.registry.set(manifest.id, { manifest, baseDir });
+      enriched.push(manifest);
+    }
+    return enriched;
+  }
+
+  /** Remove all catalog entries associated with a given registryId. */
+  removeRegistry(registryId: string): void {
+    const prefix = `${registryId}::`;
+    for (const key of [...this.catalogByRegistry.keys()]) {
+      if (key.startsWith(prefix)) {
+        this.catalogByRegistry.delete(key);
+      }
+    }
+  }
+
+  /** List all disambiguated catalog entries across all loaded registries. */
+  listCatalogEntries(): PluginCatalogEntry[] {
+    return [...this.catalogByRegistry.values()];
+  }
+
+  /** Look up a specific plugin catalog entry by (registryId, pluginId). */
+  getCatalogEntry(
+    registryId: string,
+    pluginId: string,
+  ): PluginCatalogEntry | undefined {
+    return this.catalogByRegistry.get(`${registryId}::${pluginId}`);
+  }
+
+  private resolveLocalEntrypoint(
+    manifest: PluginManifest,
+    baseDir?: string,
+  ): string | undefined {
+    const candidates: string[] = [];
+    if (manifest.entrypoint && !manifest.entrypoint.startsWith('http://') && !manifest.entrypoint.startsWith('https://')) {
+      candidates.push(
+        isAbsolute(manifest.entrypoint)
+          ? manifest.entrypoint
+          : baseDir
+            ? resolve(baseDir, manifest.entrypoint)
+            : manifest.entrypoint,
+      );
+    }
+    if (manifest.artifact && !manifest.artifact.startsWith('http://') && !manifest.artifact.startsWith('https://') && baseDir) {
+      candidates.push(resolve(baseDir, manifest.artifact, 'index.js'));
+      candidates.push(resolve(baseDir, manifest.artifact));
+    }
+    if (baseDir) {
+      candidates.push(resolve(baseDir, manifest.id, 'index.js'));
+    }
+    return candidates.find((c) => existsSync(c));
+  }
+
+  /** Resolve artifact bytes for integrity/signature verification (local file, remote URL, or built-in starter). */
+  async resolveArtifactBytes(
+    entry: { manifest: PluginManifest; baseDir?: string },
+    fetcher: typeof fetch = fetch,
+  ): Promise<{ bytes: Uint8Array; filePath?: string }> {
+    const { manifest, baseDir } = entry;
+    const localPath = this.resolveLocalEntrypoint(manifest, baseDir);
+    if (localPath) {
+      const buf = await readFile(localPath);
+      return { bytes: new Uint8Array(buf), filePath: localPath };
+    }
+    const remoteUrl = [manifest.artifact, manifest.entrypoint].find(
+      (u) => typeof u === 'string' && (u.startsWith('http://') || u.startsWith('https://')),
+    );
+    if (remoteUrl) {
+      const res = await fetcher(remoteUrl);
+      if (!res.ok) throw new Error(`Plugin artifact HTTP ${res.status}`);
+      return { bytes: new Uint8Array(await res.arrayBuffer()) };
+    }
+    const canonical = `builtin:${manifest.id}@${manifest.version ?? '0.0.0'}`;
+    return { bytes: new TextEncoder().encode(canonical) };
   }
 
   /** List all plugin manifests loaded from starter or external subpolar-tools registries. */
@@ -137,6 +267,7 @@ export class PluginHost implements ConnectorToolTransport {
     key: Uint8Array,
     catalogPath: string | URL = new URL('./starter-plugins/catalog.json', import.meta.url),
     fetcher: typeof fetch = fetch,
+    expectedSha256?: string,
   ): Promise<void> {
     if (!this.registry.has(id)) {
       await this.loadRegistry(catalogPath);
@@ -182,27 +313,7 @@ export class PluginHost implements ConnectorToolTransport {
       }
     }
 
-    const resolveEntrypoint = (): string | undefined => {
-      const candidates: string[] = [];
-      if (manifest.entrypoint) {
-        candidates.push(
-          isAbsolute(manifest.entrypoint)
-            ? manifest.entrypoint
-            : baseDir
-              ? resolve(baseDir, manifest.entrypoint)
-              : manifest.entrypoint,
-        );
-      }
-      if (manifest.artifact && baseDir) {
-        candidates.push(resolve(baseDir, manifest.artifact, 'index.js'));
-        candidates.push(resolve(baseDir, manifest.artifact));
-      }
-      if (baseDir) {
-        candidates.push(resolve(baseDir, id, 'index.js'));
-      }
-      return candidates.find((c) => existsSync(c));
-    };
-    const resolvedEntrypoint = resolveEntrypoint();
+    const resolvedEntrypoint = this.resolveLocalEntrypoint(manifest, baseDir);
 
     let plugin: Plugin;
     if (id === 'obsidian' && !resolvedEntrypoint) plugin = obsidianPlugin(config.vaultPath!);
@@ -229,7 +340,43 @@ export class PluginHost implements ConnectorToolTransport {
             body: JSON.stringify({ state }),
           }),
       });
+    } else if (id === 'imap' && !resolvedEntrypoint) {
+      plugin = imapPlugin(
+        {
+          host: config.host!,
+          port: config.port,
+          username: config.username!,
+          tls: config.tls,
+        },
+        { password: decryptSecret(secrets.password!, key) },
+      );
+    } else if (id === 'caldav' && !resolvedEntrypoint) {
+      plugin = caldavPlugin(
+        {
+          url: config.url!,
+          username: config.username!,
+        },
+        { password: decryptSecret(secrets.password!, key) },
+      );
+    } else if (id === 'opencode-browse' && !resolvedEntrypoint) {
+      plugin = opencodeBrowsePlugin(
+        {
+          baseUrl: config.baseUrl,
+          headless: config.headless,
+        },
+        { apiKey: secrets.apiKey ? decryptSecret(secrets.apiKey, key) : undefined },
+      );
     } else if (resolvedEntrypoint) {
+      if (expectedSha256) {
+        const normalizedExpected = expectedSha256.trim().toLowerCase().replace(/^sha256:/, '');
+        const fileBytes = await readFile(resolvedEntrypoint);
+        const actualSha256 = computeSha256Hex(fileBytes);
+        if (actualSha256 !== normalizedExpected) {
+          throw new Error(
+            `Plugin integrity check failed for ${id}: expected sha256 ${normalizedExpected}, got ${actualSha256}`,
+          );
+        }
+      }
       ensureSubpolarSdkShim();
       const mod = await import(pathToFileURL(resolvedEntrypoint).href);
       const factory = mod.createPlugin ?? mod.default;

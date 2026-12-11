@@ -1,18 +1,86 @@
 import { useEffect, useState } from 'react';
-import { Plus, Search, MoreHorizontal, ChevronRight, ChevronDown, PanelLeftClose, PanelLeftOpen, History, Bell, CalendarClock, Bot as BotIcon } from 'lucide-react';
+import {
+  Plus,
+  Search,
+  MoreHorizontal,
+  ChevronRight,
+  ChevronDown,
+  PanelLeftClose,
+  PanelLeftOpen,
+  History,
+  FolderOpen,
+  FolderKanban,
+  Filter,
+  Bell,
+  CalendarClock,
+  Bot as BotIcon,
+} from 'lucide-react';
 import { HatIcon } from './HatIcon';
 import { SessionActions } from './SessionActions';
+import { SessionFiltersBar } from './SessionFiltersBar';
 import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
 import { Marker, type MarkerStatus } from './ui/marker';
-import { ernesteApi, type Agent, type Session } from '../lib/api';
+import {
+  ernesteApi,
+  type Agent,
+  type Project,
+  type Session,
+  type SessionFilterCriteria,
+  type SessionFilterPreset,
+} from '../lib/api';
 import type { Bot } from './BotWorkspace';
 
 export const accountChangedEvent = 'erneste:account-changed';
+
+export type ActiveView = 'chat' | 'project' | 'library';
+
+export function resolveInitialSessionFilter(presets: SessionFilterPreset[]): {
+  activePresetId: string | null;
+  activeCriteria: SessionFilterCriteria;
+} {
+  const defaultPreset = presets.find((p) => p.isDefault);
+  if (!defaultPreset) {
+    return { activePresetId: null, activeCriteria: {} };
+  }
+  return {
+    activePresetId: defaultPreset.id,
+    activeCriteria: defaultPreset.criteria ?? {},
+  };
+}
+
+export function hasActiveSessionFilter(
+  activePresetId: string | null,
+  criteria: SessionFilterCriteria,
+): boolean {
+  return Boolean(
+    activePresetId ||
+      (criteria.projectIds && criteria.projectIds.length > 0) ||
+      (criteria.agentProfileIds && criteria.agentProfileIds.length > 0) ||
+      (criteria.statuses && criteria.statuses.length > 0),
+  );
+}
+
+export function selectSessionFilterPreset(
+  currentPresetId: string | null,
+  preset: SessionFilterPreset | null,
+): {
+  activePresetId: string | null;
+  activeCriteria: SessionFilterCriteria;
+} {
+  if (!preset || currentPresetId === preset.id) {
+    return { activePresetId: null, activeCriteria: {} };
+  }
+  return {
+    activePresetId: preset.id,
+    activeCriteria: preset.criteria ?? {},
+  };
+}
 
 export function Sidebar({
   agents,
   bots = [],
   activeBotId = '',
+  projects = [],
   sessions,
   sessionStatuses,
   agentId,
@@ -20,11 +88,19 @@ export function Sidebar({
   unreadNotifications = 0,
   notificationsActive = false,
   scheduledTasksActive = false,
+  activeView = 'chat',
+  activeProjectId = null,
+  filterPresets = [],
+  activePresetId = null,
+  activeFilterCriteria = {},
   onAgent,
   onBot,
   onBotNew,
   onNotifications,
   onScheduledTasks,
+  onProject,
+  onAllProjects,
+  onLibrary,
   onSession,
   onDelete,
   onRename,
@@ -38,10 +114,17 @@ export function Sidebar({
   onAgentUnpin,
   onSettings,
   onSearch,
+  onSelectFilterPreset,
+  onApplyCustomFilter,
+  onSaveFilterPreset,
+  onDeleteFilterPreset,
+  onToggleDefaultFilterPreset,
+  onClearFilter,
 }: {
   agents: Agent[];
   bots?: Bot[];
   activeBotId?: string;
+  projects?: Project[];
   sessions: Session[];
   sessionStatuses?: Record<string, MarkerStatus>;
   agentId: string;
@@ -49,11 +132,19 @@ export function Sidebar({
   unreadNotifications?: number;
   notificationsActive?: boolean;
   scheduledTasksActive?: boolean;
+  activeView?: ActiveView;
+  activeProjectId?: string | null;
+  filterPresets?: SessionFilterPreset[];
+  activePresetId?: string | null;
+  activeFilterCriteria?: SessionFilterCriteria;
   onAgent: (id: string) => void;
   onBot?: (id: string) => void;
   onBotNew?: () => void;
   onNotifications?: () => void;
   onScheduledTasks?: () => void;
+  onProject?: (id: string) => void;
+  onAllProjects?: () => void;
+  onLibrary?: () => void;
   onSession: (id: string) => void;
   onDelete: (id: string) => void;
   onRename: (id: string, title: string) => void;
@@ -67,6 +158,16 @@ export function Sidebar({
   onAgentUnpin: (id: string) => void;
   onSettings: () => void;
   onSearch: () => void;
+  onSelectFilterPreset?: (preset: SessionFilterPreset | null) => void;
+  onApplyCustomFilter?: (criteria: SessionFilterCriteria) => void;
+  onSaveFilterPreset?: (input: {
+    name: string;
+    criteria: SessionFilterCriteria;
+    isDefault: boolean;
+  }) => Promise<void> | void;
+  onDeleteFilterPreset?: (id: string) => Promise<void> | void;
+  onToggleDefaultFilterPreset?: (preset: SessionFilterPreset) => Promise<void> | void;
+  onClearFilter?: () => void;
 }) {
   const [userName, setUserName] = useState('');
   const [userImage, setUserImage] = useState<string | null>(null);
@@ -75,6 +176,7 @@ export function Sidebar({
     () => localStorage.getItem('erneste:sidebar-collapsed') === '1',
   );
   const [recentPopoverOpen, setRecentPopoverOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   function toggleCollapsed() {
     setCollapsed((current) => {
@@ -125,6 +227,8 @@ export function Sidebar({
     : 'OP';
   const displayedSessions = sessions.slice(0, visibleSessions);
   const hasMoreSessions = sessions.length > visibleSessions;
+  const pinnedProjects = projects.filter((p) => p.pinned && !p.archived);
+  const filterActive = hasActiveSessionFilter(activePresetId, activeFilterCriteria);
 
   return (
     <aside
@@ -193,6 +297,23 @@ export function Sidebar({
                 {unreadNotifications > 99 ? '99+' : unreadNotifications}
               </span>
             )}
+          </button>
+        )}
+        {onLibrary && (
+          <button
+            type="button"
+            className={
+              'sideitem ' +
+              (activeView === 'library' ? 'active ' : '') +
+              (collapsed ? 'justify-center px-0!' : '')
+            }
+            aria-current={activeView === 'library' ? 'page' : undefined}
+            aria-label="Library"
+            title="Library"
+            onClick={onLibrary}
+          >
+            <FolderOpen size={16} />
+            {!collapsed && <span className="flex-1 text-left">Library</span>}
           </button>
         )}
         {onScheduledTasks && (
@@ -307,6 +428,50 @@ export function Sidebar({
         >
           <Plus size={15} /> {!collapsed && 'New agent'}
         </button>
+        {(onProject || onAllProjects) && (
+          <>
+            {collapsed ? (
+              <div className="my-1 h-px w-8 shrink-0 bg-[var(--border)]" role="separator" />
+            ) : (
+              <div className="label space" title="Pinned projects">Projects</div>
+            )}
+            {pinnedProjects.map((p) => {
+              const isSelected = activeView === 'project' && activeProjectId === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={
+                    'sideitem ' +
+                    (isSelected ? 'active ' : '') +
+                    (collapsed ? 'justify-center px-0!' : '')
+                  }
+                  aria-current={isSelected ? 'page' : undefined}
+                  aria-label={p.name}
+                  title={p.name}
+                  onClick={() => onProject?.(p.id)}
+                >
+                  <span
+                    className="size-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: p.color || 'var(--accent)' }}
+                  />
+                  {!collapsed && <span className="truncate">{p.name}</span>}
+                </button>
+              );
+            })}
+            {onAllProjects && (
+              <button
+                type="button"
+                className={'sideitem muted' + (collapsed ? ' justify-center px-0!' : '')}
+                aria-label="All Projects"
+                title="All Projects"
+                onClick={onAllProjects}
+              >
+                <FolderKanban size={15} /> {!collapsed && 'All Projects'}
+              </button>
+            )}
+          </>
+        )}
         {collapsed && (
           <>
             <div className="my-1 h-px w-8 shrink-0 bg-[var(--border)]" role="separator" />
@@ -385,37 +550,95 @@ export function Sidebar({
             </Popover>
           </>
         )}
-        {!collapsed && displayedSessions.length > 0 && (
+        {!collapsed && (displayedSessions.length > 0 || filterActive || filtersOpen) && (
           <div>
-            <div className="label space">Recent sessions</div>
-            {displayedSessions.map((s) => (
-              <div className={'sessionrow group' + (sessionId === s.id ? ' sessionrow-selected' : '')} key={s.id}>
+            <div className="label space flex items-center justify-between pr-1">
+              <span>Recent sessions</span>
+              {onSelectFilterPreset && (
                 <button
+                  type="button"
+                  onClick={() => setFiltersOpen((v) => !v)}
+                  aria-expanded={filtersOpen}
+                  aria-label="Filter recent sessions"
+                  title={filterActive ? 'Filters active' : 'Filter recent sessions'}
                   className={
-                    'session ' + (sessionId === s.id ? 'chosen' : '')
+                    'relative inline-flex size-5 items-center justify-center rounded transition-colors ' +
+                    (filtersOpen || filterActive
+                      ? 'bg-[var(--accent)]/15 text-[var(--accent)]'
+                      : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]')
                   }
-                  aria-current={sessionId === s.id || undefined}
-                  onClick={() => onSession(s.id)}
                 >
-                  <Marker
-                    compact
-                    status={sessionStatuses?.[s.id] ?? 'idle'}
-                    title={
-                      sessionStatuses?.[s.id] === 'waiting'
-                        ? 'Waiting to send...'
-                        : sessionStatuses?.[s.id] === 'streaming'
-                          ? 'Streaming...'
-                          : sessionStatuses?.[s.id] === 'error'
-                            ? 'Error'
-                            : 'Ready'
-                    }
-                    className="mr-2"
-                  />
-                  <span className="truncate">{s.title}</span>
+                  <Filter size={12} />
+                  {filterActive && (
+                    <span
+                      className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-[var(--accent)]"
+                      aria-label="Active filter"
+                    />
+                  )}
                 </button>
-                <SessionActions session={s} onRename={onRename} onFork={onFork} onDelete={onDelete} />
+              )}
+            </div>
+            {onSelectFilterPreset &&
+              onApplyCustomFilter &&
+              onSaveFilterPreset &&
+              onDeleteFilterPreset &&
+              onToggleDefaultFilterPreset &&
+              onClearFilter && (
+                <SessionFiltersBar
+                  open={filtersOpen}
+                  presets={filterPresets}
+                  activePresetId={activePresetId}
+                  activeCriteria={activeFilterCriteria}
+                  projects={projects}
+                  agents={agents}
+                  hideProjectPicker={false}
+                  onSelectPreset={onSelectFilterPreset}
+                  onApplyCustom={onApplyCustomFilter}
+                  onSavePreset={onSaveFilterPreset}
+                  onDeletePreset={onDeleteFilterPreset}
+                  onToggleDefaultPreset={onToggleDefaultFilterPreset}
+                  onClear={onClearFilter}
+                />
+              )}
+            {displayedSessions.length === 0 ? (
+              <div className="px-2 py-2 text-xs text-[var(--muted-foreground)]">
+                No sessions match filter
               </div>
-            ))}
+            ) : (
+              displayedSessions.map((s) => (
+                <div className={'sessionrow group' + (sessionId === s.id ? ' sessionrow-selected' : '')} key={s.id}>
+                  <button
+                    className={
+                      'session ' + (sessionId === s.id ? 'chosen' : '')
+                    }
+                    aria-current={sessionId === s.id || undefined}
+                    onClick={() => onSession(s.id)}
+                  >
+                    <Marker
+                      compact
+                      status={sessionStatuses?.[s.id] ?? 'idle'}
+                      title={
+                        sessionStatuses?.[s.id] === 'waiting'
+                          ? 'Waiting to send...'
+                          : sessionStatuses?.[s.id] === 'streaming'
+                            ? 'Streaming...'
+                            : sessionStatuses?.[s.id] === 'error'
+                              ? 'Error'
+                              : 'Ready'
+                      }
+                      className="mr-2"
+                    />
+                    <span className="truncate">{s.title}</span>
+                    {s.archived && (
+                      <span className="ml-1.5 shrink-0 rounded border border-[var(--border)] px-1 py-0.2 text-[9px] text-[var(--muted-foreground)]">
+                        Archived
+                      </span>
+                    )}
+                  </button>
+                  <SessionActions session={s} onRename={onRename} onFork={onFork} onDelete={onDelete} />
+                </div>
+              ))
+            )}
             {hasMoreSessions && (
               <button
                 type="button"

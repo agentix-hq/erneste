@@ -3,7 +3,24 @@ import type { AppType } from '../../../server/src/app';
 import type { ApprovalRequest } from '../../../../packages/mcp-gateway/src/permissions';
 import type * as Schema from '../../../server/src/db/schema';
 import type { HarnessType } from '../../../../packages/acp-bridge/src/types';
-import type { MetaCapability } from '../../../../packages/shared/src/index';
+import type {
+  ExpandedTestMatrixItem,
+  MetaCapability,
+  ProviderWarmupConfig,
+  RouterPresetConfig,
+  TestPipelineResultRow,
+  TestPipelineSummary,
+  TestSuiteV1,
+} from '../../../../packages/shared/src/index';
+
+export type {
+  ExpandedTestMatrixItem,
+  ProviderWarmupConfig,
+  RouterPresetConfig,
+  TestPipelineResultRow,
+  TestPipelineSummary,
+  TestSuiteV1,
+};
 
 export interface Agent {
   id: string;
@@ -20,9 +37,66 @@ export interface Agent {
   metaCapabilities?: MetaCapability[];
   pinned: boolean;
 }
+export type AgentProfile = Agent;
+
+export type SessionStatus = 'active' | 'idle' | 'waiting_approval' | 'archived';
+
+export interface SessionFilterCriteria {
+  projectIds?: string[];
+  agentProfileIds?: string[];
+  statuses?: SessionStatus[];
+}
+
+export interface SessionFilterPreset {
+  id: string;
+  userId: string;
+  name: string;
+  criteria: SessionFilterCriteria;
+  isDefault: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  icon?: string | null;
+  color?: string | null;
+  pinned: boolean;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+  sessionCount?: number;
+  fileCount?: number;
+}
+
+export interface ResolvedProjectAgent extends AgentProfile {
+  isOverridden: boolean;
+  overriddenFields: string[];
+  removed?: boolean;
+}
+
+export interface LibraryFile {
+  path: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  updatedAt: string;
+  scope: 'project' | 'session';
+  ownerId: string;
+  projectId?: string | null;
+  sessionId?: string | null;
+  ownerName?: string;
+}
+
 export interface Session {
   id: string;
   agentProfileId: string;
+  projectId?: string | null;
+  archived?: boolean;
+  status?: SessionStatus;
   title: string;
   harness: string;
   model: string;
@@ -78,6 +152,43 @@ export interface Approval {
   status: string;
   expiresAt: string;
 }
+export interface RunUsageRecord {
+  id: string;
+  sessionId: string;
+  messageId: string | null;
+  harness: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  rawUsageJson: string;
+  createdAt: string;
+}
+export interface SessionUsageResponse {
+  sessionId: string;
+  totals: {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+  };
+  runs: RunUsageRecord[];
+}
+export interface AntigravityQuotaWindow {
+  label: string;
+  usedPercent: number;
+  remainingPercent: number;
+  resetsAt?: string;
+}
+export interface AntigravityQuotaResponse {
+  harness: 'antigravity';
+  connectionId: string;
+  authenticated: boolean;
+  summary: string;
+  windows: AntigravityQuotaWindow[];
+  fetchedAt: string;
+}
 export interface Sandbox {
   harness: string;
   kind?: HarnessType;
@@ -96,7 +207,179 @@ export interface Sandbox {
   models: Array<string | { id: string; name?: string }>;
 }
 
+export type ProviderLoginHarness = 'fx' | 'pi' | 'opencode';
+export type ProviderLoginAuthKind = 'oauth_native' | 'api_key';
+export type ProviderLoginStatus = 'connected' | 'disconnected' | 'expired' | 'error';
+
+export interface ProviderLoginItem {
+  id: string;
+  harness: ProviderLoginHarness;
+  provider: string;
+  label: string;
+  authKind: ProviderLoginAuthKind;
+  hasSecret: boolean;
+  status: ProviderLoginStatus;
+  lastCheckedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProviderLoginDependent {
+  id: string;
+  name: string;
+  kind: 'agent' | 'bot';
+  harness: string;
+}
+
+export interface SkillSource {
+  id: string;
+  name: string;
+  kind: 'manual' | 'git';
+  repoUrl: string | null;
+  branch: string | null;
+  hasToken: boolean;
+  pinnedCommit: string | null;
+  latestCommit: string | null;
+  lastCheckedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Skill {
+  id: string;
+  sourceId: string;
+  slug: string;
+  name: string;
+  description: string;
+  content: string;
+  sourcePath: string | null;
+  minContextTier: 'compact' | 'standard' | 'full';
+  pinnedCommit: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SkillDiffEntry {
+  slug: string;
+  sourcePath: string | null;
+  status: 'added' | 'modified' | 'removed';
+  diff: string;
+}
+
+export interface SkillUpdateCheck {
+  sourceId: string;
+  hasUpdate: boolean;
+  pinnedCommit: string | null;
+  latestCommit: string | null;
+  diffs: SkillDiffEntry[];
+}
+
+export interface CompactSessionResponse {
+  ok: boolean;
+  supported: boolean;
+  message: string;
+  markerMessage?: Message;
+}
+
+export interface PluginCatalogField {
+  name: string;
+  required?: boolean;
+  default?: string;
+  description?: string;
+}
+
+export interface PluginRegistryItem {
+  id: string;
+  name: string;
+  source: string;
+  pluginCount?: number;
+  lastSyncedAt?: string | null;
+  lastSyncError?: string | null;
+  createdAt?: string;
+}
+
+export interface PluginCatalogItem {
+  registryId: string;
+  registryName: string;
+  registrySource: string;
+  pluginId: string;
+  name: string;
+  description?: string;
+  version: string;
+  signed: boolean;
+  keyId?: string | null;
+  publisherName?: string | null;
+  sha256?: string;
+  requestedAccess?: string[];
+  configFields?: PluginCatalogField[];
+  secretFields?: PluginCatalogField[];
+}
+
+export interface PluginCatalogGroup {
+  registryId: string;
+  registryName: string;
+  registrySource: string;
+  plugins: PluginCatalogItem[];
+}
+
+export type PluginTrustState =
+  | 'verified'
+  | 'unsigned_requires_approval'
+  | 'blocked_hash_mismatch'
+  | 'blocked_invalid_signature';
+
+export interface PluginInstallPreview {
+  registryId: string;
+  registryName?: string;
+  registrySource: string;
+  pluginId: string;
+  name?: string;
+  version: string;
+  trustState: PluginTrustState;
+  reason?: string;
+  sha256: string;
+  expectedSha256?: string;
+  publisherName?: string | null;
+  keyId?: string | null;
+  alreadyApproved?: boolean;
+  requestedAccess?: string[];
+  configFields?: PluginCatalogField[];
+  secretFields?: PluginCatalogField[];
+}
+
+export interface TrustedPublisherKeyItem {
+  id: string;
+  publisherName: string;
+  keyId: string;
+  algorithm: string;
+  publicKeyPem: string;
+  createdAt?: string;
+}
+
+export interface ApprovedPluginArtifactItem {
+  id: string;
+  registrySource: string;
+  pluginId: string;
+  version: string;
+  sha256: string;
+  approvedAt?: string;
+  createdAt?: string;
+}
+
 export const rpc = hc<AppType>('', { init: { credentials: 'include' } });
+
+async function fetchJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body !== undefined && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const response = await fetch(path, {
+    credentials: 'include',
+    ...init,
+    headers,
+  });
+  return readJson<T>(Promise.resolve(response));
+}
 
 type JsonResponse = Pick<Response, 'ok' | 'status' | 'text' | 'json' | 'headers' | 'url'>;
 
@@ -115,6 +398,216 @@ async function readJson<T>(pending: Promise<JsonResponse>): Promise<T> {
 
 function readSuccess<R extends JsonResponse>(pending: Promise<R>) {
   return readJson<Awaited<ReturnType<Exclude<R, { ok: false }>['json']>>>(pending);
+}
+
+async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  return readJson<T>(fetch(url, { credentials: 'include', ...init, headers }));
+}
+
+export type ProjectCreateInput = {
+  name: string;
+  description?: string;
+  icon?: string | null;
+  color?: string | null;
+  pinned?: boolean;
+};
+
+export type ProjectUpdateInput = Partial<ProjectCreateInput> & {
+  archived?: boolean;
+};
+
+export type ProjectAgentOverrideInput = {
+  removed?: boolean;
+  overrides?: Partial<
+    Pick<
+      AgentProfile,
+      'name' | 'description' | 'defaultHarness' | 'defaultModel' | 'contextTier' | 'guardianReview' | 'instructions'
+    >
+  >;
+};
+
+export type SessionFilterCreateInput = {
+  name: string;
+  criteria: SessionFilterCriteria;
+  isDefault?: boolean;
+  sortOrder?: number;
+};
+
+export type SessionFilterUpdateInput = Partial<SessionFilterCreateInput>;
+
+export function listProjects() {
+  return requestJson<{ projects: Project[] }>('/api/projects');
+}
+
+export function createProject(data: ProjectCreateInput) {
+  return requestJson<{ project: Project }>('/api/projects', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export function getProject(id: string) {
+  return requestJson<{
+    project: Project;
+    agents?: ResolvedProjectAgent[];
+    sessions?: Session[];
+  }>(`/api/projects/${encodeURIComponent(id)}`);
+}
+
+export function updateProject(id: string, data: ProjectUpdateInput) {
+  return requestJson<{ project: Project }>(`/api/projects/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+  });
+}
+
+export function deleteProject(id: string) {
+  return requestJson<{ deleted: boolean; archivedSessions?: number }>(
+    `/api/projects/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function getProjectAgents(projectId: string) {
+  return requestJson<{ agents: ResolvedProjectAgent[]; removedAgents?: ResolvedProjectAgent[] }>(
+    `/api/projects/${encodeURIComponent(projectId)}/agents`,
+  );
+}
+
+export function upsertProjectAgentOverride(
+  projectId: string,
+  agentId: string,
+  data: ProjectAgentOverrideInput,
+) {
+  return requestJson<{ agent?: ResolvedProjectAgent; ok?: boolean }>(
+    `/api/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(agentId)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    },
+  );
+}
+
+export function resetProjectAgentOverride(projectId: string, agentId: string) {
+  return requestJson<{ reset?: boolean; ok?: boolean }>(
+    `/api/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(agentId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function listLibraryFiles(params?: { projectId?: string; q?: string }) {
+  const qs = new URLSearchParams();
+  if (params?.projectId) qs.set('projectId', params.projectId);
+  if (params?.q) qs.set('q', params.q);
+  const query = qs.toString();
+  return requestJson<{ files: LibraryFile[] }>(`/api/library/files${query ? `?${query}` : ''}`);
+}
+
+export function getLibraryFileContentUrl(
+  scope: 'project' | 'session',
+  ownerId: string,
+  path: string,
+  download = false,
+) {
+  const qs = new URLSearchParams({ scope, ownerId, path });
+  if (download) qs.set('download', '1');
+  return `/api/library/files/content?${qs.toString()}`;
+}
+
+export async function fetchLibraryFileText(
+  scope: 'project' | 'session',
+  ownerId: string,
+  path: string,
+): Promise<string> {
+  const res = await fetch(getLibraryFileContentUrl(scope, ownerId, path, false), {
+    credentials: 'include',
+  });
+  if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
+  return res.text();
+}
+
+export async function uploadLibraryFile(
+  scope: 'project' | 'session',
+  ownerId: string,
+  file: File,
+  path?: string,
+) {
+  const form = new FormData();
+  form.append('scope', scope);
+  form.append('ownerId', ownerId);
+  form.append('file', file);
+  if (path) form.append('path', path);
+  return requestJson<{ file: LibraryFile }>('/api/library/files/upload', {
+    method: 'POST',
+    body: form,
+  });
+}
+
+export function deleteLibraryFile(scope: 'project' | 'session', ownerId: string, path: string) {
+  return requestJson<{ deleted: boolean }>('/api/library/files', {
+    method: 'DELETE',
+    body: JSON.stringify({ scope, ownerId, path }),
+  });
+}
+
+export async function listSessionFilters(): Promise<{ filters: SessionFilterPreset[] }> {
+  const res = await requestJson<{ presets?: SessionFilterPreset[]; filters?: SessionFilterPreset[] }>(
+    '/api/session-filters',
+  );
+  return { filters: res.presets ?? res.filters ?? [] };
+}
+
+export async function createSessionFilter(
+  data: SessionFilterCreateInput,
+): Promise<{ filter: SessionFilterPreset }> {
+  const res = await requestJson<{ preset?: SessionFilterPreset; filter?: SessionFilterPreset }>(
+    '/api/session-filters',
+    {
+      method: 'POST',
+      body: JSON.stringify(data),
+    },
+  );
+  const filter = res.preset ?? res.filter;
+  if (!filter) throw new Error('Invalid session filter response');
+  return { filter };
+}
+
+export async function updateSessionFilter(
+  id: string,
+  data: SessionFilterUpdateInput,
+): Promise<{ filter: SessionFilterPreset }> {
+  const res = await requestJson<{ preset?: SessionFilterPreset; filter?: SessionFilterPreset }>(
+    `/api/session-filters/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    },
+  );
+  const filter = res.preset ?? res.filter;
+  if (!filter) throw new Error('Invalid session filter response');
+  return { filter };
+}
+
+export function deleteSessionFilter(id: string) {
+  return requestJson<{ deleted: boolean }>(
+    `/api/session-filters/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function listSessions(filters?: SessionFilterCriteria) {
+  if (!filters) return readSuccess(rpc.api.sessions.$get());
+  const qs = new URLSearchParams();
+  for (const projectId of filters.projectIds ?? []) qs.append('projectId', projectId);
+  for (const agentProfileId of filters.agentProfileIds ?? []) qs.append('agentProfileId', agentProfileId);
+  for (const status of filters.statuses ?? []) qs.append('status', status);
+  const query = qs.toString();
+  if (!query) return readSuccess(rpc.api.sessions.$get());
+  return requestJson<{ sessions: Session[] }>(`/api/sessions?${query}`);
 }
 
 // Compatibility for callers that supply a path and RequestInit directly.
@@ -209,6 +702,13 @@ export const ernesteApi = {
       readSuccess(rpc.api.agents[':id'].$delete({ param: idParam(id) })),
     importOpenWebUI: (models: unknown[], replaceDefaults = false) =>
       readSuccess(rpc.api.agents.import.openwebui.$post({ json: { models, replaceDefaults } })),
+    getSkills: (agentId: string) =>
+      fetchJson<Skill[]>(`/api/agents/${encodeURIComponent(agentId)}/skills`),
+    setSkills: (agentId: string, skillIds: string[]) =>
+      fetchJson<Skill[]>(`/api/agents/${encodeURIComponent(agentId)}/skills`, {
+        method: 'PUT',
+        body: JSON.stringify({ skillIds }),
+      }),
   },
   permissions: {
     list: (id: string, signal?: AbortSignal) =>
@@ -221,9 +721,12 @@ export const ernesteApi = {
       })),
   },
   sessions: {
-    list: () => readSuccess(rpc.api.sessions.$get()),
-    create: (json: SessionInput & { agentProfileId?: string }) =>
-      readSuccess(rpc.api.sessions.$post({ json })),
+    list: listSessions,
+    create: (json: SessionInput & { agentProfileId?: string; projectId?: string | null }) =>
+      requestJson<{ session: Session }>('/api/sessions', {
+        method: 'POST',
+        body: JSON.stringify(json),
+      }),
     get: (id: string, signal?: AbortSignal) =>
       readSuccess(rpc.api.sessions[':id'].$get({ param: idParam(id) }, { init: { signal } })),
     update: (id: string, json: SessionInput) =>
@@ -248,6 +751,33 @@ export const ernesteApi = {
       };
     },
     sendMessage: streamMessage,
+    usage: (sessionId: string, signal?: AbortSignal): Promise<SessionUsageResponse> =>
+      readJson<SessionUsageResponse>(
+        fetch(`/api/sessions/${encodeURIComponent(sessionId)}/usage`, {
+          credentials: 'include',
+          signal,
+        }),
+      ),
+    compact: (sessionId: string) =>
+      fetchJson<CompactSessionResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/compact`, {
+        method: 'POST',
+      }),
+  },
+  harnesses: {
+    antigravityQuota: (
+      opts?: { connectionId?: string; refresh?: boolean; signal?: AbortSignal },
+    ): Promise<AntigravityQuotaResponse> => {
+      const params = new URLSearchParams();
+      if (opts?.connectionId) params.set('connectionId', opts.connectionId);
+      if (opts?.refresh) params.set('refresh', '1');
+      const qs = params.toString();
+      return readJson<AntigravityQuotaResponse>(
+        fetch(`/api/harnesses/antigravity/quota${qs ? `?${qs}` : ''}`, {
+          credentials: 'include',
+          signal: opts?.signal,
+        }),
+      );
+    },
   },
   approvals: {
     list: () => readSuccess(rpc.api.approvals.$get()),
@@ -308,6 +838,70 @@ export const ernesteApi = {
     delete: (id: string) =>
       readSuccess(rpc.api.tools.registries[':id'].$delete({ param: idParam(id) })),
   },
+  pluginRegistries: {
+    list: () => fetchJson<{ registries: PluginRegistryItem[] }>('/api/plugin-registries'),
+    create: (json: { name: string; source: string }) =>
+      fetchJson<{ registry: PluginRegistryItem }>('/api/plugin-registries', {
+        method: 'POST',
+        body: JSON.stringify(json),
+      }),
+    sync: (id: string) =>
+      fetchJson<{ ok: boolean; registry?: PluginRegistryItem; pluginCount?: number }>(
+        `/api/plugin-registries/${encodeURIComponent(id)}/sync`,
+        { method: 'POST' },
+      ),
+    remove: (id: string) =>
+      fetchJson<{ ok: boolean }>(`/api/plugin-registries/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }),
+  },
+  pluginTrust: {
+    listKeys: () => fetchJson<{ keys: TrustedPublisherKeyItem[] }>('/api/plugin-trust/keys'),
+    addKey: (json: {
+      publisherName: string;
+      keyId: string;
+      algorithm: string;
+      publicKeyPem: string;
+    }) =>
+      fetchJson<{ key: TrustedPublisherKeyItem }>('/api/plugin-trust/keys', {
+        method: 'POST',
+        body: JSON.stringify(json),
+      }),
+    removeKey: (id: string) =>
+      fetchJson<{ ok: boolean }>(`/api/plugin-trust/keys/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }),
+    listApprovals: () =>
+      fetchJson<{ approvals: ApprovedPluginArtifactItem[] }>('/api/plugin-trust/approvals'),
+    revokeApproval: (id: string) =>
+      fetchJson<{ ok: boolean }>(`/api/plugin-trust/approvals/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      }),
+  },
+  pluginCatalog: {
+    list: () => fetchJson<{ groups: PluginCatalogGroup[] }>('/api/plugin-catalog'),
+  },
+  pluginInstall: {
+    preview: (json: { registryId: string; pluginId: string; version?: string }) =>
+      fetchJson<PluginInstallPreview>('/api/plugins/install/preview', {
+        method: 'POST',
+        body: JSON.stringify(json),
+      }),
+    install: (json: {
+      registryId: string;
+      pluginId: string;
+      version?: string;
+      config: Record<string, string>;
+      secrets: Record<string, string>;
+      proxyRef?: string | null;
+      approveUnsigned?: boolean;
+      expectedSha256?: string;
+    }) =>
+      fetchJson<{ plugin: Plugin }>('/api/plugins/install', {
+        method: 'POST',
+        body: JSON.stringify(json),
+      }),
+  },
   webSearch: {
     list: () => readSuccess(rpc.api.tools['web-search'].$get()),
     create: (json: { name: string; kind: string; endpoint?: string; token?: string; proxyRef?: string | null }) => readSuccess(rpc.api.tools['web-search'].$post({ json })),
@@ -356,6 +950,75 @@ export const ernesteApi = {
     addFxProvider: (json: { name: string; baseUrl: string; apiKey?: string }) =>
       readSuccess(rpc.api.sandboxes.fx.providers.$post({ json })),
   },
+  providerLogins: {
+    list: (harness: ProviderLoginHarness) =>
+      readJson<{ logins: ProviderLoginItem[] }>(
+        fetch(`/api/harnesses/${encodeURIComponent(harness)}/provider-logins`, {
+          credentials: 'include',
+        }),
+      ),
+    create: (
+      harness: ProviderLoginHarness,
+      json: {
+        provider: string;
+        label: string;
+        authKind: ProviderLoginAuthKind;
+        secret?: string;
+      },
+    ) =>
+      readJson<{
+        login: ProviderLoginItem;
+        authFlow?: { started: boolean; message: string; url?: string };
+      }>(
+        fetch(`/api/harnesses/${encodeURIComponent(harness)}/provider-logins`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(json),
+        }),
+      ),
+    update: (
+      harness: ProviderLoginHarness,
+      id: string,
+      json: {
+        provider?: string;
+        label?: string;
+        secret?: string;
+        reconnect?: boolean;
+      },
+    ) =>
+      readJson<{
+        login: ProviderLoginItem;
+        authFlow?: { started: boolean; message: string; url?: string };
+      }>(
+        fetch(
+          `/api/harnesses/${encodeURIComponent(harness)}/provider-logins/${encodeURIComponent(id)}`,
+          {
+            method: 'PATCH',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(json),
+          },
+        ),
+      ),
+    dependents: (harness: ProviderLoginHarness, id: string) =>
+      readJson<{ dependents: ProviderLoginDependent[] }>(
+        fetch(
+          `/api/harnesses/${encodeURIComponent(harness)}/provider-logins/${encodeURIComponent(id)}/dependents`,
+          { credentials: 'include' },
+        ),
+      ),
+    remove: (harness: ProviderLoginHarness, id: string, force = false) =>
+      readJson<{ ok: true; id: string }>(
+        fetch(
+          `/api/harnesses/${encodeURIComponent(harness)}/provider-logins/${encodeURIComponent(id)}${force ? '?force=true' : ''}`,
+          {
+            method: 'DELETE',
+            credentials: 'include',
+          },
+        ),
+      ),
+  },
   directApi: {
     list: () => readSuccess(rpc.api['direct-api'].$get()),
     create: (json: {
@@ -365,6 +1028,7 @@ export const ernesteApi = {
       modelId?: string;
       apiKey?: string;
       allowInsecureTls?: boolean;
+      warmupConfig?: ProviderWarmupConfig;
       enabled?: boolean;
     }) => readSuccess(rpc.api['direct-api'].$post({ json })),
     update: (
@@ -375,6 +1039,7 @@ export const ernesteApi = {
         modelId?: string | null;
         apiKey?: string | null;
         allowInsecureTls?: boolean;
+        warmupConfig?: ProviderWarmupConfig;
         enabled?: boolean;
       },
     ) => readSuccess(rpc.api['direct-api'][':id'].$patch({ param: idParam(id), json })),
@@ -421,10 +1086,130 @@ export const ernesteApi = {
     ) => readSuccess(rpc.api.routers[':id'].$patch({ param: idParam(id), json })),
     delete: (id: string) =>
       readSuccess(rpc.api.routers[':id'].$delete({ param: idParam(id) })),
+    presets: {
+      list: (routerId: string) =>
+        fetchJson<{ presets: RouterPresetConfig[] }>(`/api/routers/${encodeURIComponent(routerId)}/presets`),
+      create: (
+        routerId: string,
+        json: {
+          name: string;
+          routingProviderId?: string | null;
+          routingHarness?: string | null;
+          routingModel?: string;
+          policy?: 'any' | 'local_only';
+          agentModelOverrides?: Record<string, { providerId?: string | null; harness?: string | null; model: string }>;
+          isDefault?: boolean;
+        },
+      ) =>
+        fetchJson<{ preset: RouterPresetConfig }>(`/api/routers/${encodeURIComponent(routerId)}/presets`, {
+          method: 'POST',
+          body: JSON.stringify(json),
+        }),
+      update: (
+        routerId: string,
+        presetId: string,
+        json: {
+          name?: string;
+          routingProviderId?: string | null;
+          routingHarness?: string | null;
+          routingModel?: string;
+          policy?: 'any' | 'local_only';
+          agentModelOverrides?: Record<string, { providerId?: string | null; harness?: string | null; model: string }>;
+          isDefault?: boolean;
+        },
+      ) =>
+        fetchJson<{ preset: RouterPresetConfig }>(
+          `/api/routers/${encodeURIComponent(routerId)}/presets/${encodeURIComponent(presetId)}`,
+          { method: 'PATCH', body: JSON.stringify(json) },
+        ),
+      delete: (routerId: string, presetId: string) =>
+        fetchJson<{ deleted: boolean }>(
+          `/api/routers/${encodeURIComponent(routerId)}/presets/${encodeURIComponent(presetId)}`,
+          { method: 'DELETE' },
+        ),
+    },
+  },
+  models: {
+    preloadStatus: (params: { routerId?: string; presetId?: string; providerId?: string; model?: string }) => {
+      const qs = new URLSearchParams();
+      if (params.routerId) qs.set('routerId', params.routerId);
+      if (params.presetId) qs.set('presetId', params.presetId);
+      if (params.providerId) qs.set('providerId', params.providerId);
+      if (params.model) qs.set('model', params.model);
+      return fetchJson<{
+        canPreload: boolean;
+        skipReason?: string;
+        providerId: string | null;
+        model: string;
+        state: { status: 'idle' | 'loading' | 'ready' | 'error'; updatedAt: string; error?: string };
+      }>(`/api/models/preload/status?${qs.toString()}`);
+    },
+    preload: (json: { routerId?: string; presetId?: string; providerId?: string; model?: string }) =>
+      fetchJson<{
+        status: 'already_warm' | 'ready' | 'unsupported' | 'error';
+        providerId?: string | null;
+        model?: string;
+        reason?: string;
+        error?: string;
+      }>('/api/models/preload', {
+        method: 'POST',
+        body: JSON.stringify(json),
+      }),
+  },
+  testPipelines: {
+    validate: (suite: unknown) =>
+      fetchJson<{
+        valid: boolean;
+        suite?: TestSuiteV1;
+        expanded?: ExpandedTestMatrixItem[];
+        totalRuns?: number;
+        effectiveSettings?: unknown[];
+        errors?: string[];
+      }>('/api/test-pipelines/validate', {
+        method: 'POST',
+        body: JSON.stringify(suite),
+      }),
+    run: (suite: TestSuiteV1) =>
+      fetchJson<{
+        runId: string;
+        run: { id: string; suiteName: string; status: string; createdAt: string; finishedAt?: string | null };
+        summary: TestPipelineSummary;
+        results: TestPipelineResultRow[];
+      }>('/api/test-pipelines/runs', {
+        method: 'POST',
+        body: JSON.stringify(suite),
+      }),
+    listRuns: () =>
+      fetchJson<{
+        runs: Array<{
+          id: string;
+          suiteName: string;
+          status: string;
+          summary: TestPipelineSummary;
+          createdAt: string;
+          finishedAt: string | null;
+        }>;
+      }>('/api/test-pipelines/runs'),
+    getRun: (id: string) =>
+      fetchJson<{
+        run: { id: string; suiteName: string; status: string; createdAt: string; finishedAt: string | null };
+        summary: TestPipelineSummary;
+        results: TestPipelineResultRow[];
+      }>(`/api/test-pipelines/runs/${encodeURIComponent(id)}`),
+    rerun: (id: string) =>
+      fetchJson<{
+        runId: string;
+        run: { id: string; suiteName: string; status: string; createdAt: string; finishedAt?: string | null };
+        summary: TestPipelineSummary;
+        results: TestPipelineResultRow[];
+      }>(`/api/test-pipelines/runs/${encodeURIComponent(id)}/rerun`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }),
   },
   bearerTokens: {
     list: () => readSuccess(rpc.api.settings.tokens.$get()),
-    create: (json: { tokenType?: 'mcp' | 'api'; agentProfileId?: string; label: string }) =>
+    create: (json: { tokenType?: 'mcp' | 'api'; scope?: 'full' | 'mcp' | 'test'; agentProfileId?: string; label: string }) =>
       readSuccess(rpc.api.settings.tokens.$post({ json })),
     delete: (id: string) =>
       readSuccess(rpc.api.settings.tokens[':id'].$delete({ param: idParam(id) })),
@@ -460,7 +1245,109 @@ export const ernesteApi = {
         throw new Error(`MCP session close failed (${response.status})`);
     },
   },
+  projects: {
+    list: listProjects,
+    create: createProject,
+    get: getProject,
+    update: updateProject,
+    delete: deleteProject,
+    agents: {
+      list: getProjectAgents,
+      upsertOverride: upsertProjectAgentOverride,
+      resetOverride: resetProjectAgentOverride,
+    },
+  },
+  library: {
+    listFiles: listLibraryFiles,
+    getContentUrl: getLibraryFileContentUrl,
+    fetchText: fetchLibraryFileText,
+    uploadFile: uploadLibraryFile,
+    deleteFile: deleteLibraryFile,
+  },
+  sessionFilters: {
+    list: listSessionFilters,
+    create: createSessionFilter,
+    update: updateSessionFilter,
+    delete: deleteSessionFilter,
+  },
   events: subscribeToEvents,
+  skillSources: {
+    list: () => fetchJson<SkillSource[]>('/api/skill-sources'),
+    createGit: (input: { name: string; repoUrl: string; branch?: string; token?: string }) =>
+      fetchJson<{ source: SkillSource; skills: Skill[] }>('/api/skill-sources', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    delete: (id: string) =>
+      fetchJson<void>(`/api/skill-sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    checkUpdates: (id: string) =>
+      fetchJson<SkillUpdateCheck>(`/api/skill-sources/${encodeURIComponent(id)}/check-updates`, {
+        method: 'POST',
+      }),
+    applyUpdate: (id: string) =>
+      fetchJson<{ source: SkillSource; skills: Skill[] }>(
+        `/api/skill-sources/${encodeURIComponent(id)}/apply-update`,
+        { method: 'POST' },
+      ),
+  },
+  skills: {
+    list: () => fetchJson<Skill[]>('/api/skills'),
+    importManual: (input: {
+      name?: string;
+      slug?: string;
+      description?: string;
+      content: string;
+      minContextTier?: 'compact' | 'standard' | 'full';
+    }) =>
+      fetchJson<Skill>('/api/skills/manual', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    delete: (id: string) =>
+      fetchJson<void>(`/api/skills/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  },
+  listSkillSources: () => fetchJson<SkillSource[]>('/api/skill-sources'),
+  createGitSkillSource: (input: { name: string; repoUrl: string; branch?: string; token?: string }) =>
+    fetchJson<{ source: SkillSource; skills: Skill[] }>('/api/skill-sources', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  deleteSkillSource: (id: string) =>
+    fetchJson<void>(`/api/skill-sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  checkSkillSourceUpdates: (id: string) =>
+    fetchJson<SkillUpdateCheck>(`/api/skill-sources/${encodeURIComponent(id)}/check-updates`, {
+      method: 'POST',
+    }),
+  applySkillSourceUpdate: (id: string) =>
+    fetchJson<{ source: SkillSource; skills: Skill[] }>(
+      `/api/skill-sources/${encodeURIComponent(id)}/apply-update`,
+      { method: 'POST' },
+    ),
+  listSkills: () => fetchJson<Skill[]>('/api/skills'),
+  importManualSkill: (input: {
+    name?: string;
+    slug?: string;
+    description?: string;
+    content: string;
+    minContextTier?: 'compact' | 'standard' | 'full';
+  }) =>
+    fetchJson<Skill>('/api/skills/manual', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  deleteSkill: (id: string) =>
+    fetchJson<void>(`/api/skills/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getAgentSkills: (agentId: string) =>
+    fetchJson<Skill[]>(`/api/agents/${encodeURIComponent(agentId)}/skills`),
+  setAgentSkills: (agentId: string, skillIds: string[]) =>
+    fetchJson<Skill[]>(`/api/agents/${encodeURIComponent(agentId)}/skills`, {
+      method: 'PUT',
+      body: JSON.stringify({ skillIds }),
+    }),
+  compactSession: (sessionId: string) =>
+    fetchJson<CompactSessionResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/compact`, {
+      method: 'POST',
+    }),
 };
 
 type MessageEvents = {
@@ -522,11 +1409,20 @@ export async function streamMessage(
   id: string,
   content: string,
   onEvent: (...args: EventArgs<MessageEvents>) => void,
+  options?: { invokedSkillIds?: string[] },
 ) {
-  const response = await rpc.api.sessions[':id'].messages.$post(
-    { param: idParam(id), json: { content } },
-    { headers: { Accept: 'text/event-stream' } },
-  );
+  const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/messages`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify({
+      content,
+      ...(options?.invokedSkillIds?.length ? { invokedSkillIds: options.invokedSkillIds } : {}),
+    }),
+  });
   if (!response.ok || !response.body)
     throw new Error(`Message failed (${response.status})`);
 
