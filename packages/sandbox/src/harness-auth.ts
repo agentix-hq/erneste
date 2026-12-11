@@ -264,70 +264,17 @@ export class HarnessAuth {
         container,
         "sh",
         "-c",
-        "(claude auth status 2>&1 || true); test -s /home/agent/.claude/.credentials.json && echo 'OAUTH_CREDS_PRESENT'",
+        "claude auth status 2>&1 || true",
       ]);
       const output = (oauthRes.stdout || oauthRes.stderr || "").trim();
       const authenticated =
-        (/logged in|authenticated|OAUTH_CREDS_PRESENT/i.test(output) &&
-          !/not logged in|unauthenticated/i.test(output)) ||
-        output.includes("OAUTH_CREDS_PRESENT");
-      let usageLimits: HarnessAuthInfo["usageLimits"];
-      if (authenticated) {
-        try {
-          const usageRes = await this.runner.run([
-            "docker",
-            "exec",
-            container,
-            "sh",
-            "-c",
-            `node -e '
-              const fs = require("fs");
-              const p = "/home/agent/.claude/.credentials.json";
-              if (!fs.existsSync(p)) process.exit(0);
-              const creds = JSON.parse(fs.readFileSync(p, "utf8"));
-              const token = creds?.claudeAiOauth?.accessToken;
-              if (!token) process.exit(0);
-              fetch("https://api.anthropic.com/api/oauth/usage", {
-                headers: { Authorization: "Bearer " + token, "anthropic-beta": "oauth-2025-04-20" }
-              }).then(r => r.ok ? r.json() : null).then(d => {
-                if (d) console.log(JSON.stringify(d));
-              }).catch(() => {});
-            '`,
-          ]);
-          if (usageRes.exitCode === 0 && usageRes.stdout.trim()) {
-            const data = JSON.parse(usageRes.stdout.trim());
-            const windows: HarnessUsageWindow[] = [];
-            if (typeof data?.five_hour?.utilization === "number") {
-              windows.push({
-                label: "5h limit",
-                usedPercent: Math.max(0, Math.min(100, Math.round(data.five_hour.utilization))),
-                resetsAt: data.five_hour.resets_at ?? undefined,
-              });
-            }
-            if (typeof data?.seven_day?.utilization === "number") {
-              windows.push({
-                label: "Weekly limit",
-                usedPercent: Math.max(0, Math.min(100, Math.round(data.seven_day.utilization))),
-                resetsAt: data.seven_day.resets_at ?? undefined,
-              });
-            }
-            if (windows.length) {
-              usageLimits = {
-                summary: "Claude Subscription Quota",
-                windows,
-              };
-            }
-          }
-        } catch {
-          // Best-effort OAuth quota fetch
-        }
-      }
+        /logged in|authenticated|"loggedIn"\s*:\s*true/i.test(output) &&
+        !/not logged in|unauthenticated|"loggedIn"\s*:\s*false/i.test(output);
       return {
         authenticated,
         authStatus: authenticated
           ? "Authenticated (Claude OAuth)"
           : "Not logged in — run Sign in (OAuth) or provide an Anthropic API key",
-        usageLimits,
       };
     }
     return { authenticated: false, authStatus: "Login status unavailable" };
