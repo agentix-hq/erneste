@@ -408,7 +408,7 @@ export function LibraryView({
                       void openPreview(file);
                     }
                   }}
-                  className="group relative flex cursor-pointer flex-col rounded-2xl border border-transparent bg-transparent p-5 transition-colors hover:border-[var(--border)]/60 hover:bg-[var(--card)] focus-visible:border-[var(--accent)] focus-visible:bg-[var(--card)] focus-visible:outline-none"
+                  className="group relative flex cursor-pointer flex-col rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5 transition-colors hover:border-[var(--muted)]/50 focus-visible:border-[var(--accent)] focus-visible:outline-none"
                 >
                   {/* Hover Actions */}
                   <div
@@ -454,6 +454,9 @@ export function LibraryView({
                     <div className="mt-0.5 truncate text-[13px] text-[var(--muted)]/70" title={sessionLabel}>
                       <span>from </span>
                       <span className="text-[var(--muted)]">{sessionLabel}</span>
+                    </div>
+                    <div className="mt-2 text-[11px] text-[var(--muted)]/60">
+                      Updated {new Date(file.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                     </div>
                   </div>
                 </div>
