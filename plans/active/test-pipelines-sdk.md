@@ -134,16 +134,16 @@ export interface TestSuiteV1 {
 ---
 
 ## Acceptance Criteria
-- [ ] Uploading a `test.json` with 2 prompts × 2 variants previews 4 runs before starting and executes all 4 in router-only mode without invoking target agents.
-- [ ] `modifiedPrompt` changes router instructions without modifying user `prompt`, and `expectAgent` is never passed to the router.
-- [ ] Results clearly distinguish `pass`, `wrong_agent`, `no_match`, and `error`, and highlight per-case disagreements and latency across variants.
-- [ ] `@erneste/test-sdk` runs the same suite using `ERNESTE_URL` and a `test`-scoped `ERNESTE_API_KEY` (which is denied access to non-test endpoints).
-- [ ] Effective test settings are snapshotted and can be rerun later.
+- [x] Uploading a `test.json` with 2 prompts × 2 variants previews 4 runs before starting and executes all 4 in router-only mode without invoking target agents.
+- [x] `modifiedPrompt` changes router instructions without modifying user `prompt`, and `expectAgent` is never passed to the router.
+- [x] Results clearly distinguish `pass`, `wrong_agent`, `no_match`, and `error`, and highlight per-case disagreements and latency across variants.
+- [x] `@erneste/test-sdk` runs the same suite using `ERNESTE_URL` and a `test`-scoped `ERNESTE_API_KEY` (which is denied access to non-test endpoints).
+- [x] Effective test settings are snapshotted and can be rerun later.
 
 ---
 
 ## Progress
-- [ ] Slice 1: Suite Schema, Matrix Resolver & Test-Scoped API Tokens
-- [ ] Slice 2: Router-Only Execution Engine & API
-- [ ] Slice 3: TypeScript SDK (`packages/test-sdk`)
-- [ ] Slice 4: Web UI (Settings → Developer → Test Pipelines)
+- [x] Slice 1: Suite Schema, Matrix Resolver & Test-Scoped API Tokens
+- [x] Slice 2: Router-Only Execution Engine & API
+- [x] Slice 3: TypeScript SDK (`packages/test-sdk`)
+- [x] Slice 4: Web UI (Settings → Developer → Test Pipelines)

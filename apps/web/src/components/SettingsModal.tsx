@@ -1,5 +1,6 @@
 import { VoiceSettings } from './VoiceSettings';
-import { Mic } from 'lucide-react';
+import { TestPipelinesSettings } from './TestPipelinesSettings';
+import { Mic, FlaskConical } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff } from 'lucide-react';
 import { isModelFavorite, isModelHidden, sortModelsForHarness, useModelPrefs } from '../lib/model-prefs';
@@ -8,6 +9,7 @@ import {
   rpc,
   type Agent,
   type DirectApiProvider,
+  type ProviderWarmupConfig,
   type RouterConfig,
   type Sandbox,
 } from '../lib/api';
@@ -46,6 +48,7 @@ type Item = {
   status?: string;
   exposedToolsJson?: string;
   tokenType?: string;
+  scope?: string;
   tokenPrefix?: string;
   agentProfileId?: string;
   createdAt?: string;
@@ -96,6 +99,9 @@ export function SettingsModal({
   const [directModelId, setDirectModelId] = useState('');
   const [directApiKey, setDirectApiKey] = useState('');
   const [directInsecureTls, setDirectInsecureTls] = useState(false);
+  const [directWarmupDriver, setDirectWarmupDriver] = useState<ProviderWarmupConfig['driver']>('none');
+  const [directWarmupLoadPath, setDirectWarmupLoadPath] = useState('');
+  const [directAutoWarmDirectModel, setDirectAutoWarmDirectModel] = useState(false);
   const [defaultHarness, setDefaultHarness] = useState(
     () => localStorage.getItem('erneste:default-harness') || '',
   );
@@ -182,6 +188,7 @@ export function SettingsModal({
   const [sandboxActionState, setSandboxActionState] = useState<Record<string, 'starting' | 'failed'>>({});
   const [creatingToken, setCreatingToken] = useState(false);
   const [tokenType, setTokenType] = useState<'api' | 'mcp'>('api');
+  const [tokenScope, setTokenScope] = useState<'full' | 'test'>('full');
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const [logsOpen, setLogsOpen] = useState<Record<string, boolean>>({});
   const [logsTail, setLogsTail] = useState<number>(100);
@@ -574,7 +581,7 @@ export function SettingsModal({
                 {([
                   ['Account', UserRound], ['Appearance', Palette], ['Voice', Mic], ['Sessions', MessageSquare],
                   ['Routers', Route], ['Direct API', Cpu],
-                  ['Harnesses', Boxes], ['Tools', Wrench], ['Connectors', Cable], ['More', Ellipsis],
+                  ['Harnesses', Boxes], ['Tools', Wrench], ['Connectors', Cable], ['Developer', FlaskConical], ['More', Ellipsis],
                 ] as const).map(([label, Icon]) => (
                   <TabsTrigger key={label} value={label} className="settings-tab">
                     <Icon size={16} aria-hidden="true" />{label}
@@ -683,6 +690,11 @@ export function SettingsModal({
                           <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
                             {isApi ? 'API Token' : 'MCP Gateway'}
                           </Badge>
+                          {isApi && (
+                            <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
+                              {t.scope === 'test' ? 'scope: test' : 'scope: full'}
+                            </Badge>
+                          )}
                           <code>{t.tokenPrefix}</code>
                         </span>
                         <br />
@@ -730,6 +742,19 @@ export function SettingsModal({
                           onChange={(e) => setLabel(e.target.value)}
                         />
                       </label>
+                      {tokenType === 'api' && (
+                        <label className="block space-y-1">
+                          <span>Scope</span>
+                          <select
+                            aria-label="Token scope"
+                            value={tokenScope}
+                            onChange={(e) => setTokenScope(e.target.value as 'full' | 'test')}
+                          >
+                            <option value="full">Full API access</option>
+                            <option value="test">Test Pipelines only (test)</option>
+                          </select>
+                        </label>
+                      )}
                       {tokenType === 'mcp' && (
                         <label className="block space-y-1">
                           <span>Agent Profile</span>
@@ -762,6 +787,7 @@ export function SettingsModal({
                             void run(async () => {
                               const r = await ernesteApi.bearerTokens.create({
                                 tokenType,
+                                ...(tokenType === 'api' ? { scope: tokenScope } : {}),
                                 ...(tokenType === 'mcp' ? { agentProfileId: agentId } : {}),
                                 label: label.trim(),
                               });
@@ -1056,6 +1082,9 @@ export function SettingsModal({
                         setDirectModelId('');
                         setDirectApiKey('');
                         setDirectInsecureTls(false);
+                        setDirectWarmupDriver('none');
+                        setDirectWarmupLoadPath('');
+                        setDirectAutoWarmDirectModel(false);
                         setDirectModal({ kind: 'openai' });
                       }}
                     >
@@ -1125,6 +1154,10 @@ export function SettingsModal({
                                       setDirectModelId(dp.modelId ?? '');
                                       setDirectApiKey('');
                                       setDirectInsecureTls(dp.allowInsecureTls);
+                                      const wc = (dp as DirectApiProvider & { warmupConfig?: ProviderWarmupConfig | null }).warmupConfig;
+                                      setDirectWarmupDriver(wc?.enabled ? (wc.driver ?? 'none') : 'none');
+                                      setDirectWarmupLoadPath(wc?.loadEndpointPath ?? '');
+                                      setDirectAutoWarmDirectModel(Boolean(wc?.autoWarmDirectModel));
                                       setDirectModal({ kind: 'openai', provider: dp });
                                     }}
                                   >
@@ -2650,6 +2683,9 @@ export function SettingsModal({
                   </div>
                 )}
               </TabsContent>
+              <TabsContent value="Developer" className="space-y-4">
+                <TestPipelinesSettings />
+              </TabsContent>
               <TabsContent value="More">
                 <h3>Import from Open WebUI</h3>
                 <p className="text-sm text-[var(--muted-foreground)]">
@@ -3132,6 +3168,19 @@ export function SettingsModal({
                   e.preventDefault();
                   if (!directModal) return;
                   void run(async () => {
+                    const warmupPayload =
+                      directModal.kind === 'openai'
+                        ? {
+                            warmupConfig: {
+                              enabled: directWarmupDriver !== 'none',
+                              driver: directWarmupDriver,
+                              ...(directWarmupDriver === 'custom_load_endpoint' && directWarmupLoadPath.trim()
+                                ? { loadEndpointPath: directWarmupLoadPath.trim() }
+                                : {}),
+                              autoWarmDirectModel: directWarmupDriver !== 'none' ? directAutoWarmDirectModel : false,
+                            },
+                          }
+                        : {};
                     if (directModal.provider) {
                       await ernesteApi.directApi.update(directModal.provider.id, {
                         name: directName.trim(),
@@ -3139,6 +3188,7 @@ export function SettingsModal({
                         ...(directModal.kind === 'jev' ? { modelId: directModelId.trim() || 'jev-latest' } : {}),
                         ...(directApiKey.trim() ? { apiKey: directApiKey.trim() } : {}),
                         allowInsecureTls: directInsecureTls,
+                        ...warmupPayload,
                       });
                     } else {
                       await ernesteApi.directApi.create({
@@ -3148,6 +3198,7 @@ export function SettingsModal({
                         ...(directModal.kind === 'jev' ? { modelId: directModelId.trim() || 'jev-latest' } : {}),
                         ...(directApiKey.trim() ? { apiKey: directApiKey.trim() } : {}),
                         allowInsecureTls: directInsecureTls,
+                        ...warmupPayload,
                       });
                     }
                     setDirectModal(null);
@@ -3167,6 +3218,44 @@ export function SettingsModal({
                   <span className="text-xs">Skip SSL/TLS verification</span>
                   <Switch checked={directInsecureTls} onCheckedChange={setDirectInsecureTls} />
                 </div>
+                {directModal?.kind === 'openai' && (
+                  <div className="space-y-2 rounded-md border border-[var(--border)] bg-[var(--card)] p-3">
+                    <div className="text-xs font-medium">Model Warm-Up (optional)</div>
+                    <label className="block space-y-1">
+                      <span className="text-xs text-[var(--muted-foreground)]">Driver</span>
+                      <select
+                        aria-label="Model warm-up driver"
+                        value={directWarmupDriver}
+                        onChange={(e) => setDirectWarmupDriver(e.target.value as ProviderWarmupConfig['driver'])}
+                      >
+                        <option value="none">None (disabled)</option>
+                        <option value="lmstudio">LM Studio (/api/v1/models/load)</option>
+                        <option value="ollama">Ollama (native model-only load)</option>
+                        <option value="custom_load_endpoint">Custom Load Path (same host)</option>
+                      </select>
+                    </label>
+                    {directWarmupDriver === 'custom_load_endpoint' && (
+                      <label className="block space-y-1">
+                        <span className="text-xs text-[var(--muted-foreground)]">Load endpoint path</span>
+                        <Input
+                          value={directWarmupLoadPath}
+                          onChange={(e) => setDirectWarmupLoadPath(e.target.value)}
+                          placeholder="/api/load"
+                        />
+                      </label>
+                    )}
+                    {directWarmupDriver !== 'none' && (
+                      <label className="flex items-center gap-2 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={directAutoWarmDirectModel}
+                          onChange={(e) => setDirectAutoWarmDirectModel(e.target.checked)}
+                        />
+                        <span>Background warm-up on direct model selection</span>
+                      </label>
+                    )}
+                  </div>
+                )}
                 <div className="flex justify-end gap-2">
                   <Button type="button" variant="secondary" onClick={() => setDirectModal(null)}>Cancel</Button>
                   <Button type="submit">{directModal?.provider ? 'Save changes' : 'Add'}</Button>

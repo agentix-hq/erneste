@@ -2,8 +2,8 @@ import { Mic, Square } from 'lucide-react';
 import { useDictation, voiceRequest, type VoiceStatus } from '../lib/voice';
 import { AssistantSpeech } from './AssistantSpeech';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Paperclip, Route } from 'lucide-react';
-import { ernesteApi, type Agent, type Approval, type Message, type RouterConfig, type Sandbox, type Session } from '../lib/api';
+import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Loader2, Paperclip, Route, Zap } from 'lucide-react';
+import { ernesteApi, type Agent, type Approval, type Message, type RouterConfig, type RouterPresetConfig, type Sandbox, type Session } from '../lib/api';
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from './ui/popover';
 import { ScrollArea } from './ui/scroll-area';
 import { ApprovalCard } from './ApprovalCard';
@@ -419,14 +419,14 @@ export function ChatWorkspace({
   agent?: Agent;
   agents?: Agent[];
   onSelectAgent?: (agent: Agent) => void;
-  session?: Session;
+  session?: Session & { presetId?: string | null };
   messages: Message[];
   approvals: Approval[];
   sandboxes: Sandbox[];
   routers?: RouterConfig[];
   routingState?: RoutingStatus;
   busy: boolean;
-  onChange: (c: Partial<Session>) => void;
+  onChange: (c: Partial<Session> & { presetId?: string | null }) => void;
   onSend: (s: string) => Promise<void>;
   onRefresh: () => void;
   onError: (s: string) => void;
@@ -443,6 +443,102 @@ export function ChatWorkspace({
   const textarea = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [routerPresets, setRouterPresets] = useState<RouterPresetConfig[]>([]);
+  const [preloadInfo, setPreloadInfo] = useState<{
+    canPreload: boolean;
+    model: string;
+    status: 'idle' | 'loading' | 'ready' | 'error';
+    error?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const routerId = session?.routerId;
+    if (!routerId) {
+      setRouterPresets([]);
+      return;
+    }
+    let cancelled = false;
+    void ernesteApi.routers.presets
+      .list(routerId)
+      .then(({ presets }) => {
+        if (!cancelled) setRouterPresets(presets);
+      })
+      .catch(() => {
+        if (!cancelled) setRouterPresets([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.routerId]);
+
+  useEffect(() => {
+    const routerId = session?.routerId;
+    if (!routerId || session?.routedToAgentId) {
+      setPreloadInfo(null);
+      return;
+    }
+    let cancelled = false;
+    void ernesteApi.models
+      .preloadStatus({
+        routerId,
+        presetId: session.presetId ?? undefined,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        if (!res.canPreload || !res.model) {
+          setPreloadInfo(null);
+          return;
+        }
+        setPreloadInfo({
+          canPreload: true,
+          model: res.model,
+          status: res.state?.status ?? 'idle',
+          error: res.state?.error,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setPreloadInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.routerId, session?.presetId, session?.routedToAgentId]);
+
+  async function triggerPreload() {
+    if (!session?.routerId || !preloadInfo || preloadInfo.status === 'loading') return;
+    setPreloadInfo((prev) => (prev ? { ...prev, status: 'loading', error: undefined } : prev));
+    try {
+      const res = await ernesteApi.models.preload({
+        routerId: session.routerId,
+        presetId: session.presetId ?? undefined,
+      });
+      if (res.status === 'ready' || res.status === 'already_warm') {
+        setPreloadInfo((prev) =>
+          prev ? { ...prev, model: res.model || prev.model, status: 'ready', error: undefined } : prev,
+        );
+      } else {
+        setPreloadInfo((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: 'error',
+                error: res.error || res.reason || 'Preload failed',
+              }
+            : prev,
+        );
+      }
+    } catch (err) {
+      setPreloadInfo((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: 'error',
+              error: err instanceof Error ? err.message : String(err),
+            }
+          : prev,
+      );
+    }
+  }
   useEffect(() => {
     let mounted = true;
     const refresh = () => {
@@ -515,6 +611,53 @@ export function ChatWorkspace({
   }
   const composer = session && (
     <div className="message-composer">
+      {preloadInfo?.canPreload && preloadInfo.model && !session.routedToAgentId && (
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--card)]/60 px-3 py-1.5 text-xs">
+          <div className="flex min-w-0 items-center gap-2">
+            <Zap size={13} className="shrink-0 text-[var(--accent)]" />
+            <span className="truncate font-medium text-[var(--text)]">{preloadInfo.model}</span>
+            {preloadInfo.status === 'ready' && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-400">
+                <Check size={11} />
+                Ready
+              </span>
+            )}
+            {preloadInfo.status === 'error' && (
+              <span className="truncate text-red-400" title={preloadInfo.error}>
+                {preloadInfo.error || 'Preload failed'}
+              </span>
+            )}
+          </div>
+          {preloadInfo.status === 'idle' && (
+            <button
+              type="button"
+              onClick={() => void triggerPreload()}
+              className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--side)] px-2.5 py-1 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--card)]"
+            >
+              Preload {preloadInfo.model}
+            </button>
+          )}
+          {preloadInfo.status === 'loading' && (
+            <button
+              type="button"
+              disabled
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--side)] px-2.5 py-1 text-xs font-medium text-[var(--muted-foreground)] opacity-80"
+            >
+              <Loader2 size={12} className="animate-spin" />
+              Loading {preloadInfo.model}...
+            </button>
+          )}
+          {preloadInfo.status === 'error' && (
+            <button
+              type="button"
+              onClick={() => void triggerPreload()}
+              className="shrink-0 rounded-md border border-red-500/40 bg-red-500/10 px-2.5 py-1 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20"
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
       <textarea
         aria-label="Message"
         ref={textarea}
@@ -574,6 +717,22 @@ export function ChatWorkspace({
           </button>
         </div>
         <div className="composer-actions">
+          {session.routerId && routerPresets.length > 0 && (
+            <select
+              aria-label="Router preset"
+              title="Router preset"
+              value={session.presetId ?? ''}
+              onChange={(e) => onChange({ presetId: e.target.value || null })}
+              className="h-7 max-w-[160px] truncate rounded-md border border-[var(--border)] bg-[var(--card)] px-2 text-xs text-[var(--text)] focus:outline-none"
+            >
+              <option value="">Default preset</option>
+              {routerPresets.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.name}{preset.isDefault ? ' (default)' : ''}
+                </option>
+              ))}
+            </select>
+          )}
           <ComposerPicker session={session} sandboxes={sandboxes} routers={routers} onChange={onChange} />
           {showMic && (
             <button type="button" aria-label={micLabel} aria-description="Finished recordings are sent to the configured transcription provider."

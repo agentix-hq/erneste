@@ -94,15 +94,15 @@ Local models (served via LM Studio, Ollama, or Air) incur cold-start load latenc
 ---
 
 ## Acceptance Criteria
-- [ ] Warm-up configuration appears only in Add/Edit OpenAI-compatible provider and is off by default.
-- [ ] Selecting a router backed by an LM Studio or Ollama local model shows the `Preload [model]` card above the prompt input; clicking it warms only the router model and transitions `Loading` → `Ready` (or shows an error).
-- [ ] Clicking Preload on an already-warm model does not trigger a redundant reload.
-- [ ] Providers without a supported load endpoint never receive an empty chat prompt fallback.
-- [ ] Harnesses that choose a model internally without a resolvable backend cleanly skip preloading.
+- [x] Warm-up configuration appears only in Add/Edit OpenAI-compatible provider and is off by default.
+- [x] Selecting a router backed by an LM Studio or Ollama local model shows the `Preload [model]` card above the prompt input; clicking it warms only the router model and transitions `Loading` → `Ready` (or shows an error).
+- [x] Clicking Preload on an already-warm model does not trigger a redundant reload.
+- [x] Providers without a supported load endpoint never receive an empty chat prompt fallback.
+- [x] Harnesses that choose a model internally without a resolvable backend cleanly skip preloading.
 
 ---
 
 ## Progress
-- [ ] Slice 1: Provider Warm-Up Schema & Native Load Adapters
-- [ ] Slice 2: Preload API & Effective Model Resolution
-- [ ] Slice 3: Web UI (Provider Form & Router Preload Card)
+- [x] Slice 1: Provider Warm-Up Schema & Native Load Adapters
+- [x] Slice 2: Preload API & Effective Model Resolution
+- [x] Slice 3: Web UI (Provider Form & Router Preload Card)
