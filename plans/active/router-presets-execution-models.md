@@ -1,8 +1,8 @@
 ---
 title: Router Presets and Per-Agent Execution Models
-status: draft
+status: approved
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 issues: [12]
 created: 2026-12-11
 ---

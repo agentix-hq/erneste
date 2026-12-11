@@ -1,8 +1,8 @@
 ---
 title: Test Pipelines — JSON Suites and TypeScript SDK
-status: draft
+status: approved
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 issues: [20]
 created: 2026-12-11
 ---
