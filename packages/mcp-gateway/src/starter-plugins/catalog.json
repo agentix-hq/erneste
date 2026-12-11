@@ -1,1 +1,145 @@
-[{"id":"obsidian","name":"Obsidian","config":["vaultPath"],"secrets":[]},{"id":"smart-home","name":"Smart Home","config":["endpoint"],"secrets":["token"]}]
+[
+  {
+    "id": "obsidian",
+    "name": "Obsidian",
+    "description": "Search, read, and append Markdown notes inside a local Obsidian vault.",
+    "version": "1.0.0",
+    "sha256": "99825c80f75bd477c4996c8608497c8693d907c057815963e4dd9cddf9eb8760",
+    "requestedAccess": ["filesystem:vault"],
+    "config": ["vaultPath"],
+    "secrets": [],
+    "configFields": [
+      {
+        "name": "vaultPath",
+        "required": true,
+        "description": "Absolute path to the local Obsidian vault directory"
+      }
+    ],
+    "secretFields": []
+  },
+  {
+    "id": "smart-home",
+    "name": "Smart Home",
+    "description": "List and control smart-home devices via Home Assistant HTTP API.",
+    "version": "1.0.0",
+    "sha256": "77bed7d90e739a050f60d5de1576ce9aff05e13bff6090f3afd25f23533e70d3",
+    "requestedAccess": ["network:http"],
+    "config": ["endpoint"],
+    "secrets": ["token"],
+    "configFields": [
+      {
+        "name": "endpoint",
+        "required": true,
+        "description": "Base URL of the smart-home API endpoint"
+      }
+    ],
+    "secretFields": [
+      {
+        "name": "token",
+        "required": true,
+        "description": "Long-lived bearer access token"
+      }
+    ]
+  },
+  {
+    "id": "imap",
+    "name": "IMAP Email",
+    "description": "List mailboxes, search messages, and read email over IMAP.",
+    "version": "1.0.0",
+    "sha256": "a899268ee09d785369f0595fab1465bacc1a88437f9753d319c9fd99352f886a",
+    "requestedAccess": ["network:imap"],
+    "config": ["host", "username"],
+    "secrets": ["password"],
+    "configFields": [
+      {
+        "name": "host",
+        "required": true,
+        "description": "IMAP server hostname"
+      },
+      {
+        "name": "port",
+        "required": false,
+        "default": "993",
+        "description": "IMAP server port"
+      },
+      {
+        "name": "username",
+        "required": true,
+        "description": "IMAP account username"
+      },
+      {
+        "name": "tls",
+        "required": false,
+        "default": "true",
+        "description": "Use TLS (true/false)"
+      }
+    ],
+    "secretFields": [
+      {
+        "name": "password",
+        "required": true,
+        "description": "IMAP account password or app password"
+      }
+    ]
+  },
+  {
+    "id": "caldav",
+    "name": "CalDAV Calendar",
+    "description": "List calendars, query events, and create events via CalDAV.",
+    "version": "1.0.0",
+    "sha256": "5011552022a11cfe4e4e693ab3fc89416fef41c2fe048c2abb4ead11dc1d70ef",
+    "requestedAccess": ["network:caldav"],
+    "config": ["url", "username"],
+    "secrets": ["password"],
+    "configFields": [
+      {
+        "name": "url",
+        "required": true,
+        "description": "CalDAV server base URL"
+      },
+      {
+        "name": "username",
+        "required": true,
+        "description": "CalDAV account username"
+      }
+    ],
+    "secretFields": [
+      {
+        "name": "password",
+        "required": true,
+        "description": "CalDAV account password or app password"
+      }
+    ]
+  },
+  {
+    "id": "opencode-browse",
+    "name": "OpenCode Browse",
+    "description": "Headless browser automation for opening URLs, extracting text, and taking screenshots.",
+    "version": "1.0.0",
+    "sha256": "cc9190a76a50aba5c43166ec22072d4ddbd5e05c8bedd0a629842ef5347c5fb8",
+    "requestedAccess": ["network:http", "browser:automation"],
+    "config": [],
+    "secrets": [],
+    "configFields": [
+      {
+        "name": "baseUrl",
+        "required": false,
+        "default": "http://127.0.0.1:9222",
+        "description": "Browser automation endpoint URL"
+      },
+      {
+        "name": "headless",
+        "required": false,
+        "default": "true",
+        "description": "Run browser in headless mode (true/false)"
+      }
+    ],
+    "secretFields": [
+      {
+        "name": "apiKey",
+        "required": false,
+        "description": "Optional API key for remote browser service"
+      }
+    ]
+  }
+]

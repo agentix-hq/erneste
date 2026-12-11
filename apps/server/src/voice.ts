@@ -62,6 +62,69 @@ const multiConfigSchema = z.object({
   outputProviders: z.array(outputProviderSchema).max(32).optional(),
 });
 
+const playgroundCompareTargetsSchema = z.array(
+  z.object({
+    providerId: field,
+    model: z.string().trim().max(256).optional(),
+  }),
+).min(1).max(8);
+
+export function isRemoteHost(hostOrUrl: string): boolean {
+  let host = hostOrUrl.trim().toLowerCase();
+  if (!host) return false;
+  if (host.includes('://')) {
+    try {
+      host = new URL(host).hostname.toLowerCase();
+    } catch {
+      return true;
+    }
+  }
+  if (host.startsWith('[') && host.endsWith(']')) {
+    host = host.slice(1, -1);
+  }
+  if (host.endsWith('.')) {
+    host = host.slice(0, -1);
+  }
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host === '0.0.0.0' ||
+    host === '::'
+  ) {
+    return false;
+  }
+  if (
+    host.endsWith('.local') ||
+    host.endsWith('.lan') ||
+    host.endsWith('.home') ||
+    host.endsWith('.internal')
+  ) {
+    return false;
+  }
+  if (host.includes(':')) {
+    if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) {
+      return false;
+    }
+    return true;
+  }
+  if (!host.includes('.')) {
+    return false;
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    if (a === 10) return false;
+    if (a === 127) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && b === 168) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+  }
+  return true;
+}
+
 type InputProviderInput = z.infer<typeof inputProviderSchema>;
 type StoredInputProvider =
   | Extract<InputProviderInput, { provider: 'browser' | 'wyoming' }>
@@ -277,7 +340,11 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
     return defaultOutputProviders;
   };
 
-  return new Hono().all('/api/voice/:operation', async (c) => {
+  const authenticate = async (c: {
+    req: { raw: Request; method: string; header: (name: string) => string | undefined };
+    header: (name: string, value: string) => void;
+    json: (data: unknown, status?: 401 | 403) => Response;
+  }) => {
     const session = await auth.api.getSession({ headers: c.req.raw.headers });
     let userId: string | undefined = session?.user?.id;
     let viaBearer = false;
@@ -297,14 +364,144 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
         }
       }
     }
-    if (!userId) return c.json({ error: 'Unauthorized' }, 401);
+    if (!userId) return { error: c.json({ error: 'Unauthorized' }, 401) };
     if (!viaBearer && c.req.method !== 'GET' && (!c.req.header('X-Erneste-Voice') ||
-      c.req.header('Sec-Fetch-Site') === 'cross-site')) return c.json({ error: 'Forbidden' }, 403);
+      c.req.header('Sec-Fetch-Site') === 'cross-site')) return { error: c.json({ error: 'Forbidden' }, 403) };
     const configuredAdmin = process.env.ERNESTE_VOICE_ADMIN_USER_ID;
     const canConfigure = configuredAdmin
       ? userId === configuredAdmin
       : process.env.ERNESTE_ALLOW_MULTI_USER !== '1' &&
         db.select({ id: user.id }).from(user).limit(2).all().length === 1;
+    c.header('Cache-Control', 'no-store');
+    return { userId, viaBearer, canConfigure };
+  };
+
+  return new Hono()
+    .post('/api/voice/playground/stt-compare', async (c) => {
+      const authResult = await authenticate(c);
+      if ('error' in authResult) return authResult.error;
+      if (!authResult.canConfigure) return c.json({ error: 'Forbidden' }, 403);
+
+      let form: FormData;
+      try {
+        form = await c.req.formData();
+      } catch {
+        return c.json({ error: 'Expected multipart/form-data request' }, 400);
+      }
+
+      const rawTargets = form.get('targets');
+      if (typeof rawTargets !== 'string') {
+        return c.json({ error: 'Missing targets field' }, 400);
+      }
+      let targets: z.infer<typeof playgroundCompareTargetsSchema>;
+      try {
+        targets = playgroundCompareTargetsSchema.parse(JSON.parse(rawTargets));
+      } catch {
+        return c.json({ error: 'Invalid targets field' }, 400);
+      }
+
+      const rawLanguage = form.get('language');
+      const language = (typeof rawLanguage === 'string' && rawLanguage.trim() ? rawLanguage.trim() : undefined)
+        ?? c.req.header('X-Erneste-Language');
+      if (language && !/^[a-z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/.test(language)) {
+        return c.json({ error: 'Invalid language' }, 400);
+      }
+
+      const file = form.get('file');
+      if (!(file instanceof Blob)) {
+        return c.json({ error: 'Expected mono 16 kHz, 16-bit PCM WAV audio' }, 400);
+      }
+      if (file.size > audioLimit) {
+        return c.json({ error: 'Recording could not be uploaded or exceeded the size limit' }, 400);
+      }
+      let audio: Buffer;
+      try {
+        audio = Buffer.from(await file.arrayBuffer());
+      } catch {
+        return c.json({ error: 'Recording could not be uploaded or exceeded the size limit' }, 400);
+      }
+      if (audio.length > audioLimit || audio.length < 46 || audio.length % 2 || !audio.subarray(0, 44).equals(wavHeader(audio.length - 44))) {
+        return c.json({ error: 'Expected mono 16 kHz, 16-bit PCM WAV audio' }, 400);
+      }
+
+      const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(25_000)]);
+      const inputProviders = loadInputs();
+      const byId = new Map(inputProviders.map((p) => [p.id, p]));
+
+      const results = await Promise.all(targets.map(async (target) => {
+        const start = performance.now();
+        const modelOverride = target.model && target.model.trim().length > 0 ? target.model.trim() : undefined;
+        const found = byId.get(target.providerId);
+        if (!found) {
+          return {
+            providerId: target.providerId,
+            providerName: target.providerId,
+            provider: 'unknown' as const,
+            ...(modelOverride ? { model: modelOverride } : {}),
+            isRemote: false,
+            latencyMs: Math.max(0, Math.round(performance.now() - start)),
+            error: 'Voice provider not found',
+          };
+        }
+        if (found.provider === 'browser') {
+          return {
+            providerId: found.id,
+            providerName: found.name,
+            provider: 'browser' as const,
+            ...(modelOverride ? { model: modelOverride } : {}),
+            isRemote: false,
+            latencyMs: Math.max(0, Math.round(performance.now() - start)),
+            error: 'Browser speech recognition cannot be run on the server',
+          };
+        }
+
+        const isRemote = found.provider === 'openai' ? isRemoteHost(found.baseUrl) : isRemoteHost(found.host);
+        const effectiveModel = modelOverride ?? found.model;
+        const runConfig: Exclude<Stored, { provider: 'off' }> = found.provider === 'openai'
+          ? {
+              provider: 'openai',
+              baseUrl: found.baseUrl,
+              model: effectiveModel ?? found.model,
+              ...(found.keyEnc ? { keyEnc: found.keyEnc } : {}),
+            }
+          : {
+              provider: 'wyoming',
+              host: found.host,
+              port: found.port,
+              ...(effectiveModel ? { model: effectiveModel } : {}),
+            };
+
+        try {
+          const transcript = await transcribe(runConfig, audio, signal, language);
+          return {
+            providerId: found.id,
+            providerName: found.name,
+            provider: found.provider,
+            ...(effectiveModel ? { model: effectiveModel } : {}),
+            isRemote,
+            transcript,
+            latencyMs: Math.max(0, Math.round(performance.now() - start)),
+          };
+        } catch (err) {
+          const detail = err instanceof Error && err.message ? err.message : 'Voice provider could not complete the request';
+          return {
+            providerId: found.id,
+            providerName: found.name,
+            provider: found.provider,
+            ...(effectiveModel ? { model: effectiveModel } : {}),
+            isRemote,
+            latencyMs: Math.max(0, Math.round(performance.now() - start)),
+            error: signal.aborted ? 'Voice provider timed out' : detail,
+          };
+        }
+      }));
+
+      return c.json({ results });
+    })
+    .all('/api/voice/:operation', async (c) => {
+    const authResult = await authenticate(c);
+    if ('error' in authResult) return authResult.error;
+    const { canConfigure } = authResult;
     const operation = c.req.param('operation');
     const inputProviders = loadInputs();
     const activeInput = inputProviders.find((p) => p.active);
@@ -312,7 +509,6 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
     const enabled = Boolean(activeInput);
     const activeProvider = activeInput?.provider ?? null;
     const activeLang = activeInput?.provider === 'browser' ? activeInput.lang : undefined;
-    c.header('Cache-Control', 'no-store');
     if (operation === 'settings' && c.req.method === 'GET') {
       if (!canConfigure) return c.json({ enabled, canConfigure, activeProvider, ...(activeLang ? { activeLang } : {}) });
       const outputProviders = loadOutputs();
