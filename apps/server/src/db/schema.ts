@@ -259,3 +259,17 @@ export const usageRecords = sqliteTable('usage_records', {
   durationMs: integer('duration_ms'),
   createdAt: text('created_at').notNull(),
 });
+
+export const runUsageRecords = sqliteTable('run_usage_records', {
+  id: text('id').primaryKey(),
+  sessionId: text('session_id').notNull(),
+  messageId: text('message_id'),
+  harness: text('harness').notNull(),
+  model: text('model').notNull().default(''),
+  inputTokens: integer('input_tokens').notNull().default(0),
+  outputTokens: integer('output_tokens').notNull().default(0),
+  cacheReadTokens: integer('cache_read_tokens').notNull().default(0),
+  cacheWriteTokens: integer('cache_write_tokens').notNull().default(0),
+  rawUsageJson: text('raw_usage_json').notNull().default('{}'),
+  createdAt: text('created_at').notNull(),
+});

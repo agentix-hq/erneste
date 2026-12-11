@@ -2,7 +2,7 @@ import { voiceRoutes } from './voice';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { serveStatic } from 'hono/bun';
 import { createMiddleware } from 'hono/factory';
@@ -957,6 +957,15 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           const streamedToolCalls = new Map<string, Record<string, unknown>>();
           let activeThoughtKey: string | null = null;
           let thoughtCount = 0;
+          const capturedRunUsage: Array<{
+            model: string;
+            inputTokens: number;
+            outputTokens: number;
+            cacheReadTokens: number;
+            cacheWriteTokens: number;
+            rawUsageJson: string;
+            createdAt: string;
+          }> = [];
           for await (const event of adapter.sendPrompt(harnessSession, prompt)) {
             if (event.type === 'error') throw new Error(event.message);
             if (event.type === 'text_delta') replyText += event.text;
@@ -993,6 +1002,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                 .run();
             }
             if (event.type === 'usage') {
+              const nowIso = new Date().toISOString();
               db.insert(schema.usageRecords).values({
                 id: `usage-${crypto.randomUUID()}`,
                 sessionId: id,
@@ -1005,8 +1015,17 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                 cacheCreationInputTokens: event.usage.cacheCreationInputTokens ?? 0,
                 totalCostUsd: event.usage.totalCostUsd !== undefined ? String(event.usage.totalCostUsd) : null,
                 durationMs: event.usage.durationMs ?? null,
-                createdAt: new Date().toISOString(),
+                createdAt: nowIso,
               }).run();
+              capturedRunUsage.push({
+                model: event.usage.model || session.model || '',
+                inputTokens: event.usage.inputTokens,
+                outputTokens: event.usage.outputTokens,
+                cacheReadTokens: event.usage.cacheReadInputTokens ?? 0,
+                cacheWriteTokens: event.usage.cacheCreationInputTokens ?? 0,
+                rawUsageJson: (event.usage as { rawUsageJson?: string }).rawUsageJson ?? JSON.stringify(event.usage),
+                createdAt: nowIso,
+              });
             }
             if (event.type !== 'done') await stream.writeSSE({ event: event.type, data: JSON.stringify(event.type === 'text_delta' ? { delta: event.text } : event) });
           }
@@ -1019,6 +1038,21 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             createdAt: new Date().toISOString(),
           };
           db.insert(schema.messages).values(assistantMsg).run();
+          for (const u of capturedRunUsage) {
+            db.insert(schema.runUsageRecords).values({
+              id: `run-usage-${crypto.randomUUID()}`,
+              sessionId: id,
+              messageId: assistantMsg.id,
+              harness: session.harness,
+              model: u.model,
+              inputTokens: u.inputTokens,
+              outputTokens: u.outputTokens,
+              cacheReadTokens: u.cacheReadTokens,
+              cacheWriteTokens: u.cacheWriteTokens,
+              rawUsageJson: u.rawUsageJson,
+              createdAt: u.createdAt,
+            }).run();
+          }
 
           // Direct API Title Generation fallback (only when Harness Default didn't emit session_title)
           if (shouldAutoTitle && !emittedTitle) {
@@ -1758,6 +1792,50 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         },
       );
       return c.json({ records, totals });
+    })
+
+    .get('/api/sessions/:id/usage', (c) => {
+      const id = c.req.param('id');
+      const existing = db.select({ id: schema.chatSessions.id }).from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
+      if (!existing) return c.json({ error: 'Session not found' }, 404);
+      const runs = db
+        .select()
+        .from(schema.runUsageRecords)
+        .where(eq(schema.runUsageRecords.sessionId, id))
+        .orderBy(asc(schema.runUsageRecords.createdAt))
+        .all();
+      const totals = runs.reduce(
+        (acc, r) => ({
+          inputTokens: acc.inputTokens + r.inputTokens,
+          outputTokens: acc.outputTokens + r.outputTokens,
+          cacheReadTokens: acc.cacheReadTokens + r.cacheReadTokens,
+          cacheWriteTokens: acc.cacheWriteTokens + r.cacheWriteTokens,
+        }),
+        { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      );
+      return c.json({ sessionId: id, totals, runs });
+    })
+
+    .get('/api/harnesses/antigravity/quota', async (c) => {
+      const connectionId = c.req.query('connectionId') || 'antigravity';
+      const refresh = c.req.query('refresh');
+      if (refresh === '1' || refresh === 'true') {
+        runtime.harnessAuth.clearAntigravityUsageCache(connectionId);
+      }
+      const authInfo = await runtime.harnessAuth.checkStatus('antigravity', connectionId).catch(() => null);
+      return c.json({
+        harness: 'antigravity',
+        connectionId,
+        authenticated: Boolean(authInfo?.authenticated),
+        summary: authInfo?.usageLimits?.summary ?? 'Antigravity Account Quota',
+        windows: (authInfo?.usageLimits?.windows ?? []).map((w) => ({
+          label: w.label,
+          usedPercent: w.usedPercent ?? 0,
+          remainingPercent: Math.max(0, Math.min(100, 100 - (w.usedPercent ?? 0))),
+          resetsAt: w.resetsAt,
+        })),
+        fetchedAt: new Date().toISOString(),
+      });
     })
 
     // Connectors

@@ -78,6 +78,43 @@ export interface Approval {
   status: string;
   expiresAt: string;
 }
+export interface RunUsageRecord {
+  id: string;
+  sessionId: string;
+  messageId: string | null;
+  harness: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  rawUsageJson: string;
+  createdAt: string;
+}
+export interface SessionUsageResponse {
+  sessionId: string;
+  totals: {
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+  };
+  runs: RunUsageRecord[];
+}
+export interface AntigravityQuotaWindow {
+  label: string;
+  usedPercent: number;
+  remainingPercent: number;
+  resetsAt?: string;
+}
+export interface AntigravityQuotaResponse {
+  harness: 'antigravity';
+  connectionId: string;
+  authenticated: boolean;
+  summary: string;
+  windows: AntigravityQuotaWindow[];
+  fetchedAt: string;
+}
 export interface Sandbox {
   harness: string;
   kind?: HarnessType;
@@ -248,6 +285,29 @@ export const ernesteApi = {
       };
     },
     sendMessage: streamMessage,
+    usage: (sessionId: string, signal?: AbortSignal): Promise<SessionUsageResponse> =>
+      readJson<SessionUsageResponse>(
+        fetch(`/api/sessions/${encodeURIComponent(sessionId)}/usage`, {
+          credentials: 'include',
+          signal,
+        }),
+      ),
+  },
+  harnesses: {
+    antigravityQuota: (
+      opts?: { connectionId?: string; refresh?: boolean; signal?: AbortSignal },
+    ): Promise<AntigravityQuotaResponse> => {
+      const params = new URLSearchParams();
+      if (opts?.connectionId) params.set('connectionId', opts.connectionId);
+      if (opts?.refresh) params.set('refresh', '1');
+      const qs = params.toString();
+      return readJson<AntigravityQuotaResponse>(
+        fetch(`/api/harnesses/antigravity/quota${qs ? `?${qs}` : ''}`, {
+          credentials: 'include',
+          signal: opts?.signal,
+        }),
+      );
+    },
   },
   approvals: {
     list: () => readSuccess(rpc.api.approvals.$get()),

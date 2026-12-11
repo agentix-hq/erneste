@@ -3,7 +3,7 @@ import { useDictation, voiceRequest, type VoiceStatus } from '../lib/voice';
 import { AssistantSpeech } from './AssistantSpeech';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Paperclip, Route } from 'lucide-react';
-import { ernesteApi, type Agent, type Approval, type Message, type RouterConfig, type Sandbox, type Session } from '../lib/api';
+import { ernesteApi, type Agent, type Approval, type Message, type RouterConfig, type RunUsageRecord, type Sandbox, type Session, type SessionUsageResponse } from '../lib/api';
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from './ui/popover';
 import { ScrollArea } from './ui/scroll-area';
 import { ApprovalCard } from './ApprovalCard';
@@ -16,6 +16,21 @@ function formatDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
   return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+}
+
+function formatTokenCount(count: number): string {
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (count >= 1_000) return `${(count / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
+  return String(count);
+}
+
+function formatRunUsageBadge(run: RunUsageRecord): string | null {
+  const parts: string[] = [];
+  if (run.inputTokens > 0) parts.push(`${formatTokenCount(run.inputTokens)} in`);
+  if (run.outputTokens > 0) parts.push(`${formatTokenCount(run.outputTokens)} out`);
+  const cacheTokens = (run.cacheReadTokens || 0) + (run.cacheWriteTokens || 0);
+  if (cacheTokens > 0) parts.push(`${formatTokenCount(cacheTokens)} cache`);
+  return parts.length > 0 ? parts.join(' · ') : null;
 }
 
 interface ParsedWebResult {
@@ -443,6 +458,30 @@ export function ChatWorkspace({
   const textarea = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [sessionUsage, setSessionUsage] = useState<SessionUsageResponse | null>(null);
+  useEffect(() => {
+    if (!session?.id) {
+      setSessionUsage(null);
+      return;
+    }
+    if (busy) return;
+    const controller = new AbortController();
+    void ernesteApi.sessions
+      .usage(session.id, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setSessionUsage(res);
+      })
+      .catch(() => {
+        // Usage endpoint is best-effort; avoid interrupting chat on transient failures.
+      });
+    return () => controller.abort();
+  }, [session?.id, busy, messages.length]);
+  const usageByMessageId = new Map<string, RunUsageRecord>();
+  if (sessionUsage?.runs) {
+    for (const run of sessionUsage.runs) {
+      if (run.messageId) usageByMessageId.set(run.messageId, run);
+    }
+  }
   useEffect(() => {
     let mounted = true;
     const refresh = () => {
@@ -603,6 +642,21 @@ export function ChatWorkspace({
           <span className="shrink-0 text-[#77746d]">/</span>
           <strong className="min-w-0 truncate" title={session?.title || 'Select a session'}>{session?.title || 'Select a session'}</strong>
         </div>
+        {sessionUsage && (() => {
+          const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = sessionUsage.totals;
+          const totalCache = cacheReadTokens + cacheWriteTokens;
+          if (inputTokens <= 0 && outputTokens <= 0 && totalCache <= 0) return null;
+          return (
+            <span
+              className="hidden shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5 text-[11px] text-[var(--muted-foreground)] sm:inline-flex"
+              title={`Per-run token usage (separate from account quota): ${inputTokens.toLocaleString()} in, ${outputTokens.toLocaleString()} out${totalCache > 0 ? `, ${totalCache.toLocaleString()} cache` : ''}`}
+            >
+              {inputTokens > 0 && <span>In {formatTokenCount(inputTokens)}</span>}
+              {outputTokens > 0 && <span>Out {formatTokenCount(outputTokens)}</span>}
+              {totalCache > 0 && <span>Cache {formatTokenCount(totalCache)}</span>}
+            </span>
+          );
+        })()}
         {session && (
           <SessionActions session={session} header onRename={onRenameSession} onFork={onForkSession} onDelete={onDeleteSession} />
         )}
@@ -808,6 +862,19 @@ export function ChatWorkspace({
                   <button type="button" aria-label="Copy output" title="Copy output" onClick={() => void navigator.clipboard.writeText(m.content).catch((error) => onError(String(error)))}><Copy size={15} /></button>
                   <button type="button" aria-label="Fork at this message" title="Fork at this message" disabled={busy} onClick={() => onForkMessage(m.id)}><GitFork size={15} /></button>
                   <time dateTime={m.createdAt}>{new Date(m.createdAt).toLocaleString()}</time>
+                  {(() => {
+                    const run = usageByMessageId.get(m.id);
+                    const badge = run ? formatRunUsageBadge(run) : null;
+                    if (!badge) return null;
+                    return (
+                      <span
+                        className="ml-1 text-[11px] text-[var(--muted-foreground)]"
+                        title={`Per-run token usage (${run?.model || 'model'})`}
+                      >
+                        · {badge}
+                      </span>
+                    );
+                  })()}
                 </div>
               </div>
             ),
