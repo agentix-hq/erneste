@@ -369,4 +369,55 @@ describe('/api/scheduled-tasks routes', () => {
     expect(delRes.status).toBe(200);
     expect(db.select().from(taskRuns).where(eq(taskRuns.taskId, task.id)).all()).toHaveLength(0);
   });
+
+  test('notification:created SSE payload is wrapped as { notification, unreadCount } and dryRun creates no chat_sessions row', async () => {
+    const db = createDb(':memory:');
+    const events: Array<{ event: string; data: any }> = [];
+    const clock = { now: () => new Date('2026-06-01T10:00:00.000Z') };
+    const scheduler = new TaskScheduler({
+      db,
+      clock,
+      broadcast: (event, data) => events.push({ event, data }),
+      executor: async (ctx) => ({
+        status: 'succeeded',
+        outputSummary: ctx.dryRun ? 'Dry-run preview' : 'Live output',
+      }),
+    });
+
+    const nowIso = clock.now().toISOString();
+    db.insert(scheduledTasks)
+      .values({
+        id: 'task-review-fixes',
+        title: 'Review Fixes Task',
+        targetType: 'agent',
+        targetId: 'agent-1',
+        scheduleKind: 'interval',
+        scheduleExpr: '60000',
+        timezone: 'UTC',
+        instructions: 'Check status',
+        sessionMode: 'fresh',
+        deliveryRule: 'always',
+        enabled: true,
+        state: 'upcoming',
+        nextRunAt: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .run();
+
+    const sessionsBeforeDryRun = db.select().from(chatSessions).all().length;
+    const dryRun = await scheduler.runTask('task-review-fixes', { dryRun: true });
+    expect(dryRun?.status).toBe('dry_run');
+    expect(dryRun?.sessionId).toBeNull();
+    expect(db.select().from(chatSessions).all().length).toBe(sessionsBeforeDryRun);
+
+    const liveRun = await scheduler.runTask('task-review-fixes');
+    expect(liveRun?.status).toBe('succeeded');
+    expect(liveRun?.notified).toBe(true);
+    const notifEvent = events.find((e) => e.event === 'notification:created');
+    expect(notifEvent).toBeDefined();
+    expect(notifEvent?.data).toHaveProperty('notification');
+    expect(notifEvent?.data.notification.taskId).toBe('task-review-fixes');
+    expect(notifEvent?.data.unreadCount).toBe(1);
+  });
 });

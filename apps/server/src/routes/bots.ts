@@ -549,8 +549,8 @@ export function createBotsRoutes(deps: {
     }
 
     if (runTask) {
-      const result = await runTask(taskId, { dryRun: true });
-      return c.json({ dryRun: true, result });
+      const run = await runTask(taskId, { dryRun: true });
+      return c.json({ dryRun: true, run });
     }
 
     const now = new Date().toISOString();
@@ -629,6 +629,12 @@ export function createBotsRoutes(deps: {
 
     const updated = db.select().from(scheduledTasks).where(eq(scheduledTasks.id, taskId)).get()!;
     broadcast('task:resolved', { botId, taskId, action, task: updated });
+
+    if (body.resumeNow === true && runTask) {
+      const run = await runTask(taskId);
+      const afterRun = db.select().from(scheduledTasks).where(eq(scheduledTasks.id, taskId)).get() ?? updated;
+      return c.json({ task: afterRun, run });
+    }
 
     return c.json({ task: updated });
   });

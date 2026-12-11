@@ -26,7 +26,7 @@ export type TaskRunRow = typeof taskRuns.$inferSelect;
 
 export interface TaskExecutionContext {
   task: ScheduledTaskRow;
-  sessionId: string;
+  sessionId: string | null;
   dryRun: boolean;
   missedCount: number;
 }
@@ -58,7 +58,7 @@ export function createDefaultTaskExecutor(db: ErnesteDb, clock: Clock = systemCl
       ? `[Dry Run] Completed "${ctx.task.title}"`
       : `Completed "${ctx.task.title}"${ctx.missedCount > 0 ? ` (recovered ${ctx.missedCount} missed)` : ''}`;
 
-    if (!ctx.dryRun) {
+    if (!ctx.dryRun && ctx.sessionId) {
       db.insert(messages)
         .values([
           {
@@ -257,7 +257,7 @@ export class TaskScheduler {
       if (task.sessionMode === 'reused') {
         if (result.supportsCompaction) {
           try {
-            const ok = result.compactSession ? await result.compactSession(sessionId) : true;
+            const ok = result.compactSession && sessionId ? await result.compactSession(sessionId) : true;
             compacted = ok ? 'yes' : 'failed';
           } catch {
             compacted = 'failed';
@@ -378,7 +378,7 @@ export class TaskScheduler {
           .where(isNull(notifications.readAt))
           .all().length;
 
-        this.broadcast('notification:created', notifRow);
+        this.broadcast('notification:created', { notification: notifRow, unreadCount: unread });
         this.broadcast('notification:unread_count', { unreadCount: unread });
       }
 
@@ -392,7 +392,10 @@ export class TaskScheduler {
     task: ScheduledTaskRow,
     dryRun: boolean,
     nowIso: string,
-  ): { sessionId: string; createdReusedSessionId: string | null } {
+  ): { sessionId: string | null; createdReusedSessionId: string | null } {
+    if (dryRun) {
+      return { sessionId: null, createdReusedSessionId: null };
+    }
     let agentProfileId = task.targetId;
     let harness = 'antigravity';
     let model = 'gemini-4-neon';

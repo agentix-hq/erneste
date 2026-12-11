@@ -375,4 +375,80 @@ describe('Notifications API & SSE Broadcasts', () => {
     const unreadCountEvents = events.filter((e) => e.event === 'notification:unread_count');
     expect(unreadCountEvents[unreadCountEvents.length - 1]?.data).toEqual({ unreadCount: 0 });
   });
+
+  test('resolve with resumeNow: true invokes runTask and test-run returns normalized { dryRun, run }', async () => {
+    const db = createDb(':memory:');
+    const app = new Hono();
+    const runCalls: Array<{ taskId: string; dryRun?: boolean }> = [];
+    app.route(
+      '/api/bots',
+      createBotsRoutes({
+        db,
+        broadcast: () => {},
+        runTask: async (taskId, opts) => {
+          runCalls.push({ taskId, dryRun: opts?.dryRun });
+          return {
+            id: `run-${runCalls.length}`,
+            taskId,
+            sessionId: null,
+            status: opts?.dryRun ? 'dry_run' : 'succeeded',
+            missedCount: 0,
+            notified: false,
+            compacted: 'skipped',
+            outputSummary: opts?.dryRun ? 'Dry-run result' : 'Resumed result',
+            errorMessage: null,
+            startedAt: new Date().toISOString(),
+            finishedAt: new Date().toISOString(),
+          };
+        },
+      }),
+    );
+
+    const createRes = await app.request('/api/bots', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Resume Bot' }),
+    });
+    const { bot } = (await createRes.json()) as any;
+    const now = new Date().toISOString();
+
+    db.insert(scheduledTasks)
+      .values({
+        id: 'task-resume-1',
+        title: 'Blocked Task',
+        targetType: 'bot',
+        targetId: bot.id,
+        scheduleKind: 'interval',
+        scheduleExpr: '60000',
+        timezone: 'UTC',
+        instructions: 'Run after approval',
+        sessionMode: 'fresh',
+        deliveryRule: 'always',
+        enabled: true,
+        state: 'needs_you',
+        blockerKind: 'approve_once',
+        blockerMessage: 'Needs approval',
+        createdBy: 'bot',
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    const testRunRes = await app.request(`/api/bots/${bot.id}/tasks/task-resume-1/test-run`, { method: 'POST' });
+    expect(testRunRes.status).toBe(200);
+    const testRunBody = (await testRunRes.json()) as any;
+    expect(testRunBody.dryRun).toBe(true);
+    expect(testRunBody.run.status).toBe('dry_run');
+    expect(runCalls[0]).toEqual({ taskId: 'task-resume-1', dryRun: true });
+
+    const resolveRes = await app.request(`/api/bots/${bot.id}/tasks/task-resume-1/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'approve_once', resumeNow: true }),
+    });
+    expect(resolveRes.status).toBe(200);
+    const resolveBody = (await resolveRes.json()) as any;
+    expect(resolveBody.run.status).toBe('succeeded');
+    expect(runCalls[1]).toEqual({ taskId: 'task-resume-1', dryRun: undefined });
+  });
 });
