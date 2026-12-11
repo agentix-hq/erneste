@@ -170,6 +170,80 @@ export interface Sandbox {
   models: Array<string | { id: string; name?: string }>;
 }
 
+export type ProviderLoginHarness = 'fx' | 'pi' | 'opencode';
+export type ProviderLoginAuthKind = 'oauth_native' | 'api_key';
+export type ProviderLoginStatus = 'connected' | 'disconnected' | 'expired' | 'error';
+
+export interface ProviderLoginItem {
+  id: string;
+  harness: ProviderLoginHarness;
+  provider: string;
+  label: string;
+  authKind: ProviderLoginAuthKind;
+  hasSecret: boolean;
+  status: ProviderLoginStatus;
+  lastCheckedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProviderLoginDependent {
+  id: string;
+  name: string;
+  kind: 'agent' | 'bot';
+  harness: string;
+}
+
+export interface SkillSource {
+  id: string;
+  name: string;
+  kind: 'manual' | 'git';
+  repoUrl: string | null;
+  branch: string | null;
+  hasToken: boolean;
+  pinnedCommit: string | null;
+  latestCommit: string | null;
+  lastCheckedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Skill {
+  id: string;
+  sourceId: string;
+  slug: string;
+  name: string;
+  description: string;
+  content: string;
+  sourcePath: string | null;
+  minContextTier: 'compact' | 'standard' | 'full';
+  pinnedCommit: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SkillDiffEntry {
+  slug: string;
+  sourcePath: string | null;
+  status: 'added' | 'modified' | 'removed';
+  diff: string;
+}
+
+export interface SkillUpdateCheck {
+  sourceId: string;
+  hasUpdate: boolean;
+  pinnedCommit: string | null;
+  latestCommit: string | null;
+  diffs: SkillDiffEntry[];
+}
+
+export interface CompactSessionResponse {
+  ok: boolean;
+  supported: boolean;
+  message: string;
+  markerMessage?: Message;
+}
+
 export interface PluginCatalogField {
   name: string;
   required?: boolean;
@@ -591,6 +665,13 @@ export const ernesteApi = {
       readSuccess(rpc.api.agents[':id'].$delete({ param: idParam(id) })),
     importOpenWebUI: (models: unknown[], replaceDefaults = false) =>
       readSuccess(rpc.api.agents.import.openwebui.$post({ json: { models, replaceDefaults } })),
+    getSkills: (agentId: string) =>
+      fetchJson<Skill[]>(`/api/agents/${encodeURIComponent(agentId)}/skills`),
+    setSkills: (agentId: string, skillIds: string[]) =>
+      fetchJson<Skill[]>(`/api/agents/${encodeURIComponent(agentId)}/skills`, {
+        method: 'PUT',
+        body: JSON.stringify({ skillIds }),
+      }),
   },
   permissions: {
     list: (id: string, signal?: AbortSignal) =>
@@ -633,6 +714,10 @@ export const ernesteApi = {
       };
     },
     sendMessage: streamMessage,
+    compact: (sessionId: string) =>
+      fetchJson<CompactSessionResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/compact`, {
+        method: 'POST',
+      }),
   },
   approvals: {
     list: () => readSuccess(rpc.api.approvals.$get()),
@@ -804,6 +889,75 @@ export const ernesteApi = {
       readSuccess(rpc.api.sandboxes.antigravity['usage-settings'].$patch({ json: { pollIntervalMinutes } })),
     addFxProvider: (json: { name: string; baseUrl: string; apiKey?: string }) =>
       readSuccess(rpc.api.sandboxes.fx.providers.$post({ json })),
+  },
+  providerLogins: {
+    list: (harness: ProviderLoginHarness) =>
+      readJson<{ logins: ProviderLoginItem[] }>(
+        fetch(`/api/harnesses/${encodeURIComponent(harness)}/provider-logins`, {
+          credentials: 'include',
+        }),
+      ),
+    create: (
+      harness: ProviderLoginHarness,
+      json: {
+        provider: string;
+        label: string;
+        authKind: ProviderLoginAuthKind;
+        secret?: string;
+      },
+    ) =>
+      readJson<{
+        login: ProviderLoginItem;
+        authFlow?: { started: boolean; message: string; url?: string };
+      }>(
+        fetch(`/api/harnesses/${encodeURIComponent(harness)}/provider-logins`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(json),
+        }),
+      ),
+    update: (
+      harness: ProviderLoginHarness,
+      id: string,
+      json: {
+        provider?: string;
+        label?: string;
+        secret?: string;
+        reconnect?: boolean;
+      },
+    ) =>
+      readJson<{
+        login: ProviderLoginItem;
+        authFlow?: { started: boolean; message: string; url?: string };
+      }>(
+        fetch(
+          `/api/harnesses/${encodeURIComponent(harness)}/provider-logins/${encodeURIComponent(id)}`,
+          {
+            method: 'PATCH',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(json),
+          },
+        ),
+      ),
+    dependents: (harness: ProviderLoginHarness, id: string) =>
+      readJson<{ dependents: ProviderLoginDependent[] }>(
+        fetch(
+          `/api/harnesses/${encodeURIComponent(harness)}/provider-logins/${encodeURIComponent(id)}/dependents`,
+          { credentials: 'include' },
+        ),
+      ),
+    remove: (harness: ProviderLoginHarness, id: string, force = false) =>
+      readJson<{ ok: true; id: string }>(
+        fetch(
+          `/api/harnesses/${encodeURIComponent(harness)}/provider-logins/${encodeURIComponent(id)}${force ? '?force=true' : ''}`,
+          {
+            method: 'DELETE',
+            credentials: 'include',
+          },
+        ),
+      ),
   },
   directApi: {
     list: () => readSuccess(rpc.api['direct-api'].$get()),
@@ -1057,6 +1211,83 @@ export const ernesteApi = {
     delete: deleteSessionFilter,
   },
   events: subscribeToEvents,
+  skillSources: {
+    list: () => fetchJson<SkillSource[]>('/api/skill-sources'),
+    createGit: (input: { name: string; repoUrl: string; branch?: string; token?: string }) =>
+      fetchJson<{ source: SkillSource; skills: Skill[] }>('/api/skill-sources', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    delete: (id: string) =>
+      fetchJson<void>(`/api/skill-sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    checkUpdates: (id: string) =>
+      fetchJson<SkillUpdateCheck>(`/api/skill-sources/${encodeURIComponent(id)}/check-updates`, {
+        method: 'POST',
+      }),
+    applyUpdate: (id: string) =>
+      fetchJson<{ source: SkillSource; skills: Skill[] }>(
+        `/api/skill-sources/${encodeURIComponent(id)}/apply-update`,
+        { method: 'POST' },
+      ),
+  },
+  skills: {
+    list: () => fetchJson<Skill[]>('/api/skills'),
+    importManual: (input: {
+      name?: string;
+      slug?: string;
+      description?: string;
+      content: string;
+      minContextTier?: 'compact' | 'standard' | 'full';
+    }) =>
+      fetchJson<Skill>('/api/skills/manual', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    delete: (id: string) =>
+      fetchJson<void>(`/api/skills/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  },
+  listSkillSources: () => fetchJson<SkillSource[]>('/api/skill-sources'),
+  createGitSkillSource: (input: { name: string; repoUrl: string; branch?: string; token?: string }) =>
+    fetchJson<{ source: SkillSource; skills: Skill[] }>('/api/skill-sources', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  deleteSkillSource: (id: string) =>
+    fetchJson<void>(`/api/skill-sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  checkSkillSourceUpdates: (id: string) =>
+    fetchJson<SkillUpdateCheck>(`/api/skill-sources/${encodeURIComponent(id)}/check-updates`, {
+      method: 'POST',
+    }),
+  applySkillSourceUpdate: (id: string) =>
+    fetchJson<{ source: SkillSource; skills: Skill[] }>(
+      `/api/skill-sources/${encodeURIComponent(id)}/apply-update`,
+      { method: 'POST' },
+    ),
+  listSkills: () => fetchJson<Skill[]>('/api/skills'),
+  importManualSkill: (input: {
+    name?: string;
+    slug?: string;
+    description?: string;
+    content: string;
+    minContextTier?: 'compact' | 'standard' | 'full';
+  }) =>
+    fetchJson<Skill>('/api/skills/manual', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  deleteSkill: (id: string) =>
+    fetchJson<void>(`/api/skills/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getAgentSkills: (agentId: string) =>
+    fetchJson<Skill[]>(`/api/agents/${encodeURIComponent(agentId)}/skills`),
+  setAgentSkills: (agentId: string, skillIds: string[]) =>
+    fetchJson<Skill[]>(`/api/agents/${encodeURIComponent(agentId)}/skills`, {
+      method: 'PUT',
+      body: JSON.stringify({ skillIds }),
+    }),
+  compactSession: (sessionId: string) =>
+    fetchJson<CompactSessionResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/compact`, {
+      method: 'POST',
+    }),
 };
 
 type MessageEvents = {
@@ -1118,11 +1349,20 @@ export async function streamMessage(
   id: string,
   content: string,
   onEvent: (...args: EventArgs<MessageEvents>) => void,
+  options?: { invokedSkillIds?: string[] },
 ) {
-  const response = await rpc.api.sessions[':id'].messages.$post(
-    { param: idParam(id), json: { content } },
-    { headers: { Accept: 'text/event-stream' } },
-  );
+  const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/messages`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify({
+      content,
+      ...(options?.invokedSkillIds?.length ? { invokedSkillIds: options.invokedSkillIds } : {}),
+    }),
+  });
   if (!response.ok || !response.body)
     throw new Error(`Message failed (${response.status})`);
 

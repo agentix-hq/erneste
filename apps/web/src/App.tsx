@@ -423,7 +423,7 @@ export default function App() {
     }
   }
 
-  async function send(content: string) {
+  async function send(content: string, options?: { invokedSkillIds?: string[] }) {
     let id = sessionId;
     if (!id) {
       if (!draftSession) return;
@@ -572,7 +572,7 @@ export default function App() {
           ...turns,
           [id]: { user, assistant: update },
         }));
-      });
+      }, options);
     } catch (error) {
       setNotice(String(error));
     } finally {

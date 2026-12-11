@@ -1,6 +1,7 @@
 import { VoiceSettings } from './VoiceSettings';
 import { TestPipelinesSettings } from './TestPipelinesSettings';
-import { Mic, FlaskConical } from 'lucide-react';
+import { SkillsSettings } from './SkillsSettings';
+import { Mic, FlaskConical, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff } from 'lucide-react';
 import { isModelFavorite, isModelHidden, sortModelsForHarness, useModelPrefs } from '../lib/model-prefs';
@@ -32,6 +33,7 @@ import { Badge } from './ui/badge';
 import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
 import { accountChangedEvent } from './Sidebar';
 import { ConnectHarnessModal } from './ConnectHarnessModal';
+import { HarnessProviderLogins } from './HarnessProviderLogins';
 import { OpenWebUiImportModal } from './OpenWebUiImportModal';
 import { RouterModal } from './RouterModal';
 import { PluginInstallDialog } from './PluginInstallDialog';
@@ -598,7 +600,7 @@ export function SettingsModal({
                 {([
                   ['Account', UserRound], ['Appearance', Palette], ['Voice', Mic], ['Sessions', MessageSquare],
                   ['Routers', Route], ['Direct API', Cpu],
-                  ['Harnesses', Boxes], ['Tools', Wrench], ['Connectors', Cable], ['Developer', FlaskConical], ['More', Ellipsis],
+                  ['Harnesses', Boxes], ['Tools', Wrench], ['Skills', Sparkles], ['Connectors', Cable], ['Developer', FlaskConical], ['More', Ellipsis],
                 ] as const).map(([label, Icon]) => (
                   <TabsTrigger key={label} value={label} className="settings-tab">
                     <Icon size={16} aria-hidden="true" />{label}
@@ -830,6 +832,9 @@ export function SettingsModal({
                     </Button>
                   </div>
                 )}
+              </TabsContent>
+              <TabsContent value="Skills">
+                <SkillsSettings onError={onError} />
               </TabsContent>
               <TabsContent value="Sessions" className="space-y-4">
                 <div>
@@ -1651,6 +1656,9 @@ export function SettingsModal({
                       )}
                       {loginOutput[selectedHarness] && <pre>{loginOutput[selectedHarness]}</pre>}
                     </div>
+                    {(selectedKind === 'fx' || selectedKind === 'pi' || selectedKind === 'opencode') && (
+                      <HarnessProviderLogins harness={selectedKind} onError={onError} />
+                    )}
                     <div className="harness-detail-section">
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <h4 className="!m-0">Models</h4>

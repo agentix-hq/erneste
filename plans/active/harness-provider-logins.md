@@ -1,8 +1,8 @@
 ---
 title: Harness Provider Logins (FX, Pi, and OpenCode)
-status: draft
+status: in_progress
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 issues: []
 created: 2026-12-11
 ---
@@ -71,14 +71,14 @@ Add a dedicated **Provider Logins** section inside each harness's settings (`FX`
 ---
 
 ## Acceptance Criteria
-- [ ] FX, Pi, and OpenCode settings each list their configured provider logins with label and connection status.
-- [ ] New and Edit dialogs support sign-in/reconnect and never display existing secrets.
-- [ ] Attempting to delete a login used by an Agent or Bot flags those dependents before confirming removal.
-- [ ] Configuration remains separate from OpenAI-compatible provider setup and warm-up.
+- [x] FX, Pi, and OpenCode settings each list their configured provider logins with label and connection status.
+- [x] New and Edit dialogs support sign-in/reconnect and never display existing secrets.
+- [x] Attempting to delete a login used by an Agent or Bot flags those dependents before confirming removal.
+- [x] Configuration remains separate from OpenAI-compatible provider setup and warm-up.
 
 ---
 
 ## Progress
-- [ ] Slice 1: Schema, Redacted API & Dependency Check
-- [ ] Slice 2: Native Sign-In / Reconnect Integration
-- [ ] Slice 3: Web UI (Per-Harness Provider Logins & Dialogs)
+- [x] Slice 1: Schema, Redacted API & Dependency Check
+- [x] Slice 2: Native Sign-In / Reconnect Integration
+- [x] Slice 3: Web UI (Per-Harness Provider Logins & Dialogs)

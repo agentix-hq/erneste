@@ -3,7 +3,16 @@ import { useDictation, voiceRequest, type VoiceStatus } from '../lib/voice';
 import { AssistantSpeech } from './AssistantSpeech';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Loader2, Paperclip, Route, Zap } from 'lucide-react';
-import { ernesteApi, type Agent, type Approval, type Message, type RouterConfig, type RouterPresetConfig, type Sandbox, type Session } from '../lib/api';
+import { ernesteApi, type Agent, type Approval, type Message, type RouterConfig, type RouterPresetConfig, type Sandbox, type Session, type Skill } from '../lib/api';
+import {
+  UnifiedCommandPopover,
+  DEFAULT_SLASH_COMMANDS,
+  detectTrigger,
+  filterUnifiedItems,
+  extractInvokedSkillSlugs,
+  applyPickerSelection,
+  type UnifiedPickerItem,
+} from './UnifiedCommandPopover';
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from './ui/popover';
 import { ScrollArea } from './ui/scroll-area';
 import { ApprovalCard } from './ApprovalCard';
@@ -427,7 +436,7 @@ export function ChatWorkspace({
   routingState?: RoutingStatus;
   busy: boolean;
   onChange: (c: Partial<Session> & { presetId?: string | null }) => void;
-  onSend: (s: string) => Promise<void>;
+  onSend: (s: string, options?: { invokedSkillIds?: string[] }) => Promise<void>;
   onRefresh: () => void;
   onError: (s: string) => void;
   onForkMessage: (id: string) => void;
@@ -436,6 +445,11 @@ export function ChatWorkspace({
   onDeleteSession: (id: string) => void;
 }) {
   const [text, setText] = useState('');
+  const [cursorPos, setCursorPos] = useState(0);
+  const [popoverDismissed, setPopoverDismissed] = useState(false);
+  const [activePickerIndex, setActivePickerIndex] = useState(0);
+  const [assignedSkills, setAssignedSkills] = useState<Skill[]>([]);
+  const [compactNotice, setCompactNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [attachments, setAttachments] = useState<Array<{ id: string; name: string }>>([]);
@@ -587,14 +601,104 @@ export function ChatWorkspace({
       viewport.scrollTop = viewport.scrollHeight;
     }
   }, [messages, approvals]);
+  useEffect(() => {
+    const profileId = session?.agentProfileId;
+    if (!profileId) {
+      setAssignedSkills([]);
+      return;
+    }
+    let active = true;
+    ernesteApi
+      .getAgentSkills(profileId)
+      .then((skills) => {
+        if (active) setAssignedSkills(skills);
+      })
+      .catch(() => {
+        if (active) setAssignedSkills([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [session?.agentProfileId]);
+
+  const triggerMatch = popoverDismissed ? null : detectTrigger(text, cursorPos);
+  const pickerItems = triggerMatch
+    ? filterUnifiedItems(
+        triggerMatch.trigger,
+        triggerMatch.query,
+        DEFAULT_SLASH_COMMANDS,
+        assignedSkills,
+      )
+    : [];
+  const pickerOpen = Boolean(triggerMatch);
+
+  useEffect(() => {
+    setActivePickerIndex(0);
+  }, [triggerMatch?.trigger, triggerMatch?.query]);
+
+  function handleSelectPickerItem(item: UnifiedPickerItem) {
+    if (!triggerMatch) return;
+    const { nextText, nextCursor } = applyPickerSelection(
+      text,
+      triggerMatch,
+      item.insertion,
+    );
+    setText(nextText);
+    setCursorPos(nextCursor);
+    setPopoverDismissed(false);
+    requestAnimationFrame(() => {
+      const input = textarea.current;
+      if (!input) return;
+      input.focus();
+      input.setSelectionRange(nextCursor, nextCursor);
+      input.style.height = 'auto';
+      input.style.height = `${input.scrollHeight}px`;
+    });
+  }
+
   async function send() {
-    if (!text.trim() || sending || busy) return;
+    const trimmed = text.trim();
+    if (!trimmed || sending || busy) return;
+    setCompactNotice(null);
+    if (trimmed === '/compact') {
+      if (!session?.id) {
+        setCompactNotice('Start a session before running /compact.');
+        return;
+      }
+      setText('');
+      setCursorPos(0);
+      setPopoverDismissed(false);
+      if (textarea.current) textarea.current.style.height = 'auto';
+      setSending(true);
+      try {
+        const res = await ernesteApi.compactSession(session.id);
+        if (res.supported) {
+          onRefresh();
+        } else {
+          setCompactNotice(res.message || 'Compaction is not supported by this harness.');
+        }
+      } catch (err) {
+        onError(String(err));
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     const value = text;
+    const invokedSlugs = extractInvokedSkillSlugs(trimmed);
+    const invokedSkillIds = invokedSlugs
+      .map((slug) => assignedSkills.find((s) => s.slug.toLowerCase() === slug)?.id)
+      .filter((id): id is string => Boolean(id));
     setText('');
+    setCursorPos(0);
+    setPopoverDismissed(false);
     if (textarea.current) textarea.current.style.height = 'auto';
     setSending(true);
     try {
-      await onSend(value);
+      await onSend(
+        value,
+        invokedSkillIds.length > 0 ? { invokedSkillIds } : undefined,
+      );
     } finally {
       setSending(false);
     }
@@ -610,7 +714,15 @@ export function ChatWorkspace({
     }
   }
   const composer = session && (
-    <div className="message-composer">
+    <div className="message-composer relative">
+      <UnifiedCommandPopover
+        open={pickerOpen}
+        trigger={triggerMatch?.trigger ?? null}
+        items={pickerItems}
+        activeIndex={activePickerIndex}
+        onSelect={handleSelectPickerItem}
+        onActiveIndexChange={setActivePickerIndex}
+      />
       {preloadInfo?.canPreload && preloadInfo.model && !session.routedToAgentId && (
         <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--card)]/60 px-3 py-1.5 text-xs">
           <div className="flex min-w-0 items-center gap-2">
@@ -665,10 +777,43 @@ export function ChatWorkspace({
         value={text}
         onChange={(e) => {
           setText(e.target.value);
+          setCursorPos(e.currentTarget.selectionStart ?? e.target.value.length);
+          setPopoverDismissed(false);
           e.currentTarget.style.height = 'auto';
           e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
         }}
+        onSelect={(e) => {
+          setCursorPos(e.currentTarget.selectionStart ?? text.length);
+        }}
         onKeyDown={(e) => {
+          if (pickerOpen) {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              if (pickerItems.length > 0) {
+                setActivePickerIndex((i) => (i + 1) % pickerItems.length);
+              }
+              return;
+            }
+            if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              if (pickerItems.length > 0) {
+                setActivePickerIndex((i) => (i - 1 + pickerItems.length) % pickerItems.length);
+              }
+              return;
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setPopoverDismissed(true);
+              return;
+            }
+            if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (pickerItems.length > 0) {
+                e.preventDefault();
+                handleSelectPickerItem(pickerItems[activePickerIndex] ?? pickerItems[0]);
+                return;
+              }
+            }
+          }
           if (
             e.key === 'Enter' &&
             !e.shiftKey &&
@@ -678,8 +823,13 @@ export function ChatWorkspace({
             void send();
           }
         }}
-        placeholder="How can I help you today?"
+        placeholder="How can I help you today? (Type / for commands or $ for skills)"
       />
+      {compactNotice && (
+        <div role="status" className="px-3 pb-1 text-xs text-[var(--muted-foreground)]">
+          {compactNotice}
+        </div>
+      )}
       {attachments.length > 0 && (
         <div className="composer-attachments">
           {attachments.map((att) => (
@@ -914,9 +1064,13 @@ export function ChatWorkspace({
             ) : m.role === 'system' ? (
               <div
                 key={m.id}
-                className="whitespace-pre-wrap rounded-lg border border-[var(--border)] px-4 py-3 text-sm text-[#aaa69c]"
+                className="my-2 flex items-center gap-3 text-xs text-[var(--muted-foreground)]"
               >
-                {m.content}
+                <div className="h-px flex-1 bg-[var(--border)]" />
+                <span className="whitespace-pre-wrap rounded-full border border-[var(--border)] bg-[var(--card)] px-3 py-1 text-center">
+                  {m.content}
+                </span>
+                <div className="h-px flex-1 bg-[var(--border)]" />
               </div>
             ) : (
               <div key={m.id} className="group">

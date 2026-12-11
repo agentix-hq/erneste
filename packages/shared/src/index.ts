@@ -109,3 +109,65 @@ export type HarnessAuthStatus = z.infer<typeof HarnessAuthStatusSchema>;
 
 export * from './model-resolver';
 export * from './test-pipelines';
+
+export const SkillSourceKindSchema = z.enum(['manual', 'git']);
+export type SkillSourceKind = z.infer<typeof SkillSourceKindSchema>;
+
+export const SkillSourceSchema = z.object({
+  id,
+  name: z.string().min(1),
+  kind: SkillSourceKindSchema,
+  repoUrl: z.string().nullable(),
+  branch: z.string().nullable(),
+  hasToken: z.boolean(),
+  pinnedCommit: z.string().nullable(),
+  latestCommit: z.string().nullable(),
+  lastCheckedAt: z.string().nullable(),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+export type SkillSource = z.infer<typeof SkillSourceSchema>;
+
+export const SkillSchema = z.object({
+  id,
+  sourceId: id,
+  slug: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string(),
+  content: z.string(),
+  sourcePath: z.string().nullable(),
+  minContextTier: ContextTierSchema,
+  pinnedCommit: z.string().nullable(),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+export type Skill = z.infer<typeof SkillSchema>;
+
+export const SkillAssignmentOwnerTypeSchema = z.enum(['agent', 'bot']);
+export type SkillAssignmentOwnerType = z.infer<typeof SkillAssignmentOwnerTypeSchema>;
+
+export const SkillAssignmentSchema = z.object({
+  id,
+  ownerType: SkillAssignmentOwnerTypeSchema,
+  ownerId: id,
+  skillId: id,
+  createdAt: timestamp,
+});
+export type SkillAssignment = z.infer<typeof SkillAssignmentSchema>;
+
+export const SkillDiffEntrySchema = z.object({
+  slug: z.string(),
+  sourcePath: z.string(),
+  status: z.enum(['added', 'modified', 'removed']),
+  diff: z.string(),
+});
+export type SkillDiffEntry = z.infer<typeof SkillDiffEntrySchema>;
+
+export const SkillUpdateCheckSchema = z.object({
+  sourceId: id,
+  hasUpdate: z.boolean(),
+  pinnedCommit: z.string().nullable(),
+  latestCommit: z.string().nullable(),
+  diffs: z.array(SkillDiffEntrySchema),
+});
+export type SkillUpdateCheck = z.infer<typeof SkillUpdateCheckSchema>;
