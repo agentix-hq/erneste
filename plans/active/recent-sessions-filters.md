@@ -111,5 +111,5 @@ Add a collapsible **Recent Sessions** filter system to the sidebar:
 ---
 
 ## Progress
-- [ ] Slice 1: Schema & Filter Presets API
-- [ ] Slice 2: Sidebar Filter UI & Custom Builder
+- [x] Slice 1: Schema & Filter Presets API
+- [x] Slice 2: Sidebar Filter UI & Custom Builder

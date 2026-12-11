@@ -15,6 +15,9 @@ import { createRuntime, type ErnesteRuntime } from './runtime';
 import { createAuth, createAuthHandler } from './auth';
 import { createDb, type ErnesteDb } from './db';
 import * as schema from './db/schema';
+import { createProjectRoutes } from './routes/projects';
+import { createLibraryRoutes } from './routes/library';
+import { createSessionFilterRoutes } from './routes/session-filters';
 
 function hashToken(raw: string): string {
   return createHash('sha256').update(raw).digest('hex');
@@ -29,7 +32,7 @@ const validTier = (value: unknown): value is ContextTier =>
 const rpcInput = <Input extends { json?: object; query?: object }>() =>
   createMiddleware<{}, string, { in: Input }>(async (_c, next) => next());
 
-import { MetaCapabilitySchema, type MetaCapability } from '@erneste/shared';
+import { MetaCapabilitySchema, type MetaCapability, type SessionStatus } from '@erneste/shared';
 import {
   buildAuthorizationUrl,
   decryptSecret,
@@ -80,17 +83,17 @@ function serializeAgent(row: typeof schema.agentProfiles.$inferSelect) {
   return { ...row, metaCapabilities: parseMetaCapabilities(row.metaCapabilitiesJson) };
 }
 type SessionInput = Partial<Pick<typeof schema.chatSessions.$inferSelect,
-  'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId'>>;
+  'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId' | 'projectId' | 'archived'>>;
 type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>>;
 type Credentials = { email: string; password: string };
 
-export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime } = {}) {
+export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime; dataDir?: string } = {}) {
   const app = new Hono();
   const auth = createAuth(db);
   const voice = voiceRoutes(db, auth);
   app.use('/api/voice/*', async (c) => voice.fetch(c.req.raw));
   const requireAuth = options.requireAuth ?? true;
-  const runtime = options.runtime ?? createRuntime(db);
+  const runtime = options.runtime ?? createRuntime(db, { dataDir: options.dataDir });
   const { broadcast } = runtime;
   const inboundOAuth = new InboundOAuthServer(db);
   const sseListeners = runtime.listeners;
@@ -440,7 +443,54 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
 
     // Sessions & Handoff
     .get('/api/sessions', (c) => {
-      const sessions = db.select().from(schema.chatSessions).orderBy(desc(schema.chatSessions.updatedAt)).all();
+      const parseMultiParam = (key: string): string[] => {
+        const raw = c.req.queries(key) ?? [];
+        return raw
+          .flatMap((v) => v.split(','))
+          .map((v) => v.trim())
+          .filter(Boolean);
+      };
+      const projectIds = parseMultiParam('projectId');
+      const agentProfileIds = parseMultiParam('agentProfileId');
+      const statuses = parseMultiParam('status');
+
+      const allSessions = db.select().from(schema.chatSessions).orderBy(desc(schema.chatSessions.updatedAt)).all();
+      const pendingApprovals = db
+        .select({ sessionId: schema.approvalRequests.sessionId })
+        .from(schema.approvalRequests)
+        .where(eq(schema.approvalRequests.status, 'pending'))
+        .all();
+      const waitingApprovalIds = new Set(pendingApprovals.map((a) => a.sessionId));
+
+      const computeStatus = (s: typeof schema.chatSessions.$inferSelect): SessionStatus => {
+        if (s.archived) return 'archived';
+        if (waitingApprovalIds.has(s.id)) return 'waiting_approval';
+        if (runtime.harnessSessions.has(s.id)) return 'active';
+        return 'idle';
+      };
+
+      const sessions = allSessions
+        .map((s) => ({
+          ...s,
+          projectId: s.projectId ?? null,
+          archived: Boolean(s.archived),
+          status: computeStatus(s),
+        }))
+        .filter((s) => {
+          if (projectIds.length > 0) {
+            const matchStandalone = projectIds.includes('standalone') && s.projectId === null;
+            const matchProject = s.projectId !== null && projectIds.includes(s.projectId);
+            if (!matchStandalone && !matchProject) return false;
+          }
+          if (agentProfileIds.length > 0 && !agentProfileIds.includes(s.agentProfileId)) {
+            return false;
+          }
+          if (statuses.length > 0 && !statuses.includes(s.status)) {
+            return false;
+          }
+          return true;
+        });
+
       return c.json({ sessions });
     })
 
@@ -455,6 +505,14 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const agentProfileId = String(body.agentProfileId ?? 'agent-research');
       const profile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, agentProfileId)).get();
       if (!profile) return c.json({ error: 'Agent profile not found' }, 404);
+      const projectId =
+        typeof body.projectId === 'string' && body.projectId.trim()
+          ? body.projectId.trim()
+          : null;
+      if (projectId) {
+        const proj = db.select({ id: schema.projects.id }).from(schema.projects).where(eq(schema.projects.id, projectId)).get();
+        if (!proj) return c.json({ error: 'Project not found' }, 404);
+      }
       const now = new Date().toISOString();
       const resolvedHarness =
         body.harness ??
@@ -470,6 +528,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const session = {
         id: `session-${crypto.randomUUID().slice(0, 8)}`,
         agentProfileId,
+        projectId,
+        archived: false,
         title: String(body.title ?? 'New Session'),
         harness: resolvedHarness,
         model: resolvedModel,
@@ -487,6 +547,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         updatedAt: now,
       };
       db.insert(schema.chatSessions).values(session).run();
+      runtime.resolveSessionWorkspaceDir(session);
       return c.json({ session }, 201);
     })
 
@@ -658,6 +719,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const id = c.req.param('id');
       const session = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
       if (!session) return c.json({ error: 'Session not found' }, 404);
+      if (session.archived) return c.json({ error: 'Cannot send messages to an archived session' }, 403);
       const body = await c.req.json();
       const content = String(body.content ?? '').trim();
       if (!content) return c.json({ error: 'content is required' }, 400);
@@ -853,6 +915,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           await generateIdentityLayer(effectiveIdentity);
           const starting = !active || active.harness !== currentSession.harness;
           if (!active || starting) {
+            runtime.resolveSessionWorkspaceDir(currentSession);
             const workspace = runtime.getAgentWorkspaceDir(currentSession.agentProfileId);
             let mcpToken = runtime.sandboxMcpTokens.get(currentSession.agentProfileId);
             if (!mcpToken) {
@@ -1901,10 +1964,19 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       addHarness(conn.id);
       return c.json({ added: true });
     })
-    .post('/api/sandboxes/:harness/start', rpcInput<{ json: { agentId?: string } }>(), async (c) => {
+    .post('/api/sandboxes/:harness/start', rpcInput<{ json: { agentId?: string; sessionId?: string; projectId?: string } }>(), async (c) => {
       const conn = resolveConnection(c.req.param('harness')); if (!conn) return c.json({ error: 'Unknown harness' }, 400);
       const body = await c.req.json().catch(() => ({}));
-      const name = await runtime.dockerManager.startInstance(conn.kind, String(body.agentId ?? 'default'), runtime.workspace, conn.id);
+      let workspaceDir: string | undefined;
+      if (typeof body.sessionId === 'string' && body.sessionId.trim()) {
+        const sess = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, body.sessionId.trim())).get();
+        if (sess) {
+          workspaceDir = runtime.resolveSessionWorkspaceDir(sess);
+        }
+      } else if (typeof body.projectId === 'string' && body.projectId.trim()) {
+        workspaceDir = runtime.workspaceManager.ensureWorkspace('project', body.projectId.trim());
+      }
+      const name = await runtime.dockerManager.startInstance(conn.kind, String(body.agentId ?? 'default'), runtime.workspace, conn.id, workspaceDir);
       addHarness(conn.id);
       broadcast('sandbox:status', { harness: conn.id, status: 'running' }); return c.json({ sandbox: { harness: conn.id, status: 'running' as const, name } });
     })
@@ -2762,6 +2834,11 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         return c.json({ error: 'invalid_grant', error_description: err instanceof Error ? err.message : String(err) }, 400);
       }
     });
+
+  // Mount modular Projects, Library, and Session Filter routes
+  app.route('/', createProjectRoutes(db, runtime));
+  app.route('/', createLibraryRoutes(db, runtime));
+  app.route('/', createSessionFilterRoutes(db, auth));
 
   // Serve built React/Vite Web UI when present (all-in-one Docker / production mode)
   const webDistDir = resolve(process.env.ERNESTE_WEB_DIST ?? resolve(import.meta.dir, '../../web/dist'));

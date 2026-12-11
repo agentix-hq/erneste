@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 // Better Auth tables
 export const user = sqliteTable('user', {
@@ -68,6 +68,8 @@ export const agentProfiles = sqliteTable('agent_profiles', {
 export const chatSessions = sqliteTable('chat_sessions', {
   id: text('id').primaryKey(),
   agentProfileId: text('agent_profile_id').notNull(),
+  projectId: text('project_id'),
+  archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
   title: text('title').notNull(),
   harness: text('harness').notNull().default('antigravity'),
   model: text('model').notNull().default('gemini-4-neon'),
@@ -76,6 +78,43 @@ export const chatSessions = sqliteTable('chat_sessions', {
   guardianReview: integer('guardian_review', { mode: 'boolean' }).notNull().default(true),
   routerId: text('router_id'),
   routedToAgentId: text('routed_to_agent_id'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const projects = sqliteTable('projects', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  icon: text('icon'),
+  color: text('color'),
+  pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
+  archived: integer('archived', { mode: 'boolean' }).notNull().default(false),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const projectAgentOverrides = sqliteTable(
+  'project_agent_overrides',
+  {
+    id: text('id').primaryKey(),
+    projectId: text('project_id').notNull(),
+    agentProfileId: text('agent_profile_id').notNull(),
+    removed: integer('removed', { mode: 'boolean' }).notNull().default(false),
+    overridesJson: text('overrides_json'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [uniqueIndex('project_agent_overrides_project_agent_idx').on(table.projectId, table.agentProfileId)],
+);
+
+export const sessionFilterPresets = sqliteTable('session_filter_presets', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  name: text('name').notNull(),
+  criteriaJson: text('criteria_json').notNull().default('{}'),
+  isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+  sortOrder: integer('sort_order').notNull().default(0),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });

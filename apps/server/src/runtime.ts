@@ -38,6 +38,7 @@ import {
   AllowlistEgressProxy,
   DockerHarnessManager,
   HarnessAuth,
+  WorkspaceManager,
   type CommandRunner,
   type Harness,
 } from '@erneste/sandbox';
@@ -47,12 +48,19 @@ import * as schema from './db/schema';
 interface RuntimeOptions {
   vaultDir?: string;
   workspace?: string;
+  dataDir?: string;
   runner?: CommandRunner;
   adapters?: HarnessAdapterRegistry;
 }
 
 export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   const workspaceRoot = options.workspace ?? process.cwd();
+  const dataDir = options.dataDir ?? process.env.ERNESTE_DATA_DIR ?? path.join(workspaceRoot, '.erneste-data');
+  const workspaceManager = new WorkspaceManager({ dataDir });
+  const resolveSessionWorkspaceDir = (session: { id: string; projectId?: string | null }) =>
+    session.projectId
+      ? workspaceManager.ensureWorkspace('project', session.projectId)
+      : workspaceManager.ensureWorkspace('session', session.id);
   const agentWorkspaceRoot = path.join(workspaceRoot, 'agents');
   const getAgentWorkspaceDir = (agentProfileId: string) => {
     if (!/^[a-zA-Z0-9_-]+$/.test(agentProfileId)) throw new Error('Invalid agent ID');
@@ -490,6 +498,9 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     start: () => egressProxy.start(),
     stop: () => egressProxy.stop(),
     workspace: workspaceRoot,
+    dataDir,
+    workspaceManager,
+    resolveSessionWorkspaceDir,
     agentWorkspaceRoot,
     getAgentWorkspaceDir,
     harnessSessions: new Map<string, { harness: string; id: string; model?: string }>(),
