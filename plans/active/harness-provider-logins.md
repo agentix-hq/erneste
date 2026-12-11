@@ -1,8 +1,8 @@
 ---
 title: Harness Provider Logins (FX, Pi, and OpenCode)
-status: draft
+status: in_progress
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 issues: []
 created: 2026-12-11
 ---
