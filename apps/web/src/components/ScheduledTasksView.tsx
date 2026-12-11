@@ -19,6 +19,7 @@ import {
   User,
   X,
 } from 'lucide-react';
+import { ConfirmDialog } from './ui/confirm-dialog';
 
 export type ScheduleTargetType = 'bot' | 'agent';
 export type ScheduleKind = 'once' | 'interval' | 'cron';
@@ -531,6 +532,7 @@ export function ScheduledTasksView({ bots = [], agents = [] }: ScheduledTasksVie
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [form, setForm] = useState<TaskFormState>(DEFAULT_FORM);
   const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ScheduledTask | null>(null);
 
   const targetNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -661,10 +663,16 @@ export function ScheduledTasksView({ bots = [], agents = [] }: ScheduledTasksVie
     if (res.ok) await loadTasks();
   }
 
-  async function handleDelete(task: ScheduledTask) {
-    const res = await fetch(`/api/scheduled-tasks/${encodeURIComponent(task.id)}`, {
+  function handleDelete(task: ScheduledTask) {
+    setDeleteTarget(task);
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    const res = await fetch(`/api/scheduled-tasks/${encodeURIComponent(deleteTarget.id)}`, {
       method: 'DELETE',
     });
+    setDeleteTarget(null);
     if (res.ok) await loadTasks();
   }
 
@@ -687,21 +695,20 @@ export function ScheduledTasksView({ bots = [], agents = [] }: ScheduledTasksVie
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-6 py-4">
-        <div className="flex items-center gap-2.5">
-          <CalendarClock size={20} className="text-[var(--accent)]" />
-          <div>
-            <h1 className="text-[16px] font-semibold">Scheduled Tasks</h1>
-            <p className="text-[12px] text-[var(--muted)]">
-              Automated schedules for Bots and Agent Profiles
-            </p>
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-6 py-5 sm:px-8">
+        <div>
+          <h1 className="font-['Instrument_Serif',Georgia,serif] text-3xl font-normal tracking-tight text-[var(--text)]">
+            Scheduled Tasks
+          </h1>
+          <p className="mt-0.5 text-xs text-[var(--muted)]">
+            Automated schedules for Bots and Agent Profiles
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => void loadTasks()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-[12px] text-[var(--muted)] hover:text-[var(--text)]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-xs font-medium text-[var(--muted)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--text)]"
           >
             <RefreshCw size={13} />
             Refresh
@@ -709,7 +716,7 @@ export function ScheduledTasksView({ bots = [], agents = [] }: ScheduledTasksVie
           <button
             type="button"
             onClick={openNewForm}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-[12px] font-medium text-white hover:brightness-110"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
           >
             <Plus size={14} />
             New Scheduled Task
@@ -770,7 +777,7 @@ export function ScheduledTasksView({ bots = [], agents = [] }: ScheduledTasksVie
       {/* Body */}
       <div className="flex-1 overflow-y-auto px-6 py-4">
         {error && (
-          <div className="mb-4 rounded-md border border-red-500/35 bg-red-500/10 px-3 py-2 text-[12px] text-red-200">
+          <div role="alert" className="mb-4 rounded-lg border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs text-red-500 dark:text-red-200">
             {error}
           </div>
         )}
@@ -991,6 +998,16 @@ export function ScheduledTasksView({ bots = [], agents = [] }: ScheduledTasksVie
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Delete task "${deleteTarget?.title ?? ''}"?`}
+        description="This permanently removes the scheduled task and stops future runs."
+        confirmLabel="Delete task"
+        destructive
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void confirmDelete()}
+      />
     </div>
   );
 }

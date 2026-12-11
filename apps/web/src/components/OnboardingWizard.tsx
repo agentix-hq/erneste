@@ -156,18 +156,18 @@ export function OnboardingWizard({
       <section className="onboarding-card">
         <div className="onboarding-header">
           <div className="onboarding-logo">
-            <HatIcon color="#c85a32" glyph="mustache" size={34} />
-            <span className="font-serif text-2xl font-bold">Erneste</span>
+            <HatIcon color="var(--accent)" glyph="mustache" size={34} />
+            <span>Erneste</span>
           </div>
           {step > 1 && (
             <div className="onboarding-progress" aria-label={`Setup step ${step} of 3`}>
               {[1, 2, 3].map((n) => (
                 <span
                   key={n}
-                className="onboarding-progress-step"
+                  className="onboarding-progress-step"
                   style={{
                     background:
-                      n < step ? '#2e9e6b' : n === step ? '#c85a32' : '#302e2b',
+                      n < step ? 'var(--success)' : n === step ? 'var(--accent)' : 'var(--border)',
                   }}
                 />
               ))}
@@ -176,7 +176,7 @@ export function OnboardingWizard({
         </div>
 
         {error && (
-          <div className="onboarding-error">
+          <div className="onboarding-error" role="alert">
             {error}
           </div>
         )}
@@ -275,10 +275,10 @@ export function OnboardingWizard({
         {step === 2 && (
           <div className="space-y-4">
             <div>
-              <h1 className="font-serif text-2xl font-bold">
+              <h1 className="onboarding-title">
                 Connect First Harness
               </h1>
-              <p className="mt-1 text-sm text-[#a8a29e]">
+              <p className="onboarding-description">
                 Authenticate a sandboxed harness natively (ToS-compliant). Select{' '}
                 <code>fx</code> to add a custom OpenAI-compatible provider &amp;
                 login.
@@ -290,12 +290,14 @@ export function OnboardingWizard({
                   <button
                     key={h}
                     type="button"
+                    aria-pressed={harness === h}
                     onClick={() => setHarness(h)}
-                    className="rounded-lg border px-2 py-2 text-xs font-medium transition-colors"
-                    style={{
-                      borderColor: harness === h ? '#c85a32' : '#302e2b',
-                      background: harness === h ? '#2b231f' : '#171615',
-                    }}
+                    className={
+                      'rounded-lg border px-2 py-2 text-xs font-medium transition-colors ' +
+                      (harness === h
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text)]'
+                        : 'border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--text)]')
+                    }
                   >
                     {h === 'antigravity' ? 'agy' : h}
                   </button>
@@ -304,8 +306,8 @@ export function OnboardingWizard({
             </div>
 
             {harness === 'fx' && (
-              <div className="space-y-2.5 rounded-xl border border-[#35322e] bg-[#171615] p-3.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-[#c85a32]">
+              <div className="space-y-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3.5">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--accent)]">
                   fx Provider + Login
                 </div>
                 <Input
@@ -316,7 +318,7 @@ export function OnboardingWizard({
                 />
                 <Input
                   aria-label="fx provider base URL"
-                  placeholder="Base URL (e.g. http://brique-de-gaming:1234/v1)"
+                  placeholder="Base URL (e.g. http://localhost:1234/v1)"
                   value={fxBaseUrl}
                   onChange={(e) => setFxBaseUrl(e.target.value)}
                 />
@@ -344,7 +346,7 @@ export function OnboardingWizard({
             </Button>
 
             {loginStatus && (
-              <p className="rounded-lg bg-[#171615] p-2.5 text-xs text-emerald-400">
+              <p role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-xs text-emerald-500 dark:text-emerald-300">
                 {loginStatus}
               </p>
             )}
@@ -352,7 +354,7 @@ export function OnboardingWizard({
             <div className="flex items-center justify-between pt-2">
               <button
                 type="button"
-                className="text-xs text-[#78716c] hover:text-[#faf8f5]"
+                className="text-xs text-[var(--muted)] transition-colors hover:text-[var(--text)]"
                 onClick={() => setStep(3)}
               >
                 Skip for now
@@ -367,16 +369,16 @@ export function OnboardingWizard({
         {step === 3 && (
           <div className="space-y-4">
             <div>
-              <h1 className="font-serif text-2xl font-bold">
+              <h1 className="onboarding-title">
                 Tools &amp; Migration
               </h1>
-              <p className="mt-1 text-sm text-[#a8a29e]">
+              <p className="onboarding-description">
                 Optionally sync a Subpolar plugin registry or import your Open
                 WebUI agents.
               </p>
             </div>
 
-            <label className="block space-y-1 text-xs text-[#a8a29e]">
+            <label className="onboarding-field">
               Subpolar Plugin Registry (optional)
               <Input
                 placeholder="Local path or https://.../catalog.json"
@@ -385,7 +387,7 @@ export function OnboardingWizard({
               />
             </label>
 
-            <label className="block space-y-1 text-xs text-[#a8a29e]">
+            <label className="onboarding-field">
               Import Open WebUI Agents JSON (optional)
               <Textarea
                 rows={4}
@@ -395,9 +397,10 @@ export function OnboardingWizard({
               />
             </label>
 
-            <label className="flex items-center gap-2 text-xs text-[#a8a29e]">
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
               <input
                 type="checkbox"
+                className="accent-[var(--accent)]"
                 checked={replaceDefaults}
                 onChange={(e) => setReplaceDefaults(e.target.checked)}
               />
@@ -405,13 +408,13 @@ export function OnboardingWizard({
             </label>
 
             {step3Notice && (
-              <p className="text-xs text-emerald-400">{step3Notice}</p>
+              <p role="status" className="text-xs text-emerald-500 dark:text-emerald-400">{step3Notice}</p>
             )}
 
             <div className="flex items-center justify-between pt-2">
               <button
                 type="button"
-                className="text-xs text-[#78716c] hover:text-[#faf8f5]"
+                className="text-xs text-[var(--muted)] transition-colors hover:text-[var(--text)]"
                 disabled={busy}
                 onClick={() =>
                   void ernesteApi.onboarding.complete().then(onComplete)

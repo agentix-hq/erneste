@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pipette, Search } from 'lucide-react';
+import { Pipette, Search, X } from 'lucide-react';
 import { ernesteApi, type Agent, type Sandbox, type Skill } from '../lib/api';
 import {
   Dialog,
@@ -286,7 +286,7 @@ export function AgentProfileModal({
               {agent ? 'Edit Agent Profile' : 'New Agent Profile'}
             </DialogTitle>
             <DialogClose aria-label="Close" disabled={busy}>
-              ×
+              <X size={16} />
             </DialogClose>
           </div>
           <form

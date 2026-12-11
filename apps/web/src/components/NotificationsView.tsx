@@ -94,31 +94,30 @@ export function NotificationsView({
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-6 py-4">
-        <div className="flex items-center gap-2.5">
-          <Bell size={20} className="text-[var(--accent)]" />
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-[16px] font-semibold">Notifications</h1>
-              {unreadCount > 0 && (
-                <span className="inline-flex items-center rounded-full bg-[var(--accent)] px-2 py-0.5 text-[11px] font-medium text-white">
-                  {unreadCount} unread
-                </span>
-              )}
-            </div>
-            <p className="text-[12px] text-[var(--muted)]">
-              Updates, changes, and blockers from your Bots and Scheduled Tasks
-            </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-6 py-5 sm:px-8">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h1 className="font-['Instrument_Serif',Georgia,serif] text-3xl font-normal tracking-tight text-[var(--text)]">
+              Notifications
+            </h1>
+            {unreadCount > 0 && (
+              <span className="inline-flex items-center rounded-full bg-[var(--accent)] px-2 py-0.5 text-[11px] font-medium text-white">
+                {unreadCount} unread
+              </span>
+            )}
           </div>
+          <p className="mt-0.5 text-xs text-[var(--muted)]">
+            Updates, changes, and blockers from your Bots and Scheduled Tasks
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setUnreadOnly((v) => !v)}
-            className={`rounded-md border px-3 py-1.5 text-[12px] ${
+            className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
               unreadOnly
-                ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                 : 'border-[var(--border)] bg-[var(--card)] text-[var(--muted)] hover:text-[var(--text)]'
             }`}
           >
@@ -128,9 +127,9 @@ export function NotificationsView({
           <button
             type="button"
             onClick={onToggleBrowserNotifications}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-[12px] ${
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
               browserNotificationsEnabled
-                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-500 dark:text-emerald-300'
                 : 'border-[var(--border)] bg-[var(--card)] text-[var(--muted)] hover:text-[var(--text)]'
             }`}
           >
@@ -142,7 +141,7 @@ export function NotificationsView({
             type="button"
             disabled={unreadCount === 0}
             onClick={onMarkAllRead}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-[12px] text-[var(--text)] hover:bg-white/5 disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-hover)] disabled:opacity-40"
           >
             <CheckCheck size={14} />
             Mark all read
@@ -211,7 +210,7 @@ export function NotificationsView({
                         <button
                           type="button"
                           onClick={() => onSelectBot(item.botId!)}
-                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] text-[var(--text)] hover:bg-white/5"
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] text-[var(--text)] transition-colors hover:bg-[var(--surface-subtle)]"
                         >
                           <BotIcon size={12} />
                           Open Bot

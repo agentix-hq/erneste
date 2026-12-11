@@ -8,7 +8,7 @@ export const Badge = React.forwardRef<
   <span
     ref={ref}
     className={cn(
-      'inline-flex rounded bg-[var(--card)] px-2 py-0.5 text-xs',
+      'inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 text-[11px] font-medium text-[var(--muted)]',
       className,
     )}
     {...props}

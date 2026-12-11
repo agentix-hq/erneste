@@ -18,7 +18,7 @@ export const Command = React.forwardRef<
     ref={ref}
     data-slot="command"
     className={cn(
-      'flex h-full w-full flex-col overflow-hidden rounded-xl bg-[var(--card)] text-[var(--text)]',
+      'flex h-full w-full flex-col overflow-hidden rounded-xl bg-[var(--side)] text-[var(--text)]',
       className,
     )}
     {...props}
@@ -38,11 +38,11 @@ export function CommandDialog({
   return (
     <Dialog {...props}>
       <DialogPortal>
-        <DialogOverlay className="overlay" />
+        <DialogOverlay />
         <DialogContent
           aria-describedby={undefined}
           className={cn(
-            'modal overflow-hidden p-0! max-w-lg w-full rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-2xl',
+            'overflow-hidden p-0! w-[min(92vw,560px)] rounded-xl border border-[var(--border)] bg-[var(--side)] shadow-2xl',
             className,
           )}
         >
@@ -60,9 +60,9 @@ export const CommandInput = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     data-slot="command-input-wrapper"
-    className="flex h-11 items-center gap-2 border-b border-[var(--border)] px-3"
+    className="flex h-12 items-center gap-2.5 border-b border-[var(--border)] px-3.5"
   >
-    <SearchIcon className="size-4 shrink-0 opacity-50" aria-hidden="true" />
+    <SearchIcon className="size-4 shrink-0 text-[var(--muted)]" aria-hidden="true" />
     <CommandPrimitive.Input
       ref={ref}
       data-slot="command-input"
@@ -72,6 +72,7 @@ export const CommandInput = React.forwardRef<
       )}
       {...props}
     />
+    <kbd className="hidden sm:inline-block">ESC</kbd>
   </div>
 ));
 CommandInput.displayName = 'CommandInput';
@@ -84,7 +85,7 @@ export const CommandList = React.forwardRef<
     ref={ref}
     data-slot="command-list"
     className={cn(
-      'max-h-[320px] scroll-py-1 overflow-x-hidden overflow-y-auto',
+      'max-h-[360px] scroll-py-1 overflow-x-hidden overflow-y-auto p-1.5',
       className,
     )}
     {...props}
@@ -99,7 +100,7 @@ export const CommandEmpty = React.forwardRef<
   <CommandPrimitive.Empty
     ref={ref}
     data-slot="command-empty"
-    className={cn('py-6 text-center text-sm text-[var(--muted)]', className)}
+    className={cn('py-8 text-center text-xs text-[var(--muted)]', className)}
     {...props}
   />
 ));
@@ -113,7 +114,7 @@ export const CommandGroup = React.forwardRef<
     ref={ref}
     data-slot="command-group"
     className={cn(
-      'overflow-hidden p-1 text-[var(--text)] [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-[var(--muted)]',
+      'overflow-hidden p-1 text-[var(--text)] [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10.5px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-[var(--muted)]',
       className,
     )}
     {...props}
@@ -128,7 +129,7 @@ export const CommandSeparator = React.forwardRef<
   <CommandPrimitive.Separator
     ref={ref}
     data-slot="command-separator"
-    className={cn('-mx-1 h-px bg-[var(--border)]', className)}
+    className={cn('-mx-1 my-1 h-px bg-[var(--border)]', className)}
     {...props}
   />
 ));
@@ -142,7 +143,7 @@ export const CommandItem = React.forwardRef<
     ref={ref}
     data-slot="command-item"
     className={cn(
-      'relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none select-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-[selected=true]:bg-white/10 data-[selected=true]:text-[var(--text)] [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4 [&_svg]:text-[var(--muted)]',
+      'relative flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] outline-none select-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-[selected=true]:bg-[var(--card)] data-[selected=true]:text-[var(--text)] [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4 [&_svg]:text-[var(--muted)]',
       className,
     )}
     {...props}
@@ -157,7 +158,7 @@ export function CommandShortcut({
   return (
     <span
       data-slot="command-shortcut"
-      className={cn('ml-auto text-xs tracking-widest text-[var(--muted)]', className)}
+      className={cn('ml-auto text-[11px] tracking-widest text-[var(--muted)]', className)}
       {...props}
     />
   );

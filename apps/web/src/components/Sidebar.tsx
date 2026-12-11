@@ -14,6 +14,11 @@ import {
   Bell,
   CalendarClock,
   Bot as BotIcon,
+  Settings,
+  Pencil,
+  PinOff,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { HatIcon } from './HatIcon';
 import { SessionActions } from './SessionActions';
@@ -76,6 +81,76 @@ export function selectSessionFilterPreset(
   };
 }
 
+function PinnedAgentMenu({
+  agent,
+  onEdit,
+  onUnpin,
+  onDelete,
+}: {
+  agent: Agent;
+  onEdit: (id: string) => void;
+  onUnpin: (id: string) => void;
+  onDelete: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="session-menu-trigger"
+          aria-label={`Actions for ${agent.name}`}
+          title={`Actions for ${agent.name}`}
+        >
+          <MoreHorizontal size={15} />
+        </button>
+      </PopoverTrigger>
+      <PopoverPortal>
+        <PopoverContent
+          className="session-action-menu"
+          side="right"
+          align="start"
+          sideOffset={6}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              onEdit(agent.id);
+            }}
+          >
+            <Pencil size={13} className="text-[var(--muted)]" />
+            <span>Edit</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              onUnpin(agent.id);
+            }}
+          >
+            <PinOff size={13} className="text-[var(--muted)]" />
+            <span>Unpin</span>
+          </button>
+          <div className="my-1 h-px bg-[var(--border)]" role="separator" />
+          <button
+            type="button"
+            className="session-action-delete"
+            onClick={() => {
+              setOpen(false);
+              onDelete(agent.id);
+            }}
+          >
+            <Trash2 size={13} />
+            <span>Delete</span>
+          </button>
+        </PopoverContent>
+      </PopoverPortal>
+    </Popover>
+  );
+}
+
 export function Sidebar({
   agents,
   bots = [],
@@ -93,6 +168,8 @@ export function Sidebar({
   filterPresets = [],
   activePresetId = null,
   activeFilterCriteria = {},
+  mobileOpen = false,
+  onMobileClose,
   onAgent,
   onBot,
   onBotNew,
@@ -137,6 +214,8 @@ export function Sidebar({
   filterPresets?: SessionFilterPreset[];
   activePresetId?: string | null;
   activeFilterCriteria?: SessionFilterCriteria;
+  mobileOpen?: boolean;
+  onMobileClose?: () => void;
   onAgent: (id: string) => void;
   onBot?: (id: string) => void;
   onBotNew?: () => void;
@@ -171,12 +250,14 @@ export function Sidebar({
 }) {
   const [userName, setUserName] = useState('');
   const [userImage, setUserImage] = useState<string | null>(null);
-  const [visibleSessions, setVisibleSessions] = useState(6);
+  const [visibleSessions, setVisibleSessions] = useState(8);
   const [collapsed, setCollapsed] = useState(
-    () => localStorage.getItem('erneste:sidebar-collapsed') === '1',
+    () => typeof localStorage !== 'undefined' && localStorage.getItem('erneste:sidebar-collapsed') === '1',
   );
   const [recentPopoverOpen, setRecentPopoverOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const isCollapsed = collapsed && !mobileOpen;
 
   function toggleCollapsed() {
     setCollapsed((current) => {
@@ -187,6 +268,13 @@ export function Sidebar({
     });
   }
 
+  function wrapNav(fn?: () => void) {
+    return () => {
+      fn?.();
+      onMobileClose?.();
+    };
+  }
+
   useEffect(() => {
     let request: AbortController | undefined;
 
@@ -194,7 +282,8 @@ export function Sidebar({
       request?.abort();
       const controller = new AbortController();
       request = controller;
-      void ernesteApi.auth.session(controller.signal)
+      void ernesteApi.auth
+        .session(controller.signal)
         .then((session) => {
           if (!controller.signal.aborted) {
             setUserName(session?.user?.name.trim() || '');
@@ -228,454 +317,572 @@ export function Sidebar({
   const displayedSessions = sessions.slice(0, visibleSessions);
   const hasMoreSessions = sessions.length > visibleSessions;
   const pinnedProjects = projects.filter((p) => p.pinned && !p.archived);
+  const pinnedAgents = agents.filter((a) => a.pinned);
   const filterActive = hasActiveSessionFilter(activePresetId, activeFilterCriteria);
 
   return (
-    <aside
-      aria-label="Workspace sidebar"
-      data-collapsed={collapsed || undefined}
-      className={
-        (collapsed ? 'w-16! min-w-16! max-w-16!' : 'min-[651px]:w-64!') +
-        ' overflow-hidden transition-[width] duration-150 [&_button]:rounded-md [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-[var(--accent)]'
-      }
-    >
-      <div className={'brand ' + (collapsed ? 'flex-col justify-center gap-2 px-0!' : 'justify-between')}>
-        <div className="flex items-center gap-2.5 overflow-hidden">
-          <HatIcon />
-          {!collapsed && <span className="truncate">Erneste</span>}
+    <>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[2px] md:hidden"
+          onClick={onMobileClose}
+          aria-hidden="true"
+        />
+      )}
+      <aside
+        aria-label="Workspace sidebar"
+        data-collapsed={isCollapsed || undefined}
+        className={
+          'workspace-sidebar transition-[width,transform] duration-150 ' +
+          (isCollapsed ? 'w-16! min-w-16! max-w-16!' : 'w-64!') +
+          ' ' +
+          (mobileOpen
+            ? 'fixed inset-y-0 left-0 z-50 translate-x-0 shadow-2xl md:static md:shadow-none'
+            : 'hidden md:flex')
+        }
+      >
+        <div
+          className={
+            'brand ' +
+            (isCollapsed ? 'flex-col justify-center gap-1.5 px-0! h-auto py-3' : 'justify-between')
+          }
+        >
+          <div className="flex items-center gap-2 overflow-hidden">
+            <HatIcon size={26} />
+            {!isCollapsed && <span className="brand-wordmark truncate">Erneste</span>}
+          </div>
+          {mobileOpen ? (
+            <button
+              type="button"
+              onClick={onMobileClose}
+              aria-label="Close sidebar"
+              className="flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text)] md:hidden"
+            >
+              <X size={16} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              className="flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+            >
+              {isCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+            </button>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={toggleCollapsed}
-          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          className="flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]"
-        >
-          {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-        </button>
-      </div>
-      <div className={'sidecontent ' + (collapsed ? 'items-center px-2!' : '')}>
-        <button
-          className={'sideitem ' + (collapsed ? 'justify-center px-0!' : '')}
-          aria-label="New session"
-          title="New session"
-          onClick={onNew}
-        >
-          <Plus size={16} /> {!collapsed && 'New session'}
-        </button>
-        <button
-          className={'sideitem ' + (collapsed ? 'justify-center px-0!' : '')}
-          aria-label="Search"
-          aria-keyshortcuts="Meta+K Control+K"
-          title="Search... (⌘K)"
-          onClick={onSearch}
-        >
-          <Search size={16} />
-          {!collapsed && (
+
+        <div className={'sidecontent ' + (isCollapsed ? 'items-center px-2!' : '')}>
+          {/* Primary actions */}
+          <div className={isCollapsed ? 'flex flex-col items-center gap-1' : 'mb-1 space-y-1'}>
+            <button
+              type="button"
+              className={
+                'flex w-full items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--card)] text-[13px] font-medium text-[var(--text)] transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--surface-hover)] ' +
+                (isCollapsed ? 'size-9 justify-center p-0' : 'px-2.5 py-2')
+              }
+              aria-label="New session"
+              title="New session"
+              onClick={wrapNav(onNew)}
+            >
+              <Plus size={15} className="shrink-0 text-[var(--accent)]" />
+              {!isCollapsed && <span>New session</span>}
+            </button>
+
+            <button
+              type="button"
+              className={'sideitem ' + (isCollapsed ? 'size-9 justify-center p-0!' : '')}
+              aria-label="Search"
+              aria-keyshortcuts="Meta+K Control+K"
+              title="Search… (⌘K)"
+              onClick={wrapNav(onSearch)}
+            >
+              <Search size={15} className="shrink-0 text-[var(--muted)]" />
+              {!isCollapsed && (
+                <>
+                  <span className="flex-1 text-left text-[var(--muted)]">Search</span>
+                  <kbd>⌘K</kbd>
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Workspace navigation */}
+          {onNotifications && (
+            <button
+              type="button"
+              className={
+                'sideitem relative ' +
+                (notificationsActive ? 'active ' : '') +
+                (isCollapsed ? 'size-9 justify-center p-0!' : '')
+              }
+              aria-label="Notifications"
+              aria-current={notificationsActive ? 'page' : undefined}
+              title="Notifications"
+              onClick={wrapNav(onNotifications)}
+            >
+              <Bell size={15} className="shrink-0" />
+              {!isCollapsed && <span className="flex-1 text-left">Notifications</span>}
+              {unreadNotifications > 0 && (
+                <span
+                  className={
+                    isCollapsed
+                      ? 'absolute right-1.5 top-1.5 size-2 rounded-full bg-[var(--accent)]'
+                      : 'rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white'
+                  }
+                >
+                  {isCollapsed ? '' : unreadNotifications > 99 ? '99+' : unreadNotifications}
+                </span>
+              )}
+            </button>
+          )}
+          {onLibrary && (
+            <button
+              type="button"
+              className={
+                'sideitem ' +
+                (activeView === 'library' ? 'active ' : '') +
+                (isCollapsed ? 'size-9 justify-center p-0!' : '')
+              }
+              aria-current={activeView === 'library' ? 'page' : undefined}
+              aria-label="Library"
+              title="Library"
+              onClick={wrapNav(onLibrary)}
+            >
+              <FolderOpen size={15} className="shrink-0" />
+              {!isCollapsed && <span className="flex-1 text-left">Library</span>}
+            </button>
+          )}
+          {onScheduledTasks && (
+            <button
+              type="button"
+              className={
+                'sideitem ' +
+                (scheduledTasksActive ? 'active ' : '') +
+                (isCollapsed ? 'size-9 justify-center p-0!' : '')
+              }
+              aria-label="Scheduled Tasks"
+              aria-current={scheduledTasksActive ? 'page' : undefined}
+              title="Scheduled Tasks"
+              onClick={wrapNav(onScheduledTasks)}
+            >
+              <CalendarClock size={15} className="shrink-0" />
+              {!isCollapsed && <span className="flex-1 text-left">Scheduled Tasks</span>}
+            </button>
+          )}
+
+          {/* Bots */}
+          {onBot && (
             <>
-              <span className="flex-1 text-left">Search</span>
-              <kbd className="text-[11px] text-[var(--muted-foreground)]">⌘K</kbd>
+              {isCollapsed ? (
+                <div className="my-2 h-px w-8 shrink-0 bg-[var(--border)]" role="separator" />
+              ) : (
+                <div className="label flex items-center justify-between pr-1" title="Persistent Assistants">
+                  <span>Bots</span>
+                  {onBotNew && (
+                    <button
+                      type="button"
+                      onClick={wrapNav(onBotNew)}
+                      aria-label="New bot"
+                      title="New bot"
+                      className="inline-flex size-5 items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+                    >
+                      <Plus size={12} />
+                    </button>
+                  )}
+                </div>
+              )}
+              {bots.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  className={
+                    'sideitem ' +
+                    (activeBotId === b.id ? 'active ' : '') +
+                    (isCollapsed ? 'size-9 justify-center p-0!' : '')
+                  }
+                  aria-current={activeBotId === b.id ? 'page' : undefined}
+                  title={b.name}
+                  onClick={wrapNav(() => onBot(b.id))}
+                >
+                  <BotIcon size={15} className="shrink-0" style={{ color: b.hatColor || 'var(--accent)' }} />
+                  {!isCollapsed && <span className="flex-1 truncate text-left">{b.name}</span>}
+                </button>
+              ))}
+              {bots.length === 0 && onBotNew && !isCollapsed && (
+                <button
+                  type="button"
+                  className="sideitem muted"
+                  title="New bot"
+                  onClick={wrapNav(onBotNew)}
+                >
+                  <Plus size={14} />
+                  <span>New bot</span>
+                </button>
+              )}
             </>
           )}
-        </button>
-        {onNotifications && (
-          <button
-            className={
-              'sideitem relative ' +
-              (notificationsActive ? 'active ' : '') +
-              (collapsed ? 'justify-center px-0!' : '')
-            }
-            aria-label="Notifications"
-            aria-current={notificationsActive ? 'page' : undefined}
-            title="Notifications"
-            onClick={onNotifications}
-          >
-            <Bell size={16} />
-            {!collapsed && <span className="flex-1 text-left">Notifications</span>}
-            {unreadNotifications > 0 && (
-              <span className="rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
-                {unreadNotifications > 99 ? '99+' : unreadNotifications}
-              </span>
-            )}
-          </button>
-        )}
-        {onLibrary && (
-          <button
-            type="button"
-            className={
-              'sideitem ' +
-              (activeView === 'library' ? 'active ' : '') +
-              (collapsed ? 'justify-center px-0!' : '')
-            }
-            aria-current={activeView === 'library' ? 'page' : undefined}
-            aria-label="Library"
-            title="Library"
-            onClick={onLibrary}
-          >
-            <FolderOpen size={16} />
-            {!collapsed && <span className="flex-1 text-left">Library</span>}
-          </button>
-        )}
-        {onScheduledTasks && (
-          <button
-            className={
-              'sideitem ' +
-              (scheduledTasksActive ? 'active ' : '') +
-              (collapsed ? 'justify-center px-0!' : '')
-            }
-            aria-label="Scheduled Tasks"
-            aria-current={scheduledTasksActive ? 'page' : undefined}
-            title="Scheduled Tasks"
-            onClick={onScheduledTasks}
-          >
-            <CalendarClock size={16} />
-            {!collapsed && <span className="flex-1 text-left">Scheduled Tasks</span>}
-          </button>
-        )}
-        {onBot && (
-          <>
-            {collapsed ? (
-              <div className="my-1 h-px w-8 shrink-0 bg-[var(--border)]" role="separator" />
-            ) : (
-              <div className="label" title="Persistent Assistants">Bots</div>
-            )}
-            {bots.map((b) => (
+
+          {/* Pinned Agents */}
+          {isCollapsed ? (
+            <div className="my-2 h-px w-8 shrink-0 bg-[var(--border)]" role="separator" />
+          ) : (
+            <div className="label flex items-center justify-between pr-1" title="Pinned agents">
+              <span>Agents</span>
               <button
-                key={b.id}
-                className={
-                  'sideitem ' +
-                  (activeBotId === b.id ? 'active ' : '') +
-                  (collapsed ? 'justify-center px-0!' : '')
-                }
-                aria-current={activeBotId === b.id ? 'page' : undefined}
-                title={b.projectId ? `${b.name} (Project: ${b.projectId})` : b.name}
-                onClick={() => onBot(b.id)}
+                type="button"
+                onClick={wrapNav(onAgentNew)}
+                aria-label="New agent"
+                title="New agent"
+                className="inline-flex size-5 items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
               >
-                <BotIcon size={16} style={{ color: b.hatColor || 'var(--accent)' }} />
-                {!collapsed && (
-                  <span className="flex-1 truncate text-left">{b.name}</span>
-                )}
+                <Plus size={12} />
               </button>
-            ))}
-            {onBotNew && (
+            </div>
+          )}
+          {pinnedAgents.map((a) => (
+            <div
+              className={'sessionrow group' + (agentId === a.id ? ' sessionrow-selected' : '')}
+              key={a.id}
+            >
               <button
-                className={'sideitem muted' + (collapsed ? ' justify-center px-0!' : '')}
-                title="New bot"
-                onClick={onBotNew}
-              >
-                <Plus size={15} /> {!collapsed && 'New bot'}
-              </button>
-            )}
-          </>
-        )}
-        {collapsed ? (
-          <div className="my-1 h-px w-8 shrink-0 bg-[var(--border)]" role="separator" />
-        ) : (
-          <div className="label" title="Pinned agents">Agents</div>
-        )}
-        {agents
-          .filter((a) => a.pinned)
-          .map((a) => (
-            <div className={'sessionrow group' + (agentId === a.id ? ' sessionrow-selected' : '')} key={a.id}>
-              <button
+                type="button"
                 className={
                   'sideitem ' +
                   (agentId === a.id ? 'active ' : '') +
-                  (collapsed ? 'justify-center px-0!' : '')
+                  (isCollapsed ? 'size-9 justify-center p-0!' : '')
                 }
                 aria-current={agentId === a.id || undefined}
                 aria-label={a.name}
                 title={a.name}
-                onClick={() => onAgent(a.id)}
+                onClick={wrapNav(() => onAgent(a.id))}
               >
-                <HatIcon color={a.hatColor} glyph={a.hatGlyph} size={23} />
-                {!collapsed && <span className="truncate">{a.name}</span>}
+                <HatIcon color={a.hatColor} glyph={a.hatGlyph} size={21} />
+                {!isCollapsed && <span className="truncate">{a.name}</span>}
               </button>
-              {!collapsed && (
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <button type="button" className="session-menu-trigger" aria-label={`Actions for ${a.name}`}>
-                      <MoreHorizontal size={16} />
-                    </button>
-                  </PopoverTrigger>
-                  <PopoverPortal>
-                    <PopoverContent className="session-action-menu" side="right" align="start" sideOffset={4}>
-                      <button type="button" onClick={() => onAgentEdit(a.id)}>Edit</button>
-                      <button type="button" onClick={() => onAgentUnpin(a.id)}>Unpin</button>
-                      <button type="button" className="session-action-delete" onClick={() => onAgentDelete(a.id)}>Delete</button>
-                    </PopoverContent>
-                  </PopoverPortal>
-                </Popover>
+              {!isCollapsed && (
+                <PinnedAgentMenu
+                  agent={a}
+                  onEdit={onAgentEdit}
+                  onUnpin={onAgentUnpin}
+                  onDelete={onAgentDelete}
+                />
               )}
             </div>
           ))}
-        <button
-          className={
-            'sideitem muted' +
-            (moreAgentsActive ? ' selected' : '') +
-            (collapsed ? ' justify-center px-0!' : '')
-          }
-          aria-current={moreAgentsActive ? 'page' : undefined}
-          title="More agents"
-          onClick={onMoreAgents}
-        >
-          <ChevronRight size={15} /> {!collapsed && 'More agents'}
-        </button>
-        <button
-          className={'sideitem muted' + (collapsed ? ' justify-center px-0!' : '')}
-          title="New agent"
-          onClick={onAgentNew}
-        >
-          <Plus size={15} /> {!collapsed && 'New agent'}
-        </button>
-        {(onProject || onAllProjects) && (
-          <>
-            {collapsed ? (
-              <div className="my-1 h-px w-8 shrink-0 bg-[var(--border)]" role="separator" />
-            ) : (
-              <div className="label space" title="Pinned projects">Projects</div>
-            )}
-            {pinnedProjects.map((p) => {
-              const isSelected = activeView === 'project' && activeProjectId === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={
-                    'sideitem ' +
-                    (isSelected ? 'active ' : '') +
-                    (collapsed ? 'justify-center px-0!' : '')
-                  }
-                  aria-current={isSelected ? 'page' : undefined}
-                  aria-label={p.name}
-                  title={p.name}
-                  onClick={() => onProject?.(p.id)}
-                >
-                  <span
-                    className="size-2.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: p.color || 'var(--accent)' }}
-                  />
-                  {!collapsed && <span className="truncate">{p.name}</span>}
-                </button>
-              );
-            })}
-            {onAllProjects && (
-              <button
-                type="button"
-                className={'sideitem muted' + (collapsed ? ' justify-center px-0!' : '')}
-                aria-label="All Projects"
-                title="All Projects"
-                onClick={onAllProjects}
-              >
-                <FolderKanban size={15} /> {!collapsed && 'All Projects'}
-              </button>
-            )}
-          </>
-        )}
-        {collapsed && (
-          <>
-            <div className="my-1 h-px w-8 shrink-0 bg-[var(--border)]" role="separator" />
-            <Popover open={recentPopoverOpen} onOpenChange={setRecentPopoverOpen}>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  className="sideitem muted justify-center px-0!"
-                  aria-label="Recent sessions"
-                  title="Recent sessions"
-                >
-                  <History size={16} />
-                </button>
-              </PopoverTrigger>
-              <PopoverPortal>
-                <PopoverContent
-                  side="right"
-                  align="start"
-                  sideOffset={8}
-                  className="w-64 max-h-96 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 shadow-xl"
-                >
-                  <div className="mb-1.5 px-2 text-xs font-medium text-[var(--muted-foreground)]">
-                    Recent sessions
-                  </div>
-                  {displayedSessions.length === 0 ? (
-                    <div className="px-2 py-3 text-xs text-[var(--muted-foreground)]">
-                      No recent sessions
-                    </div>
-                  ) : (
-                    <>
-                      {displayedSessions.map((s) => (
-                        <div
-                          className={'sessionrow group' + (sessionId === s.id ? ' sessionrow-selected' : '')}
-                          key={s.id}
-                        >
-                          <button
-                            className={'session ' + (sessionId === s.id ? 'chosen' : '')}
-                            aria-current={sessionId === s.id || undefined}
-                            onClick={() => {
-                              onSession(s.id);
-                              setRecentPopoverOpen(false);
-                            }}
-                          >
-                            <Marker
-                              compact
-                              status={sessionStatuses?.[s.id] ?? 'idle'}
-                              title={
-                                sessionStatuses?.[s.id] === 'waiting'
-                                  ? 'Waiting to send...'
-                                  : sessionStatuses?.[s.id] === 'streaming'
-                                    ? 'Streaming...'
-                                    : sessionStatuses?.[s.id] === 'error'
-                                      ? 'Error'
-                                      : 'Ready'
-                              }
-                              className="mr-2"
-                            />
-                            <span className="truncate">{s.title}</span>
-                          </button>
-                          <SessionActions session={s} onRename={onRename} onFork={onFork} onDelete={onDelete} />
-                        </div>
-                      ))}
-                      {hasMoreSessions && (
-                        <button
-                          type="button"
-                          className="sideitem muted mt-1"
-                          onClick={() => setVisibleSessions((count) => count + 6)}
-                        >
-                          <ChevronDown size={15} /> More sessions
-                        </button>
-                      )}
-                    </>
+          <button
+            type="button"
+            className={
+              'sideitem muted' +
+              (moreAgentsActive ? ' active' : '') +
+              (isCollapsed ? ' size-9 justify-center p-0!' : '')
+            }
+            aria-current={moreAgentsActive ? 'page' : undefined}
+            title="All agents & routers"
+            onClick={wrapNav(onMoreAgents)}
+          >
+            <ChevronRight size={14} className="shrink-0" />
+            {!isCollapsed && <span>All agents &amp; routers</span>}
+          </button>
+
+          {/* Projects */}
+          {(onProject || onAllProjects) && (
+            <>
+              {isCollapsed ? (
+                <div className="my-2 h-px w-8 shrink-0 bg-[var(--border)]" role="separator" />
+              ) : (
+                <div className="label flex items-center justify-between pr-1" title="Pinned projects">
+                  <span>Projects</span>
+                  {onAllProjects && (
+                    <button
+                      type="button"
+                      onClick={wrapNav(onAllProjects)}
+                      aria-label="Manage projects"
+                      title="All projects"
+                      className="inline-flex size-5 items-center justify-center rounded text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+                    >
+                      <FolderKanban size={12} />
+                    </button>
                   )}
-                </PopoverContent>
-              </PopoverPortal>
-            </Popover>
-          </>
-        )}
-        {!collapsed && (displayedSessions.length > 0 || filterActive || filtersOpen) && (
-          <div>
-            <div className="label space flex items-center justify-between pr-1">
-              <span>Recent sessions</span>
-              {onSelectFilterPreset && (
-                <button
-                  type="button"
-                  onClick={() => setFiltersOpen((v) => !v)}
-                  aria-expanded={filtersOpen}
-                  aria-label="Filter recent sessions"
-                  title={filterActive ? 'Filters active' : 'Filter recent sessions'}
-                  className={
-                    'relative inline-flex size-5 items-center justify-center rounded transition-colors ' +
-                    (filtersOpen || filterActive
-                      ? 'bg-[var(--accent)]/15 text-[var(--accent)]'
-                      : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]')
-                  }
-                >
-                  <Filter size={12} />
-                  {filterActive && (
+                </div>
+              )}
+              {pinnedProjects.map((p) => {
+                const isSelected = activeView === 'project' && activeProjectId === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={
+                      'sideitem ' +
+                      (isSelected ? 'active ' : '') +
+                      (isCollapsed ? 'size-9 justify-center p-0!' : '')
+                    }
+                    aria-current={isSelected ? 'page' : undefined}
+                    aria-label={p.name}
+                    title={p.name}
+                    onClick={wrapNav(() => onProject?.(p.id))}
+                  >
                     <span
-                      className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-[var(--accent)]"
-                      aria-label="Active filter"
+                      className="size-2.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: p.color || 'var(--accent)' }}
                     />
-                  )}
+                    {!isCollapsed && <span className="truncate">{p.name}</span>}
+                  </button>
+                );
+              })}
+              {onAllProjects && (pinnedProjects.length === 0 || isCollapsed) && (
+                <button
+                  type="button"
+                  className={'sideitem muted' + (isCollapsed ? ' size-9 justify-center p-0!' : '')}
+                  aria-label="All Projects"
+                  title="All Projects"
+                  onClick={wrapNav(onAllProjects)}
+                >
+                  <FolderKanban size={14} className="shrink-0" />
+                  {!isCollapsed && <span>All Projects</span>}
+                </button>
+              )}
+            </>
+          )}
+
+          {/* Collapsed Recent Sessions Popover */}
+          {isCollapsed && (
+            <>
+              <div className="my-2 h-px w-8 shrink-0 bg-[var(--border)]" role="separator" />
+              <Popover open={recentPopoverOpen} onOpenChange={setRecentPopoverOpen}>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    className="sideitem muted size-9 justify-center p-0!"
+                    aria-label="Recent sessions"
+                    title="Recent sessions"
+                  >
+                    <History size={15} />
+                  </button>
+                </PopoverTrigger>
+                <PopoverPortal>
+                  <PopoverContent
+                    side="right"
+                    align="start"
+                    sideOffset={8}
+                    className="w-64 max-h-96 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--side)] p-2 shadow-xl"
+                  >
+                    <div className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                      Recent sessions
+                    </div>
+                    {displayedSessions.length === 0 ? (
+                      <div className="px-2 py-3 text-xs text-[var(--muted)]">
+                        No recent sessions
+                      </div>
+                    ) : (
+                      <>
+                        {displayedSessions.map((s) => (
+                          <div
+                            className={
+                              'sessionrow group' + (sessionId === s.id ? ' sessionrow-selected' : '')
+                            }
+                            key={s.id}
+                          >
+                            <button
+                              type="button"
+                              className={'session ' + (sessionId === s.id ? 'chosen' : '')}
+                              aria-current={sessionId === s.id || undefined}
+                              onClick={() => {
+                                onSession(s.id);
+                                setRecentPopoverOpen(false);
+                              }}
+                            >
+                              <Marker
+                                compact
+                                status={sessionStatuses?.[s.id] ?? 'idle'}
+                                title={
+                                  sessionStatuses?.[s.id] === 'waiting'
+                                    ? 'Waiting to send...'
+                                    : sessionStatuses?.[s.id] === 'streaming'
+                                      ? 'Streaming...'
+                                      : sessionStatuses?.[s.id] === 'error'
+                                        ? 'Error'
+                                        : 'Ready'
+                                }
+                                className="mr-1"
+                              />
+                              <span className="truncate">{s.title}</span>
+                            </button>
+                            <SessionActions
+                              session={s}
+                              onRename={onRename}
+                              onFork={onFork}
+                              onDelete={onDelete}
+                            />
+                          </div>
+                        ))}
+                        {hasMoreSessions && (
+                          <button
+                            type="button"
+                            className="sideitem muted mt-1"
+                            onClick={() => setVisibleSessions((count) => count + 8)}
+                          >
+                            <ChevronDown size={14} /> More sessions
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </PopoverContent>
+                </PopoverPortal>
+              </Popover>
+            </>
+          )}
+
+          {/* Expanded Recent Sessions */}
+          {!isCollapsed && (displayedSessions.length > 0 || filterActive || filtersOpen) && (
+            <div className="mt-1">
+              <div className="label flex items-center justify-between pr-1">
+                <span>Recent sessions</span>
+                {onSelectFilterPreset && (
+                  <button
+                    type="button"
+                    onClick={() => setFiltersOpen((v) => !v)}
+                    aria-expanded={filtersOpen}
+                    aria-label="Filter recent sessions"
+                    title={filterActive ? 'Filters active' : 'Filter recent sessions'}
+                    className={
+                      'relative inline-flex size-5 items-center justify-center rounded transition-colors ' +
+                      (filtersOpen || filterActive
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]')
+                    }
+                  >
+                    <Filter size={12} />
+                    {filterActive && (
+                      <span
+                        className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-[var(--accent)]"
+                        aria-label="Active filter"
+                      />
+                    )}
+                  </button>
+                )}
+              </div>
+              {onSelectFilterPreset &&
+                onApplyCustomFilter &&
+                onSaveFilterPreset &&
+                onDeleteFilterPreset &&
+                onToggleDefaultFilterPreset &&
+                onClearFilter && (
+                  <SessionFiltersBar
+                    open={filtersOpen}
+                    presets={filterPresets}
+                    activePresetId={activePresetId}
+                    activeCriteria={activeFilterCriteria}
+                    projects={projects}
+                    agents={agents}
+                    hideProjectPicker={false}
+                    onSelectPreset={onSelectFilterPreset}
+                    onApplyCustom={onApplyCustomFilter}
+                    onSavePreset={onSaveFilterPreset}
+                    onDeletePreset={onDeleteFilterPreset}
+                    onToggleDefaultPreset={onToggleDefaultFilterPreset}
+                    onClear={onClearFilter}
+                  />
+                )}
+              {displayedSessions.length === 0 ? (
+                <div className="px-2 py-2 text-xs text-[var(--muted)]">
+                  No sessions match filter
+                </div>
+              ) : (
+                displayedSessions.map((s) => (
+                  <div
+                    className={
+                      'sessionrow group' + (sessionId === s.id ? ' sessionrow-selected' : '')
+                    }
+                    key={s.id}
+                  >
+                    <button
+                      type="button"
+                      className={'session ' + (sessionId === s.id ? 'chosen' : '')}
+                      aria-current={sessionId === s.id || undefined}
+                      onClick={wrapNav(() => onSession(s.id))}
+                    >
+                      <Marker
+                        compact
+                        status={sessionStatuses?.[s.id] ?? 'idle'}
+                        title={
+                          sessionStatuses?.[s.id] === 'waiting'
+                            ? 'Waiting to send...'
+                            : sessionStatuses?.[s.id] === 'streaming'
+                              ? 'Streaming...'
+                              : sessionStatuses?.[s.id] === 'error'
+                                ? 'Error'
+                                : 'Ready'
+                        }
+                        className="mr-0.5"
+                      />
+                      <span className="truncate">{s.title}</span>
+                      {s.archived && (
+                        <span className="ml-auto shrink-0 rounded border border-[var(--border)] px-1 py-0.5 text-[9px] text-[var(--muted)]">
+                          Archived
+                        </span>
+                      )}
+                    </button>
+                    <SessionActions
+                      session={s}
+                      onRename={onRename}
+                      onFork={onFork}
+                      onDelete={onDelete}
+                    />
+                  </div>
+                ))
+              )}
+              {hasMoreSessions && (
+                <button
+                  type="button"
+                  className="sideitem muted"
+                  onClick={() => setVisibleSessions((count) => count + 8)}
+                >
+                  <ChevronDown size={14} /> Show more
                 </button>
               )}
             </div>
-            {onSelectFilterPreset &&
-              onApplyCustomFilter &&
-              onSaveFilterPreset &&
-              onDeleteFilterPreset &&
-              onToggleDefaultFilterPreset &&
-              onClearFilter && (
-                <SessionFiltersBar
-                  open={filtersOpen}
-                  presets={filterPresets}
-                  activePresetId={activePresetId}
-                  activeCriteria={activeFilterCriteria}
-                  projects={projects}
-                  agents={agents}
-                  hideProjectPicker={false}
-                  onSelectPreset={onSelectFilterPreset}
-                  onApplyCustom={onApplyCustomFilter}
-                  onSavePreset={onSaveFilterPreset}
-                  onDeletePreset={onDeleteFilterPreset}
-                  onToggleDefaultPreset={onToggleDefaultFilterPreset}
-                  onClear={onClearFilter}
-                />
-              )}
-            {displayedSessions.length === 0 ? (
-              <div className="px-2 py-2 text-xs text-[var(--muted-foreground)]">
-                No sessions match filter
-              </div>
-            ) : (
-              displayedSessions.map((s) => (
-                <div className={'sessionrow group' + (sessionId === s.id ? ' sessionrow-selected' : '')} key={s.id}>
-                  <button
-                    className={
-                      'session ' + (sessionId === s.id ? 'chosen' : '')
-                    }
-                    aria-current={sessionId === s.id || undefined}
-                    onClick={() => onSession(s.id)}
-                  >
-                    <Marker
-                      compact
-                      status={sessionStatuses?.[s.id] ?? 'idle'}
-                      title={
-                        sessionStatuses?.[s.id] === 'waiting'
-                          ? 'Waiting to send...'
-                          : sessionStatuses?.[s.id] === 'streaming'
-                            ? 'Streaming...'
-                            : sessionStatuses?.[s.id] === 'error'
-                              ? 'Error'
-                              : 'Ready'
-                      }
-                      className="mr-2"
-                    />
-                    <span className="truncate">{s.title}</span>
-                    {s.archived && (
-                      <span className="ml-1.5 shrink-0 rounded border border-[var(--border)] px-1 py-0.2 text-[9px] text-[var(--muted-foreground)]">
-                        Archived
-                      </span>
-                    )}
-                  </button>
-                  <SessionActions session={s} onRename={onRename} onFork={onFork} onDelete={onDelete} />
-                </div>
-              ))
-            )}
-            {hasMoreSessions && (
-              <button
-                type="button"
-                className="sideitem muted"
-                onClick={() => setVisibleSessions((count) => count + 6)}
-              >
-                <ChevronDown size={15} /> More sessions
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-      <div className={'sidebottom ' + (collapsed ? 'flex flex-col items-center gap-2 px-2!' : '')}>
-        {collapsed ? (
-          <button
-            className="profile justify-center px-0!"
-            aria-label="Open settings"
-            title={userName || 'Operator'}
-            onClick={onSettings}
-          >
-            <span className="avatar overflow-hidden">
-              {userImage ? <img src={userImage} alt="" className="size-full object-cover" /> : initials}
-            </span>
-          </button>
-        ) : (
-          <button
-            className="profile"
-            aria-label="Open settings"
-            onClick={onSettings}
-          >
-            <span className="avatar overflow-hidden">
-              {userImage ? <img src={userImage} alt="" className="size-full object-cover" /> : initials}
-            </span>
-            <span>{userName || 'Operator'}</span>
-          </button>
-        )}
-      </div>
-    </aside>
+          )}
+        </div>
+
+        <div className={'sidebottom ' + (isCollapsed ? 'flex flex-col items-center px-2!' : '')}>
+          {isCollapsed ? (
+            <button
+              type="button"
+              className="profile justify-center px-0!"
+              aria-label="Open settings"
+              title={`${userName || 'Operator'} · Settings`}
+              onClick={wrapNav(onSettings)}
+            >
+              <span className="avatar overflow-hidden">
+                {userImage ? (
+                  <img src={userImage} alt="" className="size-full object-cover" />
+                ) : (
+                  initials
+                )}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="profile"
+              aria-label="Open settings"
+              onClick={wrapNav(onSettings)}
+            >
+              <span className="avatar overflow-hidden">
+                {userImage ? (
+                  <img src={userImage} alt="" className="size-full object-cover" />
+                ) : (
+                  initials
+                )}
+              </span>
+              <span className="truncate font-medium">{userName || 'Operator'}</span>
+              <Settings size={14} className="shrink-0 text-[var(--muted)]" />
+            </button>
+          )}
+        </div>
+      </aside>
+    </>
   );
 }
