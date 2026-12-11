@@ -29,31 +29,25 @@ describe("Claude sandbox auth & usage", () => {
     expect(status.authStatus).toContain("API Key");
   });
 
-  test("checkStatus detects OAuth login and parses subscription quota windows", async () => {
+  test("checkStatus detects OAuth login via claude auth status without reading OAuth tokens", async () => {
+    const calls: string[][] = [];
     let step = 0;
     const runner: CommandRunner = {
-      async run() {
+      async run(args) {
+        calls.push(args);
         step += 1;
         if (step === 1) return { exitCode: 0, stdout: "NONE\n", stderr: "" };
-        if (step === 2) return { exitCode: 0, stdout: "OAUTH_CREDS_PRESENT\n", stderr: "" };
-        return {
-          exitCode: 0,
-          stdout: JSON.stringify({
-            five_hour: { utilization: 42.4, resets_at: "2026-12-10T03:00:00Z" },
-            seven_day: { utilization: 18.1, resets_at: "2026-12-15T00:00:00Z" },
-          }),
-          stderr: "",
-        };
+        return { exitCode: 0, stdout: '{"loggedIn": true}\n', stderr: "" };
       },
     };
     const auth = new HarnessAuth(runner);
     const status = await auth.checkStatus("claude");
     expect(status.authenticated).toBe(true);
     expect(status.authStatus).toContain("OAuth");
-    expect(status.usageLimits?.windows).toEqual([
-      { label: "5h limit", usedPercent: 42, resetsAt: "2026-12-10T03:00:00Z" },
-      { label: "Weekly limit", usedPercent: 18, resetsAt: "2026-12-15T00:00:00Z" },
-    ]);
+    expect(status.usageLimits).toBeUndefined();
+    expect(calls).toHaveLength(2);
+    expect(calls.flat().join(" ")).not.toContain("/api/oauth/usage");
+    expect(calls.flat().join(" ")).not.toContain(".credentials.json");
   });
 
   test("startInteractiveLogin spawns claude login inside container", async () => {
