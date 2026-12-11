@@ -101,14 +101,14 @@ Build a unified **Scheduled Tasks** engine that wakes either a **Bot** or an **A
 ---
 
 ## Acceptance Criteria
-- [ ] A recurring task with an explicit timezone fires on schedule, logs each run in `task_runs`, and returns to `upcoming` between runs.
-- [ ] Stopping Erneste across 3 scheduled occurrences and restarting triggers exactly 1 recovery run with `missedCount = 3` and resumes the normal future schedule.
-- [ ] Fresh-session mode creates a new session per run; reused-session mode reuses a dedicated session separate from the Bot's main chat and records `compacted = 'unsupported'` when the harness does not support compaction.
-- [ ] Both Bots and Agent Profiles can be targeted by Scheduled Tasks, and users can pause, edit, or delete Bot-created tasks.
+- [x] A recurring task with an explicit timezone fires on schedule, logs each run in `task_runs`, and returns to `upcoming` between runs.
+- [x] Stopping Erneste across 3 scheduled occurrences and restarting triggers exactly 1 recovery run with `missedCount = 3` and resumes the normal future schedule.
+- [x] Fresh-session mode creates a new session per run; reused-session mode reuses a dedicated session separate from the Bot's main chat and records `compacted = 'unsupported'` when the harness does not support compaction.
+- [x] Both Bots and Agent Profiles can be targeted by Scheduled Tasks, and users can pause, edit, or delete Bot-created tasks.
 
 ---
 
 ## Progress
-- [ ] Slice 1: Schema & Schedule Calculator
-- [ ] Slice 2: Scheduler Engine & Session/Compaction Runner
-- [ ] Slice 3: Scheduled Tasks API & Global Management UI
+- [x] Slice 1: Schema & Schedule Calculator
+- [x] Slice 2: Scheduler Engine & Session/Compaction Runner
+- [x] Slice 3: Scheduled Tasks API & Global Management UI

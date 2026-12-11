@@ -223,6 +223,87 @@ CREATE TABLE IF NOT EXISTS usage_records (
   duration_ms INTEGER,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bots (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  hat_color TEXT NOT NULL DEFAULT '#d9622b',
+  hat_glyph TEXT NOT NULL DEFAULT 'bot',
+  project_id TEXT,
+  agent_profile_id TEXT,
+  default_harness TEXT NOT NULL DEFAULT 'antigravity',
+  default_model TEXT NOT NULL DEFAULT 'gemini-4-neon',
+  context_tier TEXT NOT NULL DEFAULT 'full',
+  instructions TEXT NOT NULL DEFAULT '',
+  allowed_tools_json TEXT NOT NULL DEFAULT '[]',
+  main_session_id TEXT NOT NULL,
+  max_concurrent_subagents INTEGER NOT NULL DEFAULT 4,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_subagent_threads (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'running',
+  allowed_tools_json TEXT NOT NULL DEFAULT '[]',
+  summary TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS scheduled_tasks (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  project_id TEXT,
+  schedule_kind TEXT NOT NULL,
+  schedule_expr TEXT NOT NULL,
+  timezone TEXT NOT NULL DEFAULT 'UTC',
+  instructions TEXT NOT NULL DEFAULT '',
+  goal_label TEXT,
+  session_mode TEXT NOT NULL DEFAULT 'fresh',
+  reused_session_id TEXT,
+  delivery_rule TEXT NOT NULL DEFAULT 'on_change',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  state TEXT NOT NULL DEFAULT 'upcoming',
+  next_run_at TEXT,
+  last_run_at TEXT,
+  last_output_hash TEXT,
+  blocker_kind TEXT,
+  blocker_message TEXT,
+  created_by TEXT NOT NULL DEFAULT 'user',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS task_runs (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  session_id TEXT,
+  status TEXT NOT NULL,
+  missed_count INTEGER NOT NULL DEFAULT 0,
+  notified INTEGER NOT NULL DEFAULT 0,
+  compacted TEXT NOT NULL DEFAULT 'skipped',
+  output_summary TEXT,
+  error_message TEXT,
+  started_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT,
+  bot_id TEXT,
+  task_id TEXT,
+  run_id TEXT,
+  kind TEXT NOT NULL DEFAULT 'info',
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  action_type TEXT,
+  read_at TEXT,
+  created_at TEXT NOT NULL
+);
 `;
 
 export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite') {

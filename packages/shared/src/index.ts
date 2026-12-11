@@ -41,3 +41,118 @@ export const ExternalBearerTokenSchema = z.object({ id, agentProfileId: id, name
 export type ExternalBearerToken = z.infer<typeof ExternalBearerTokenSchema>;
 export const HarnessAuthStatusSchema = z.object({ harness: HarnessTypeSchema, authenticated: z.boolean() });
 export type HarnessAuthStatus = z.infer<typeof HarnessAuthStatusSchema>;
+
+// Scheduled Tasks (#15)
+export const ScheduleTargetTypeSchema = z.enum(['bot', 'agent']);
+export type ScheduleTargetType = z.infer<typeof ScheduleTargetTypeSchema>;
+export const ScheduleKindSchema = z.enum(['once', 'interval', 'cron']);
+export type ScheduleKind = z.infer<typeof ScheduleKindSchema>;
+export const SessionModeSchema = z.enum(['fresh', 'reused']);
+export type SessionMode = z.infer<typeof SessionModeSchema>;
+export const DeliveryRuleSchema = z.enum(['always', 'on_change', 'only_needs_you']);
+export type DeliveryRule = z.infer<typeof DeliveryRuleSchema>;
+export const ScheduledTaskStateSchema = z.enum(['upcoming', 'in_progress', 'needs_you', 'done', 'paused']);
+export type ScheduledTaskState = z.infer<typeof ScheduledTaskStateSchema>;
+export const TaskRunStatusSchema = z.enum(['running', 'succeeded', 'failed', 'cancelled', 'needs_you', 'dry_run']);
+export type TaskRunStatus = z.infer<typeof TaskRunStatusSchema>;
+export const CompactionStatusSchema = z.enum(['yes', 'unsupported', 'skipped', 'failed']);
+export type CompactionStatus = z.infer<typeof CompactionStatusSchema>;
+export const BlockerActionTypeSchema = z.enum(['approve_once', 'answer', 'reconnect']);
+export type BlockerActionType = z.infer<typeof BlockerActionTypeSchema>;
+
+export const ScheduledTaskSchema = z.object({
+  id,
+  title: z.string().min(1),
+  targetType: ScheduleTargetTypeSchema,
+  targetId: id,
+  projectId: z.string().nullable().default(null),
+  scheduleKind: ScheduleKindSchema,
+  scheduleExpr: z.string().min(1),
+  timezone: z.string().min(1).default('UTC'),
+  instructions: z.string().default(''),
+  goalLabel: z.string().nullable().default(null),
+  sessionMode: SessionModeSchema.default('fresh'),
+  reusedSessionId: z.string().nullable().default(null),
+  deliveryRule: DeliveryRuleSchema.default('on_change'),
+  enabled: z.boolean().default(true),
+  state: ScheduledTaskStateSchema.default('upcoming'),
+  nextRunAt: z.string().nullable().default(null),
+  lastRunAt: z.string().nullable().default(null),
+  lastOutputHash: z.string().nullable().default(null),
+  blockerKind: BlockerActionTypeSchema.nullable().default(null),
+  blockerMessage: z.string().nullable().default(null),
+  createdBy: z.enum(['user', 'bot']).default('user'),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+export type ScheduledTask = z.infer<typeof ScheduledTaskSchema>;
+
+export const TaskRunSchema = z.object({
+  id,
+  taskId: id,
+  sessionId: z.string().nullable().default(null),
+  status: TaskRunStatusSchema,
+  missedCount: z.number().int().min(0).default(0),
+  notified: z.boolean().default(false),
+  compacted: CompactionStatusSchema.default('skipped'),
+  outputSummary: z.string().nullable().default(null),
+  errorMessage: z.string().nullable().default(null),
+  startedAt: timestamp,
+  finishedAt: z.string().nullable().default(null),
+});
+export type TaskRun = z.infer<typeof TaskRunSchema>;
+
+// Bots & Notifications (#18)
+export const BotSubagentStatusSchema = z.enum(['running', 'waiting', 'completed', 'stopped', 'failed']);
+export type BotSubagentStatus = z.infer<typeof BotSubagentStatusSchema>;
+export const NotificationKindSchema = z.enum(['info', 'change', 'needs_you', 'error']);
+export type NotificationKind = z.infer<typeof NotificationKindSchema>;
+
+export const BotSchema = z.object({
+  id,
+  name: z.string().min(1),
+  description: z.string().default(''),
+  hatColor: z.string().default('#d9622b'),
+  hatGlyph: z.string().default('bot'),
+  projectId: z.string().nullable().default(null),
+  agentProfileId: z.string().nullable().default(null),
+  defaultHarness: HarnessTypeSchema.default('antigravity'),
+  defaultModel: z.string().default('gemini-4-neon'),
+  contextTier: ContextTierSchema.default('full'),
+  instructions: z.string().default(''),
+  allowedTools: z.array(z.string()).default([]),
+  mainSessionId: id,
+  maxConcurrentSubagents: z.number().int().min(1).max(32).default(4),
+  pinned: z.boolean().default(false),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+export type Bot = z.infer<typeof BotSchema>;
+
+export const BotSubagentThreadSchema = z.object({
+  id,
+  botId: id,
+  sessionId: id,
+  title: z.string().min(1),
+  status: BotSubagentStatusSchema.default('running'),
+  allowedTools: z.array(z.string()).default([]),
+  summary: z.string().nullable().default(null),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+export type BotSubagentThread = z.infer<typeof BotSubagentThreadSchema>;
+
+export const NotificationSchema = z.object({
+  id,
+  userId: z.string().nullable().default(null),
+  botId: z.string().nullable().default(null),
+  taskId: z.string().nullable().default(null),
+  runId: z.string().nullable().default(null),
+  kind: NotificationKindSchema.default('info'),
+  title: z.string().min(1),
+  body: z.string().default(''),
+  actionType: BlockerActionTypeSchema.nullable().default(null),
+  readAt: z.string().nullable().default(null),
+  createdAt: timestamp,
+});
+export type Notification = z.infer<typeof NotificationSchema>;

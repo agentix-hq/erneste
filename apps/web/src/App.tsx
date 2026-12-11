@@ -21,6 +21,10 @@ import { AgentProfileModal } from './components/AgentProfileModal';
 import { RouterModal } from './components/RouterModal';
 import { CommandPalette } from './components/CommandPalette';
 import { OnboardingWizard } from './components/OnboardingWizard';
+import { ScheduledTasksView } from './components/ScheduledTasksView';
+import { BotWorkspace, type Bot } from './components/BotWorkspace';
+import { NotificationsView, type Notification as ErnesteNotification } from './components/NotificationsView';
+import { BotModal } from './components/BotModal';
 
 type Modal = 'settings' | 'agent' | 'edit-agent' | 'search' | null;
 type SessionDetail = {
@@ -58,6 +62,16 @@ export default function App() {
     () => localStorage.getItem('erneste:default-agent') || cachedDefaultAgent?.id || '',
   );
   const [showAgents, setShowAgents] = useState(false);
+  const [bots, setBots] = useState<Bot[]>([]);
+  const [activeBotId, setActiveBotId] = useState('');
+  const [showScheduledTasks, setShowScheduledTasks] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [notifications, setNotifications] = useState<ErnesteNotification[]>([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [browserNotificationsEnabled, setBrowserNotificationsEnabled] = useState(
+    () => localStorage.getItem('erneste:browser-notifications') === '1',
+  );
+  const [botModal, setBotModal] = useState<null | { bot?: Bot }>(null);
   const [sessionId, setSessionId] = useState('');
   const [draftSession, setDraftSession] = useState<Session | undefined>(() => {
     const savedAgentId =
@@ -112,18 +126,23 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const [profiles, history, instances, rts, dapi] = await Promise.all([
+      const [profiles, history, instances, rts, dapi, botsRes, notifRes] = await Promise.all([
         ernesteApi.agents.list(),
         ernesteApi.sessions.list(),
         ernesteApi.sandboxes.list(),
         ernesteApi.routers.list().catch(() => ({ routers: [] })),
         ernesteApi.directApi.list().catch(() => ({ providers: [] })),
+        fetch('/api/bots').then((r) => (r.ok ? r.json() : { bots: [] })).catch(() => ({ bots: [] })),
+        fetch('/api/notifications').then((r) => (r.ok ? r.json() : { notifications: [], unreadCount: 0 })).catch(() => ({ notifications: [], unreadCount: 0 })),
       ]);
       setAgents(profiles.agents);
       setSessions(history.sessions);
       setSandboxes(instances.sandboxes);
       setRouters(rts.routers as RouterConfig[]);
       setDirectProviders(dapi.providers as DirectApiProvider[]);
+      setBots((botsRes.bots ?? []) as Bot[]);
+      setNotifications((notifRes.notifications ?? []) as ErnesteNotification[]);
+      setUnreadNotifications(Number(notifRes.unreadCount ?? 0));
       const savedDefault = localStorage.getItem('erneste:default-agent');
       const defaultAgent =
         (savedDefault ? profiles.agents.find((a) => a.id === savedDefault) : undefined) ??
@@ -195,6 +214,33 @@ export default function App() {
     source.addEventListener('sandbox:status', () => void refresh());
     source.addEventListener('approval:created', loadSession);
     source.addEventListener('approval:resolved', loadSession);
+    source.addEventListener('notification:created', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as {
+          notification?: ErnesteNotification;
+          unreadCount?: number;
+        };
+        if (typeof data.unreadCount === 'number') setUnreadNotifications(data.unreadCount);
+        if (data.notification) {
+          setNotifications((prev) => [data.notification!, ...prev.filter((n) => n.id !== data.notification!.id)]);
+          setNotice(`${data.notification.title}${data.notification.body ? `: ${data.notification.body}` : ''}`);
+          if (
+            localStorage.getItem('erneste:browser-notifications') === '1' &&
+            typeof window !== 'undefined' &&
+            'Notification' in window &&
+            window.Notification.permission === 'granted'
+          ) {
+            new window.Notification(data.notification.title, { body: data.notification.body || undefined });
+          }
+        }
+      } catch {}
+    });
+    source.addEventListener('notification:unread_count', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as { unreadCount?: number };
+        if (typeof data.unreadCount === 'number') setUnreadNotifications(data.unreadCount);
+      } catch {}
+    });
     source.onerror = () => setOffline(true);
     return () => {
       source.close();
@@ -577,7 +623,31 @@ export default function App() {
     <div className="app">
       <Sidebar
         agents={agents}
+        bots={bots}
+        activeBotId={activeBotId}
         sessions={sessions}
+        unreadNotifications={unreadNotifications}
+        notificationsActive={showNotifications}
+        scheduledTasksActive={showScheduledTasks}
+        onBot={(id) => {
+          setActiveBotId(id);
+          setShowAgents(false);
+          setShowScheduledTasks(false);
+          setShowNotifications(false);
+        }}
+        onBotNew={() => setBotModal({})}
+        onNotifications={() => {
+          setShowNotifications(true);
+          setShowScheduledTasks(false);
+          setShowAgents(false);
+          setActiveBotId('');
+        }}
+        onScheduledTasks={() => {
+          setShowScheduledTasks(true);
+          setShowNotifications(false);
+          setShowAgents(false);
+          setActiveBotId('');
+        }}
         sessionStatuses={
           sessionId && Boolean(turn)
             ? { [sessionId]: 'streaming' }
@@ -692,6 +762,49 @@ export default function App() {
             )}
           </div>
         </main>
+      ) : showNotifications ? (
+        <main className="main overflow-y-auto">
+          <NotificationsView
+            notifications={notifications}
+            unreadCount={unreadNotifications}
+            browserNotificationsEnabled={browserNotificationsEnabled}
+            onToggleBrowserNotifications={() => {
+              const next = !browserNotificationsEnabled;
+              if (next && typeof window !== 'undefined' && 'Notification' in window && window.Notification.permission === 'default') {
+                void window.Notification.requestPermission();
+              }
+              setBrowserNotificationsEnabled(next);
+              if (next) localStorage.setItem('erneste:browser-notifications', '1');
+              else localStorage.removeItem('erneste:browser-notifications');
+            }}
+            onMarkRead={(id) => {
+              void fetch(`/api/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' })
+                .then(() => refresh())
+                .catch((err) => setNotice(String(err)));
+            }}
+            onMarkAllRead={() => {
+              void fetch('/api/notifications/read-all', { method: 'POST' })
+                .then(() => refresh())
+                .catch((err) => setNotice(String(err)));
+            }}
+            onSelectBot={(id) => {
+              setActiveBotId(id);
+              setShowNotifications(false);
+            }}
+          />
+        </main>
+      ) : showScheduledTasks ? (
+        <main className="main overflow-y-auto">
+          <ScheduledTasksView />
+        </main>
+      ) : activeBotId && bots.some((b) => b.id === activeBotId) ? (
+        <main className="main overflow-hidden">
+          <BotWorkspace
+            bot={bots.find((b) => b.id === activeBotId)!}
+            onEditBot={() => setBotModal({ bot: bots.find((b) => b.id === activeBotId) })}
+            onRefreshBots={() => void refresh()}
+          />
+        </main>
       ) : <ChatWorkspace
         key={sessionId || `draft-${draftSession?.agentProfileId ?? ''}`}
         agent={agent}
@@ -790,6 +903,21 @@ export default function App() {
           onClose={closeModal}
           onAgent={selectAgent}
           onSession={selectSession}
+        />
+      )}
+      {botModal && (
+        <BotModal
+          open={true}
+          bot={botModal.bot}
+          onClose={() => setBotModal(null)}
+          onSaved={(saved) => {
+            setBotModal(null);
+            setActiveBotId(saved.id);
+            setShowAgents(false);
+            setShowScheduledTasks(false);
+            setShowNotifications(false);
+            void refresh();
+          }}
         />
       )}
     </div>

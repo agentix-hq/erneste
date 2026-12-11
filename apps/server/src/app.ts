@@ -1,4 +1,7 @@
 import { voiceRoutes } from './voice';
+import { createScheduledTasksRoutes } from './routes/scheduled-tasks';
+import { createBotsRoutes } from './routes/bots';
+import { createNotificationsRoutes } from './routes/notifications';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -215,7 +218,6 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       }
       return c.json({ error: 'Unauthorized' }, 401);
     })
-
 
     // Cross-tab SSE event stream
     .get('/api/events', (c) =>
@@ -2762,6 +2764,11 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         return c.json({ error: 'invalid_grant', error_description: err instanceof Error ? err.message : String(err) }, 400);
       }
     });
+
+  // Mount Scheduled Tasks (#15), Bots & Notifications (#18) sub-routers after /api/* auth middleware
+  app.route('/api/scheduled-tasks', createScheduledTasksRoutes({ db, scheduler: runtime.scheduler, broadcast }));
+  app.route('/api/bots', createBotsRoutes({ db, broadcast, runTask: (taskId, opts) => runtime.scheduler.runTask(taskId, opts) }));
+  app.route('/api/notifications', createNotificationsRoutes({ db, broadcast }));
 
   // Serve built React/Vite Web UI when present (all-in-one Docker / production mode)
   const webDistDir = resolve(process.env.ERNESTE_WEB_DIST ?? resolve(import.meta.dir, '../../web/dist'));

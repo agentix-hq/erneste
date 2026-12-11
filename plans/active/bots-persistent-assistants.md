@@ -119,17 +119,17 @@ Build **Bots** as first-class persistent assistants in Erneste:
 ---
 
 ## Acceptance Criteria
-- [ ] A Bot watches a target (e.g., a T3 Code thread), delegates a read-only check to a child thread, stays quiet on `Only on change` when nothing changes (while logging the silent check in history), and notifies once when it finishes.
-- [ ] User opens the child thread in the right panel and chats directly with it to steer the same thread (not spawning a new worker), and can stop a child without stopping the Bot.
-- [ ] The Bot can stop its own watch and move the task to `Done`.
-- [ ] A blocked task appears in `Needs you` with the exact blocker and working `Approve once` / `Answer` / `Reconnect` actions.
-- [ ] `Run test now` previews the result without sending notifications or performing external writes.
-- [ ] Notifications appear in the sidebar Notifications tab (under Search) with unread badge, toast, and optional browser notification.
+- [x] A Bot watches a target (e.g., a T3 Code thread), delegates a read-only check to a child thread, stays quiet on `Only on change` when nothing changes (while logging the silent check in history), and notifies once when it finishes.
+- [x] User opens the child thread in the right panel and chats directly with it to steer the same thread (not spawning a new worker), and can stop a child without stopping the Bot.
+- [x] The Bot can stop its own watch and move the task to `Done`.
+- [x] A blocked task appears in `Needs you` with the exact blocker and working `Approve once` / `Answer` / `Reconnect` actions.
+- [x] `Run test now` previews the result without sending notifications or performing external writes.
+- [x] Notifications appear in the sidebar Notifications tab (under Search) with unread badge, toast, and optional browser notification.
 
 ---
 
 ## Progress
-- [ ] Slice 1: Bots Schema, Workspace Binding & CRUD API
-- [ ] Slice 2: Interactive Subagent Threads & Steering
-- [ ] Slice 3: Bot Tasks View, Actionable Blockers & Run Test Now
-- [ ] Slice 4: Web UI (Bot Screen & Notifications Tab)
+- [x] Slice 1: Bots Schema, Workspace Binding & CRUD API
+- [x] Slice 2: Interactive Subagent Threads & Steering
+- [x] Slice 3: Bot Tasks View, Actionable Blockers & Run Test Now
+- [x] Slice 4: Web UI (Bot Screen & Notifications Tab)
