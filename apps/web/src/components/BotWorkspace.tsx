@@ -15,6 +15,9 @@ import {
   X,
 } from 'lucide-react';
 import { HatIcon } from './HatIcon';
+import { MarkdownRenderer } from './MarkdownRenderer';
+import { ConfirmDialog } from './ui/confirm-dialog';
+import type { Project } from '../lib/api';
 import {
   TaskCard,
   type BlockerActionType,
@@ -70,6 +73,7 @@ interface SessionMessage {
 
 export interface BotWorkspaceProps {
   bot: Bot;
+  projects?: Project[];
   onEditBot: () => void;
   onRefreshBots: () => void;
 }
@@ -82,8 +86,10 @@ const SUBAGENT_STATUS_STYLES: Record<BotSubagentStatus, string> = {
   failed: 'bg-red-500/15 text-red-300 border-red-500/30',
 };
 
-export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProps) {
+export function BotWorkspace({ bot, projects = [], onEditBot, onRefreshBots }: BotWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<'session' | 'tasks'>('session');
+  const [deleteTaskTarget, setDeleteTaskTarget] = useState<ScheduledTask | null>(null);
+  const linkedProject = bot.projectId ? projects.find((p) => p.id === bot.projectId) : undefined;
 
   // Session tab state
   const [messages, setMessages] = useState<SessionMessage[]>([]);
@@ -209,7 +215,11 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProp
       if (res.ok) {
         await loadMainSession();
         await loadSubagents();
+      } else {
+        setComposerText(content);
       }
+    } catch {
+      setComposerText(content);
     } finally {
       setSendingMessage(false);
     }
@@ -354,9 +364,15 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProp
   }
 
   async function handleDeleteTask(task: ScheduledTask) {
-    const res = await fetch(`/api/scheduled-tasks/${encodeURIComponent(task.id)}`, {
+    setDeleteTaskTarget(task);
+  }
+
+  async function confirmDeleteTask() {
+    if (!deleteTaskTarget) return;
+    const res = await fetch(`/api/scheduled-tasks/${encodeURIComponent(deleteTaskTarget.id)}`, {
       method: 'DELETE',
     });
+    setDeleteTaskTarget(null);
     if (res.ok) await loadBotTasks();
   }
 
@@ -402,10 +418,14 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProp
           <HatIcon color={bot.hatColor} glyph={bot.hatGlyph} size={28} />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h1 className="truncate text-[15px] font-semibold">{bot.name}</h1>
+              <h1 className="truncate font-['Instrument_Serif',Georgia,serif] text-2xl font-normal leading-tight">{bot.name}</h1>
               {bot.projectId && (
-                <span className="rounded-full border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 text-[10px] text-[var(--muted)]">
-                  project: {bot.projectId}
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
+                  <span
+                    className="size-2 rounded-full"
+                    style={{ backgroundColor: linkedProject?.color || 'var(--accent)' }}
+                  />
+                  <span>{linkedProject?.name || bot.projectId}</span>
                 </span>
               )}
             </div>
@@ -525,10 +545,14 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProp
                           : 'border-[var(--border)] bg-[var(--card)] text-[var(--text)]'
                       }`}
                     >
-                      <div className="mb-1 text-[10px] uppercase tracking-wide text-[var(--muted)]">
+                      <div className="mb-1 text-[10.5px] font-medium uppercase tracking-wider text-[var(--muted)]">
                         {m.role === 'user' ? 'You' : bot.name}
                       </div>
-                      <div className="whitespace-pre-wrap">{m.content}</div>
+                      {m.role === 'assistant' ? (
+                        <MarkdownRenderer text={m.content} />
+                      ) : (
+                        <div className="whitespace-pre-wrap">{m.content}</div>
+                      )}
                     </div>
                   </div>
                 ))
@@ -570,20 +594,30 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProp
             {/* Main Session Composer */}
             <form
               onSubmit={(e) => void handleSendMainMessage(e)}
-              className="border-t border-[var(--border)] bg-[var(--side)]/40 p-3"
+              className="border-t border-[var(--border)] bg-[var(--side)]/50 p-3.5"
             >
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
+              <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-xl border border-[var(--border)] bg-[var(--card)] p-2 focus-within:border-[var(--accent-border)]">
+                <textarea
+                  rows={1}
                   value={composerText}
-                  onChange={(e) => setComposerText(e.target.value)}
+                  onChange={(e) => {
+                    setComposerText(e.target.value);
+                    e.currentTarget.style.height = 'auto';
+                    e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 160)}px`;
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void handleSendMainMessage(e);
+                    }
+                  }}
                   placeholder={`Message ${bot.name}…`}
-                  className="flex-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[13px] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
+                  className="max-h-40 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 text-[13.5px] text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={sendingMessage || !composerText.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3.5 py-2 text-[12px] font-medium text-white hover:brightness-110 disabled:opacity-50"
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
                 >
                   <Send size={13} />
                   Send
@@ -1022,6 +1056,16 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProp
           )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(deleteTaskTarget)}
+        title={`Delete task "${deleteTaskTarget?.title ?? ''}"?`}
+        description="This permanently removes the scheduled task and stops future runs."
+        confirmLabel="Delete task"
+        destructive
+        onCancel={() => setDeleteTaskTarget(null)}
+        onConfirm={() => void confirmDeleteTask()}
+      />
     </div>
   );
 }

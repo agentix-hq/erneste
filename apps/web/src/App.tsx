@@ -28,7 +28,7 @@ import {
 } from './components/Sidebar';
 import { HatIcon } from './components/HatIcon';
 import { applyTheme, saveThemes, selectTheme, selectedTheme, type AppTheme } from './lib/themes';
-import { Pin, Route } from 'lucide-react';
+import { AlertCircle, Menu, RefreshCw, X } from 'lucide-react';
 import { ChatWorkspace, type RoutingStatus } from './components/ChatWorkspace';
 import { SettingsModal } from './components/SettingsModal';
 import { AgentProfileModal } from './components/AgentProfileModal';
@@ -42,6 +42,9 @@ import { BotModal } from './components/BotModal';
 import { ProjectView } from './components/ProjectView';
 import { LibraryView } from './components/LibraryView';
 import { ProjectsModal } from './components/ProjectsModal';
+import { AgentsDirectoryView } from './components/AgentsDirectoryView';
+import { ConfirmDialog } from './components/ui/confirm-dialog';
+import { Button } from './components/ui/button';
 
 type Modal = 'settings' | 'agent' | 'edit-agent' | 'search' | null;
 type SessionDetail = {
@@ -140,6 +143,13 @@ export default function App() {
   const [modal, setModal] = useState<Modal>(null);
   const [notice, setNotice] = useState('');
   const [offline, setOffline] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<
+    | null
+    | { kind: 'agent'; id: string; name: string }
+    | { kind: 'router'; id: string; name: string }
+  >(null);
+  const [deletingTarget, setDeletingTarget] = useState(false);
   const [onboarding, setOnboarding] = useState<{
     checked: boolean;
     hasOwner: boolean;
@@ -725,10 +735,40 @@ export default function App() {
     void fetchFilteredSessions({});
   }
 
+  function clearSecondaryViews() {
+    setShowAgents(false);
+    setShowScheduledTasks(false);
+    setShowNotifications(false);
+    setActiveBotId('');
+  }
+
+  async function executeConfirmedDelete() {
+    if (!confirmDelete) return;
+    setDeletingTarget(true);
+    try {
+      if (confirmDelete.kind === 'agent') {
+        await ernesteApi.agents.delete(confirmDelete.id);
+        if (agentId === confirmDelete.id) {
+          setAgentId('');
+          selectSession('');
+        }
+      } else {
+        await ernesteApi.routers.delete(confirmDelete.id);
+      }
+      setConfirmDelete(null);
+      await refresh();
+    } catch (error) {
+      setNotice(String(error));
+    } finally {
+      setDeletingTarget(false);
+    }
+  }
+
   if (!onboarding.checked) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#141312] text-sm text-[#a8a29e]">
-        Checking sign-in…
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-[var(--bg)] text-sm text-[var(--muted)]">
+        <HatIcon size={32} />
+        <span>Loading workspace…</span>
       </div>
     );
   }
@@ -754,6 +794,8 @@ export default function App() {
     );
   }
 
+  const isSecondaryView = showAgents || showNotifications || showScheduledTasks || Boolean(activeBotId);
+
   return (
     <div className="app">
       <Sidebar
@@ -765,57 +807,56 @@ export default function App() {
         unreadNotifications={unreadNotifications}
         notificationsActive={showNotifications}
         scheduledTasksActive={showScheduledTasks}
+        mobileOpen={mobileSidebarOpen}
+        onMobileClose={() => setMobileSidebarOpen(false)}
         onBot={(id) => {
+          clearSecondaryViews();
+          setActiveView('chat');
           setActiveBotId(id);
-          setShowAgents(false);
-          setShowScheduledTasks(false);
-          setShowNotifications(false);
         }}
         onBotNew={() => setBotModal({})}
         onNotifications={() => {
+          clearSecondaryViews();
+          setActiveView('chat');
           setShowNotifications(true);
-          setShowScheduledTasks(false);
-          setShowAgents(false);
-          setActiveBotId('');
         }}
         onScheduledTasks={() => {
+          clearSecondaryViews();
+          setActiveView('chat');
           setShowScheduledTasks(true);
-          setShowNotifications(false);
-          setShowAgents(false);
-          setActiveBotId('');
         }}
         sessionStatuses={
           sessionId && Boolean(turn)
             ? { [sessionId]: 'streaming' }
             : undefined
         }
-        agentId={showAgents || activeView !== 'chat' || sessionId ? '' : (agent?.id ?? agentId)}
-        sessionId={showAgents || activeView !== 'chat' ? '' : sessionId}
-        activeView={showAgents ? 'chat' : activeView}
-        activeProjectId={activeProjectId}
+        agentId={isSecondaryView || activeView !== 'chat' || sessionId ? '' : (agent?.id ?? agentId)}
+        sessionId={isSecondaryView || activeView !== 'chat' ? '' : sessionId}
+        activeView={isSecondaryView ? 'chat' : activeView}
+        activeProjectId={isSecondaryView ? null : activeProjectId}
         filterPresets={sessionFilterPresets}
         activePresetId={activePresetId}
         activeFilterCriteria={activeFilterCriteria}
         onAgent={(id) => {
           const profile = agents.find((item) => item.id === id);
-          setShowAgents(false);
+          clearSecondaryViews();
           setActiveView('chat');
           selectAgent(id);
           if (profile) void createSession(profile);
         }}
         onProject={(id) => {
-          setShowAgents(false);
+          clearSecondaryViews();
           setActiveProjectId(id);
           setActiveView('project');
         }}
         onAllProjects={() => setProjectsModalOpen(true)}
         onLibrary={() => {
-          setShowAgents(false);
+          clearSecondaryViews();
           setLibraryFilter('all');
           setActiveView('library');
         }}
         onSession={(id) => {
-          setShowAgents(false);
+          clearSecondaryViews();
           setActiveView('chat');
           selectSession(id);
         }}
@@ -828,17 +869,19 @@ export default function App() {
         }}
         onFork={(id) => {
           void ernesteApi.sessions.fork(id).then(({ session: forked }) => {
+            clearSecondaryViews();
             setActiveView('chat');
             selectSession(forked.id);
             void refresh();
           }).catch((error) => setNotice(String(error)));
         }}
         onNew={() => {
-          setShowAgents(false);
+          clearSecondaryViews();
           setActiveView('chat');
           createSession();
         }}
         onMoreAgents={() => {
+          clearSecondaryViews();
           setActiveView('chat');
           setShowAgents(true);
         }}
@@ -850,11 +893,8 @@ export default function App() {
         }}
         onAgentDelete={(id) => {
           const profile = agents.find((item) => item.id === id);
-          if (!profile || !window.confirm(`Delete ${profile.name}?`)) return;
-          void ernesteApi.agents.delete(id).then(() => {
-            if (agentId === id) { setAgentId(''); selectSession(''); }
-            void refresh();
-          }).catch((error) => setNotice(String(error)));
+          if (!profile) return;
+          setConfirmDelete({ kind: 'agent', id: profile.id, name: profile.name });
         }}
         onSettings={() => setModal('settings')}
         onSearch={() => setModal('search')}
@@ -865,218 +905,267 @@ export default function App() {
         onToggleDefaultFilterPreset={handleToggleDefaultFilterPreset}
         onClearFilter={handleClearFilter}
       />
-      {showAgents ? (
-        <main className="agent-directory">
-          <header className="agent-directory-header"><h1>Agents</h1><button type="button" onClick={() => setModal('agent')}>+ New agent</button></header>
-          <div className="agent-directory-columns"><span>Name</span><span>Updated</span><span /></div>
-          {agents.map((profile) => (
-            <div className="agent-directory-row" key={profile.id}>
-              <button type="button" className="agent-directory-profile" onClick={() => { setShowAgents(false); selectAgent(profile.id); createSession(profile); }}>
-                <span className="agent-directory-icon">
-                  <HatIcon color={profile.hatColor} glyph={profile.hatGlyph} size={32} />
-                  {profile.pinned && <span className="agent-pin-badge" aria-label="Pinned"><Pin size={8} /></span>}
-                </span>
-                <span><strong>{profile.name}</strong>{profile.description && <small>{profile.description}</small>}</span>
-              </button>
-              <span className="agent-directory-date">{profile.updatedAt ? new Date(profile.updatedAt).toLocaleDateString() : '—'}</span>
-              <div className="agent-directory-actions">
-                <button type="button" onClick={() => { selectAgent(profile.id); setModal('edit-agent'); }}>Edit</button>
-                <button type="button" onClick={() => void ernesteApi.agents.update(profile.id, { pinned: !profile.pinned }).then(() => refresh()).catch((error) => setNotice(String(error)))}>{profile.pinned ? 'Unpin' : 'Pin'}</button>
-              </div>
-            </div>
-          ))}
-          {agents.length === 0 && <p className="agent-directory-empty">No agents yet.</p>}
-          <div className="mt-8">
-            <header className="agent-directory-header">
-              <h1>Routers</h1>
-              <button type="button" onClick={() => setRouterModal({})}>+ New router</button>
-            </header>
-            {routers.length === 0 ? (
-              <p className="agent-directory-empty">No routers configured yet.</p>
-            ) : (
-              routers.map((rt) => (
-                <div className="agent-directory-row" key={rt.id}>
-                  <button
-                    type="button"
-                    className="agent-directory-profile"
-                    onClick={() => {
-                      setShowAgents(false);
-                      createSession(undefined, false);
-                      setDraftSession((d) => (d ? { ...d, routerId: rt.id } : d));
-                    }}
-                  >
-                    <span className="agent-directory-icon flex items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)]">
-                      <Route size={18} className="text-[#ed9871]" />
-                    </span>
-                    <span>
-                      <strong>{rt.name}</strong>
-                      {rt.description && <small>{rt.description}</small>}
-                    </span>
-                  </button>
-                  <span className="agent-directory-date">
-                    {rt.engineType === 'jev' ? 'Decision Model' : rt.harness}
-                  </span>
-                  <div className="agent-directory-actions">
-                    <button type="button" onClick={() => setRouterModal({ router: rt })}>Edit</button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!window.confirm(`Delete router ${rt.name}?`)) return;
-                        void ernesteApi.routers.delete(rt.id).then(() => refresh()).catch((err) => setNotice(String(err)));
-                      }}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {/* Compact mobile navigation header */}
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border)] bg-[var(--side)] px-3 md:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileSidebarOpen(true)}
+            aria-label="Open sidebar"
+            className="inline-flex size-8 items-center justify-center rounded-lg text-[var(--muted)] hover:bg-[var(--card)] hover:text-[var(--text)]"
+          >
+            <Menu size={18} />
+          </button>
+          <div className="flex items-center gap-2">
+            <HatIcon size={22} />
+            <span className="font-['Instrument_Serif',Georgia,serif] text-xl leading-none">
+              Erneste
+            </span>
           </div>
-        </main>
-      ) : showNotifications ? (
-        <main className="main overflow-y-auto">
-          <NotificationsView
-            notifications={notifications}
-            unreadCount={unreadNotifications}
-            browserNotificationsEnabled={browserNotificationsEnabled}
-            onToggleBrowserNotifications={() => {
-              const next = !browserNotificationsEnabled;
-              if (next && typeof window !== 'undefined' && 'Notification' in window && window.Notification.permission === 'default') {
-                void window.Notification.requestPermission();
-              }
-              setBrowserNotificationsEnabled(next);
-              if (next) localStorage.setItem('erneste:browser-notifications', '1');
-              else localStorage.removeItem('erneste:browser-notifications');
+          <div className="w-8" />
+        </div>
+
+        {showAgents ? (
+          <AgentsDirectoryView
+            agents={agents}
+            routers={routers}
+            onStartAgentSession={(profile) => {
+              clearSecondaryViews();
+              setActiveView('chat');
+              selectAgent(profile.id);
+              createSession(profile);
             }}
-            onMarkRead={(id) => {
-              void fetch(`/api/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' })
+            onNewAgent={() => setModal('agent')}
+            onEditAgent={(profile) => {
+              selectAgent(profile.id);
+              setModal('edit-agent');
+            }}
+            onTogglePinAgent={(profile) => {
+              void ernesteApi.agents
+                .update(profile.id, { pinned: !profile.pinned })
                 .then(() => refresh())
-                .catch((err) => setNotice(String(err)));
+                .catch((error) => setNotice(String(error)));
             }}
-            onMarkAllRead={() => {
-              void fetch('/api/notifications/read-all', { method: 'POST' })
-                .then(() => refresh())
-                .catch((err) => setNotice(String(err)));
+            onDeleteAgent={(profile) =>
+              setConfirmDelete({ kind: 'agent', id: profile.id, name: profile.name })
+            }
+            onStartRouterSession={(rt) => {
+              clearSecondaryViews();
+              setActiveView('chat');
+              createSession(undefined, false);
+              setDraftSession((d) => (d ? { ...d, routerId: rt.id } : d));
             }}
-            onSelectBot={(id) => {
-              setActiveBotId(id);
-              setShowNotifications(false);
-            }}
+            onNewRouter={() => setRouterModal({})}
+            onEditRouter={(rt) => setRouterModal({ router: rt })}
+            onDeleteRouter={(rt) =>
+              setConfirmDelete({ kind: 'router', id: rt.id, name: rt.name })
+            }
           />
-        </main>
-      ) : showScheduledTasks ? (
-        <main className="main overflow-y-auto">
-          <ScheduledTasksView />
-        </main>
-      ) : activeBotId && bots.some((b) => b.id === activeBotId) ? (
-        <main className="main overflow-hidden">
-          <BotWorkspace
-            bot={bots.find((b) => b.id === activeBotId)!}
-            onEditBot={() => setBotModal({ bot: bots.find((b) => b.id === activeBotId) })}
-            onRefreshBots={() => void refresh()}
-          />
-        </main>
-      ) : activeView === 'project' && activeProject ? (
-        <main className="flex-1 overflow-hidden">
-          <ProjectView
-            project={activeProject}
+        ) : showNotifications ? (
+          <main className="main overflow-y-auto">
+            <NotificationsView
+              notifications={notifications}
+              unreadCount={unreadNotifications}
+              browserNotificationsEnabled={browserNotificationsEnabled}
+              onToggleBrowserNotifications={() => {
+                const next = !browserNotificationsEnabled;
+                if (
+                  next &&
+                  typeof window !== 'undefined' &&
+                  'Notification' in window &&
+                  window.Notification.permission === 'default'
+                ) {
+                  void window.Notification.requestPermission();
+                }
+                setBrowserNotificationsEnabled(next);
+                if (next) localStorage.setItem('erneste:browser-notifications', '1');
+                else localStorage.removeItem('erneste:browser-notifications');
+              }}
+              onMarkRead={(id) => {
+                void fetch(`/api/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' })
+                  .then(() => refresh())
+                  .catch((err) => setNotice(String(err)));
+              }}
+              onMarkAllRead={() => {
+                void fetch('/api/notifications/read-all', { method: 'POST' })
+                  .then(() => refresh())
+                  .catch((err) => setNotice(String(err)));
+              }}
+              onSelectBot={(id) => {
+                clearSecondaryViews();
+                setActiveView('chat');
+                setActiveBotId(id);
+              }}
+            />
+          </main>
+        ) : showScheduledTasks ? (
+          <main className="main overflow-y-auto">
+            <ScheduledTasksView bots={bots} agents={agents} />
+          </main>
+        ) : activeBotId && bots.some((b) => b.id === activeBotId) ? (
+          <main className="main overflow-hidden">
+            <BotWorkspace
+              bot={bots.find((b) => b.id === activeBotId)!}
+              projects={projects}
+              onEditBot={() => setBotModal({ bot: bots.find((b) => b.id === activeBotId) })}
+              onRefreshBots={() => void refresh()}
+            />
+          </main>
+        ) : activeView === 'project' && activeProject ? (
+          <main className="flex-1 overflow-hidden">
+            <ProjectView
+              project={activeProject}
+              projects={projects}
+              globalAgents={agents}
+              filterPresets={sessionFilterPresets}
+              onOpenSession={(id) => {
+                clearSecondaryViews();
+                setActiveView('chat');
+                selectSession(id);
+              }}
+              onNewSessionInProject={(projectId) => {
+                clearSecondaryViews();
+                setActiveView('chat');
+                createSession(undefined, false, projectId);
+              }}
+              onOpenProjectFiles={(projectId) => {
+                clearSecondaryViews();
+                setLibraryFilter(projectId);
+                setActiveView('library');
+              }}
+              onProjectUpdated={(updated) => {
+                setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+              }}
+              onProjectDeleted={(deletedId) => {
+                setProjects((prev) => prev.filter((p) => p.id !== deletedId));
+                setActiveProjectId(null);
+                setActiveView('chat');
+                void refresh();
+              }}
+              onPresetsChanged={() => void refreshFilterPresets()}
+              onError={setNotice}
+            />
+          </main>
+        ) : activeView === 'library' ? (
+          <main className="flex-1 overflow-hidden">
+            <LibraryView
+              projects={projects}
+              sessions={sessions}
+              initialProjectFilter={libraryFilter}
+              onError={setNotice}
+            />
+          </main>
+        ) : (
+          <ChatWorkspace
+            key={sessionId || `draft-${draftSession?.agentProfileId ?? ''}`}
+            agent={agent}
+            agents={agents}
             projects={projects}
-            globalAgents={agents}
-            filterPresets={sessionFilterPresets}
-            onOpenSession={(id) => {
-              setShowAgents(false);
-              setActiveView('chat');
-              selectSession(id);
-            }}
-            onNewSessionInProject={(projectId) => {
-              setShowAgents(false);
-              setActiveView('chat');
-              createSession(undefined, false, projectId);
-            }}
-            onOpenProjectFiles={(projectId) => {
-              setShowAgents(false);
-              setLibraryFilter(projectId);
-              setActiveView('library');
-            }}
-            onProjectUpdated={(updated) => {
-              setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-            }}
-            onProjectDeleted={(deletedId) => {
-              setProjects((prev) => prev.filter((p) => p.id !== deletedId));
-              setActiveProjectId(null);
-              setActiveView('chat');
-              void refresh();
-            }}
-            onPresetsChanged={() => void refreshFilterPresets()}
+            onSelectAgent={(profile) => createSession(profile)}
+            session={session}
+            routers={routers}
+            routingState={routingStates[sessionId]}
+            messages={messages}
+            approvals={currentDetail?.approvals ?? []}
+            sandboxes={sandboxes}
+            busy={Boolean(turn)}
+            onChange={(changes) => void changeSession(changes)}
+            onSend={send}
+            onRefresh={() => void loadSession()}
             onError={setNotice}
+            onRenameSession={(id, title) => {
+              void ernesteApi.sessions
+                .update(id, { title })
+                .then(() => {
+                  void refresh();
+                  if (selectedSession.current === id) void loadSession();
+                })
+                .catch((error) => setNotice(String(error)));
+            }}
+            onForkSession={(id) => {
+              void ernesteApi.sessions
+                .fork(id)
+                .then(({ session: forked }) => {
+                  selectSession(forked.id);
+                  void refresh();
+                })
+                .catch((error) => setNotice(String(error)));
+            }}
+            onDeleteSession={deleteSession}
+            onForkMessage={(messageId) => {
+              if (!sessionId) return;
+              void ernesteApi.sessions
+                .fork(sessionId, messageId)
+                .then(({ session: forked }) => {
+                  selectSession(forked.id);
+                  void refresh();
+                })
+                .catch((error) => setNotice(String(error)));
+            }}
           />
-        </main>
-      ) : activeView === 'library' ? (
-        <main className="flex-1 overflow-hidden">
-          <LibraryView
-            projects={projects}
-            sessions={sessions}
-            initialProjectFilter={libraryFilter}
-            onError={setNotice}
-          />
-        </main>
-      ) : <ChatWorkspace
-        key={sessionId || `draft-${draftSession?.agentProfileId ?? ''}`}
-        agent={agent}
-        agents={agents}
-        onSelectAgent={(profile) => createSession(profile)}
-        session={session}
-        routers={routers}
-        routingState={routingStates[sessionId]}
-        messages={messages}
-        approvals={currentDetail?.approvals ?? []}
-        sandboxes={sandboxes}
-        busy={Boolean(turn)}
-        onChange={(changes) => void changeSession(changes)}
-        onSend={send}
-        onRefresh={() => void loadSession()}
-        onError={setNotice}
-        onRenameSession={(id, title) => {
-          void ernesteApi.sessions.update(id, { title }).then(() => {
-            void refresh();
-            if (selectedSession.current === id) void loadSession();
-          }).catch((error) => setNotice(String(error)));
-        }}
-        onForkSession={(id) => {
-          void ernesteApi.sessions.fork(id).then(({ session: forked }) => {
-            selectSession(forked.id);
-            void refresh();
-          }).catch((error) => setNotice(String(error)));
-        }}
-        onDeleteSession={deleteSession}
-        onForkMessage={(messageId) => {
-          if (!sessionId) return;
-          void ernesteApi.sessions.fork(sessionId, messageId).then(({ session: forked }) => {
-            selectSession(forked.id);
-            void refresh();
-          }).catch((error) => setNotice(String(error)));
-        }}
-      />}
+        )}
+      </div>
+
       {(notice || offline) && (
-        <div className="globalnotice" role="status">
-          {notice || 'Workspace disconnected. Reconnecting…'}
-          {notice && (
-            <button aria-label="Dismiss notice" onClick={() => setNotice('')}>
-              ×
-            </button>
-          )}
+        <div
+          className="globalnotice"
+          role={offline ? 'alert' : 'status'}
+          aria-live={offline ? 'assertive' : 'polite'}
+        >
+          <AlertCircle
+            size={15}
+            className={`shrink-0 ${offline ? 'text-amber-400' : 'text-[var(--accent)]'}`}
+          />
+          <span className="min-w-0 flex-1 break-words text-[12.5px] leading-snug">
+            {notice || 'Workspace disconnected. Reconnecting…'}
+          </span>
           {offline && (
-            <button
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
               onClick={() => {
                 void refresh();
                 void loadSession();
               }}
             >
+              <RefreshCw size={12} />
               Retry
+            </Button>
+          )}
+          {notice && (
+            <button
+              type="button"
+              aria-label="Dismiss notice"
+              onClick={() => setNotice('')}
+              className="rounded-md p-1 text-[var(--muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
+            >
+              <X size={14} />
             </button>
           )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmDelete)}
+        title={
+          confirmDelete?.kind === 'router'
+            ? `Delete router "${confirmDelete.name}"?`
+            : `Delete agent "${confirmDelete?.name}"?`
+        }
+        description={
+          confirmDelete?.kind === 'router'
+            ? 'This permanently removes this router and its presets.'
+            : 'This permanently deletes the agent profile. Existing sessions remain viewable.'
+        }
+        confirmLabel={confirmDelete?.kind === 'router' ? 'Delete router' : 'Delete agent'}
+        destructive
+        busy={deletingTarget}
+        onCancel={() => setConfirmDelete(null)}
+        onConfirm={() => void executeConfirmedDelete()}
+      />
+
       {routerModal && (
         <RouterModal
           router={routerModal.router}
@@ -1117,14 +1206,37 @@ export default function App() {
         <CommandPalette
           onClose={closeModal}
           onAgent={(id) => {
-            setShowAgents(false);
+            const profile = agents.find((item) => item.id === id);
+            clearSecondaryViews();
             setActiveView('chat');
             selectAgent(id);
+            if (profile) createSession(profile);
           }}
           onSession={(id) => {
-            setShowAgents(false);
+            clearSecondaryViews();
             setActiveView('chat');
             selectSession(id);
+          }}
+          onNewSession={() => {
+            clearSecondaryViews();
+            setActiveView('chat');
+            createSession();
+          }}
+          onSettings={() => setModal('settings')}
+          onLibrary={() => {
+            clearSecondaryViews();
+            setLibraryFilter('all');
+            setActiveView('library');
+          }}
+          onScheduledTasks={() => {
+            clearSecondaryViews();
+            setActiveView('chat');
+            setShowScheduledTasks(true);
+          }}
+          onNotifications={() => {
+            clearSecondaryViews();
+            setActiveView('chat');
+            setShowNotifications(true);
           }}
         />
       )}
@@ -1134,13 +1246,13 @@ export default function App() {
           projects={projects}
           onClose={() => setProjectsModalOpen(false)}
           onSelectProject={(id) => {
-            setShowAgents(false);
+            clearSecondaryViews();
             setActiveProjectId(id);
             setActiveView('project');
           }}
           onProjectCreated={(created) => {
             setProjects((prev) => [created, ...prev]);
-            setShowAgents(false);
+            clearSecondaryViews();
             setActiveProjectId(created.id);
             setActiveView('project');
             setProjectsModalOpen(false);
@@ -1155,13 +1267,13 @@ export default function App() {
         <BotModal
           open={true}
           bot={botModal.bot}
+          projects={projects}
           onClose={() => setBotModal(null)}
           onSaved={(saved) => {
             setBotModal(null);
+            clearSecondaryViews();
+            setActiveView('chat');
             setActiveBotId(saved.id);
-            setShowAgents(false);
-            setShowScheduledTasks(false);
-            setShowNotifications(false);
             void refresh();
           }}
         />

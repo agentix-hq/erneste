@@ -1,7 +1,10 @@
 import { applyTheme, selectedTheme } from '../lib/themes';
 import { useEffect, useState } from 'react';
 import {
+  Bell,
   Bot,
+  CalendarClock,
+  FolderOpen,
   MessageSquare,
   Moon,
   Plus,
@@ -18,6 +21,7 @@ import {
   CommandEmpty,
   CommandGroup,
   CommandSeparator,
+  CommandShortcut,
 } from './ui/command';
 
 type SearchState = {
@@ -26,44 +30,24 @@ type SearchState = {
   failed?: boolean;
 };
 
-function openSettings() {
-  document
-    .querySelector<HTMLButtonElement>('[aria-label="Open settings"]')
-    ?.click();
-}
-
-const quickActions = [
-  {
-    label: 'New Session',
-    Icon: Plus,
-    run: () =>
-      document
-        .querySelector<HTMLButtonElement>('[aria-label="New session"]')
-        ?.click(),
-  },
-  { label: 'Open Settings', Icon: Settings, run: openSettings },
-  {
-    label: 'Toggle Theme',
-    Icon: Moon,
-    run: () => {
-      const root = document.documentElement;
-      const theme = root.dataset.theme === 'light' ? 'Dark' : 'Light';
-      const themeId = selectedTheme();
-      localStorage.setItem('theme', theme);
-      applyTheme(theme, themeId);
-      void ernesteApi.theme.save({ scheme: theme, themeId }).catch(() => {});
-    },
-  },
-];
-
 export function CommandPalette({
   onClose,
   onAgent,
   onSession,
+  onNewSession,
+  onSettings,
+  onLibrary,
+  onScheduledTasks,
+  onNotifications,
 }: {
   onClose: () => void;
   onAgent: (id: string) => void;
   onSession: (id: string) => void;
+  onNewSession?: () => void;
+  onSettings?: () => void;
+  onLibrary?: () => void;
+  onScheduledTasks?: () => void;
+  onNotifications?: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState<SearchState>();
@@ -92,6 +76,50 @@ export function CommandPalette({
       controller.abort();
     };
   }, [normalizedQuery]);
+
+  const openSettings = () => {
+    if (onSettings) {
+      onSettings();
+      return;
+    }
+    document
+      .querySelector<HTMLButtonElement>('[aria-label="Open settings"]')
+      ?.click();
+  };
+
+  const quickActions = [
+    {
+      label: 'New Session',
+      Icon: Plus,
+      shortcut: 'N',
+      run: () => {
+        if (onNewSession) onNewSession();
+        else document.querySelector<HTMLButtonElement>('[aria-label="New session"]')?.click();
+      },
+    },
+    ...(onLibrary
+      ? [{ label: 'Open Library', Icon: FolderOpen, run: onLibrary }]
+      : []),
+    ...(onScheduledTasks
+      ? [{ label: 'Open Scheduled Tasks', Icon: CalendarClock, run: onScheduledTasks }]
+      : []),
+    ...(onNotifications
+      ? [{ label: 'Open Notifications', Icon: Bell, run: onNotifications }]
+      : []),
+    { label: 'Open Settings', Icon: Settings, run: openSettings },
+    {
+      label: 'Toggle Light / Dark Mode',
+      Icon: Moon,
+      run: () => {
+        const root = document.documentElement;
+        const theme = root.dataset.resolvedTheme === 'light' || root.dataset.theme === 'light' ? 'Dark' : 'Light';
+        const themeId = selectedTheme();
+        localStorage.setItem('theme', theme);
+        applyTheme(theme, themeId);
+        void ernesteApi.theme.save({ scheme: theme, themeId }).catch(() => {});
+      },
+    },
+  ];
 
   const currentSearch = search?.query === normalizedQuery ? search : undefined;
   const results = currentSearch?.results;
@@ -138,7 +166,7 @@ export function CommandPalette({
       <Command label="Workspace search" shouldFilter={false}>
         <CommandInput
           autoFocus
-          placeholder="Search sessions, agents, and tools…"
+          placeholder="Search sessions, agents, tools, or jump to a view…"
           value={query}
           onValueChange={setQuery}
         />
@@ -148,7 +176,7 @@ export function CommandPalette({
               ? 'Searching…'
               : currentSearch.failed
                 ? 'Search unavailable.'
-                : 'No results.'}
+                : 'No matching results.'}
           </CommandEmpty>
           {groups.map(({ label, Icon, rows, select }) =>
             rows?.length ? (
@@ -163,7 +191,7 @@ export function CommandPalette({
                     }}
                   >
                     <Icon aria-hidden="true" />
-                    <span>{row.label}</span>
+                    <span className="truncate">{row.label}</span>
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -172,7 +200,7 @@ export function CommandPalette({
           {hasGroups && actions.length > 0 && <CommandSeparator />}
           {actions.length > 0 && (
             <CommandGroup heading="Quick Actions">
-              {actions.map(({ label, Icon, run }) => (
+              {actions.map(({ label, Icon, run, shortcut }) => (
                 <CommandItem
                   key={label}
                   value={label}
@@ -183,6 +211,7 @@ export function CommandPalette({
                 >
                   <Icon aria-hidden="true" />
                   <span>{label}</span>
+                  {shortcut && <CommandShortcut>{shortcut}</CommandShortcut>}
                 </CommandItem>
               ))}
             </CommandGroup>

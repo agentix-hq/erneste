@@ -3,7 +3,8 @@ import { TestPipelinesSettings } from './TestPipelinesSettings';
 import { SkillsSettings } from './SkillsSettings';
 import { Mic, FlaskConical, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff } from 'lucide-react';
+import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff, X } from 'lucide-react';
+import { ConfirmDialog, PromptDialog } from './ui/confirm-dialog';
 import { isModelFavorite, isModelHidden, sortModelsForHarness, useModelPrefs } from '../lib/model-prefs';
 import {
   ernesteApi,
@@ -173,6 +174,8 @@ export function SettingsModal({
   const [accountName, setAccountName] = useState('');
   const [savedAccountName, setSavedAccountName] = useState('');
   const [accountImage, setAccountImage] = useState<string | null>(null);
+  const [renameAccountOpen, setRenameAccountOpen] = useState(false);
+  const [deleteAccountOpen, setDeleteAccountOpen] = useState(false);
   const [tokens, setTokens] = useState<Item[]>([]),
     [mcps, setMcps] = useState<Item[]>([]),
     [plugins, setPlugins] = useState<Item[]>([]),
@@ -551,7 +554,7 @@ export function SettingsModal({
               <label key={field.name} className="m-0! block text-xs">
                 <span className="flex items-center gap-1">
                   <span>{field.name}</span>
-                  {field.required && <span className="text-[#ed9871]">*</span>}
+                  {field.required && <span className="text-[var(--accent)]">*</span>}
                   {field.secret && (
                     <span className="text-[10px] text-[var(--muted-foreground)]">(secret)</span>
                   )}
@@ -628,23 +631,69 @@ export function SettingsModal({
             overflow: 'hidden',
           }}
         >
-          <style>{`.settingsnav [role=tab][data-state=active] { background:var(--card); }`}</style>
           <Tabs
             value={activeTab}
             onValueChange={setActiveTab}
             style={{ display: 'flex', width: '100%', minWidth: 0, height: '100%' }}
           >
             <div className="settingsnav">
-              <DialogTitle>Settings</DialogTitle>
+              <div className="flex items-center justify-between pr-1">
+                <DialogTitle>Settings</DialogTitle>
+                <DialogClose
+                  aria-label="Close settings"
+                  className="inline-flex size-7 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--card)] hover:text-[var(--text)] md:hidden"
+                >
+                  <X size={16} />
+                </DialogClose>
+              </div>
               <TabsList aria-label="Settings sections">
-                {([
-                  ['Account', UserRound], ['Appearance', Palette], ['Voice', Mic], ['Sessions', MessageSquare],
-                  ['Routers', Route], ['Direct API', Cpu],
-                  ['Harnesses', Boxes], ['Tools', Wrench], ['Skills', Sparkles], ['Connectors', Cable], ['Developer', FlaskConical], ['More', Ellipsis],
-                ] as const).map(([label, Icon]) => (
-                  <TabsTrigger key={label} value={label} className="settings-tab">
-                    <Icon size={16} aria-hidden="true" />{label}
-                  </TabsTrigger>
+                {(
+                  [
+                    {
+                      heading: 'General',
+                      items: [
+                        ['Account', UserRound],
+                        ['Appearance', Palette],
+                        ['Sessions', MessageSquare],
+                        ['Voice', Mic],
+                      ],
+                    },
+                    {
+                      heading: 'Intelligence',
+                      items: [
+                        ['Harnesses', Boxes],
+                        ['Routers', Route],
+                        ['Direct API', Cpu],
+                        ['Skills', Sparkles],
+                      ],
+                    },
+                    {
+                      heading: 'Extensions',
+                      items: [
+                        ['Tools', Wrench],
+                        ['Connectors', Cable],
+                      ],
+                    },
+                    {
+                      heading: 'System',
+                      items: [
+                        ['Developer', FlaskConical],
+                        ['More', Ellipsis],
+                      ],
+                    },
+                  ] as const
+                ).map((group, idx) => (
+                  <div key={group.heading} className={idx > 0 ? 'contents md:mt-3 md:block' : 'contents md:block'}>
+                    <div className="hidden px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)] md:block">
+                      {group.heading}
+                    </div>
+                    {group.items.map(([label, Icon]) => (
+                      <TabsTrigger key={label} value={label} className="settings-tab">
+                        <Icon size={15} aria-hidden="true" />
+                        <span>{label}</span>
+                      </TabsTrigger>
+                    ))}
+                  </div>
                 ))}
               </TabsList>
               <DialogClose className="settingsclose" aria-label="Close settings">
@@ -652,9 +701,15 @@ export function SettingsModal({
               </DialogClose>
             </div>
             <div
-              className="settingscontent scrollmodal"
+              className="settingscontent scrollmodal relative"
               style={{ minWidth: 0, height: '100%', overflowY: 'auto' }}
             >
+              <DialogClose
+                aria-label="Close settings"
+                className="absolute right-4 top-4 hidden size-8 items-center justify-center rounded-lg text-[var(--muted)] transition-colors hover:bg-[var(--card)] hover:text-[var(--text)] md:inline-flex"
+              >
+                <X size={16} />
+              </DialogClose>
               <TabsContent value="Account" className="space-y-2">
                 <h3>Profile</h3>
                 <div className="account-profile">
@@ -704,24 +759,51 @@ export function SettingsModal({
                       <span>Remove avatar</span><span aria-hidden="true">›</span>
                     </button>
                   )}
-                  <button type="button" onClick={() => {
-                    const name = window.prompt('Enter a new display name', savedAccountName)?.trim();
-                    if (name && name !== savedAccountName) void runAccountAction(() => ernesteApi.auth.updateUser(name));
-                  }}><span>Edit name</span><span aria-hidden="true">›</span></button>
+                  <button type="button" onClick={() => setRenameAccountOpen(true)}>
+                    <span>Edit name</span><span aria-hidden="true">›</span>
+                  </button>
                   <button type="button" onClick={() => void runAccountAction(async () => {
                     await ernesteApi.auth.signOut();
                     onClose();
                     window.location.reload();
                   })}><span>Sign out</span><span aria-hidden="true">›</span></button>
-                  <button type="button" className="account-delete" onClick={() => {
-                    if (!window.confirm('Delete your account? You will need to create a new account to sign in.')) return;
+                  <button type="button" className="account-delete" onClick={() => setDeleteAccountOpen(true)}>
+                    <span>Delete account</span><span aria-hidden="true">›</span>
+                  </button>
+                </div>
+                <PromptDialog
+                  open={renameAccountOpen}
+                  nested
+                  title="Edit display name"
+                  label="Display name"
+                  initialValue={savedAccountName}
+                  placeholder="Enter display name"
+                  submitLabel="Save"
+                  onCancel={() => setRenameAccountOpen(false)}
+                  onSubmit={(nextName) => {
+                    setRenameAccountOpen(false);
+                    if (nextName !== savedAccountName) {
+                      void runAccountAction(() => ernesteApi.auth.updateUser(nextName));
+                    }
+                  }}
+                />
+                <ConfirmDialog
+                  open={deleteAccountOpen}
+                  nested
+                  title="Delete your account?"
+                  description="You will be signed out immediately and will need to create a new owner account to sign back in."
+                  confirmLabel="Delete account"
+                  destructive
+                  onCancel={() => setDeleteAccountOpen(false)}
+                  onConfirm={() => {
+                    setDeleteAccountOpen(false);
                     void runAccountAction(async () => {
                       await ernesteApi.auth.deleteUser();
                       onClose();
                       window.location.reload();
                     });
-                  }}><span>Delete account</span><span aria-hidden="true">›</span></button>
-                </div>
+                  }}
+                />
                 <div className="mt-6 mb-2 flex items-center justify-between gap-2">
                   <h3 className="!m-0">External Tokens</h3>
                   <button

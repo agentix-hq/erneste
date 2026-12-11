@@ -24,15 +24,18 @@ function CodeBlock({
   }
 
   return (
-    <div data-code-block className="my-2 overflow-hidden rounded-lg border border-[var(--border)] bg-[#141413]">
-      <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-xs text-[var(--muted-foreground)]">
-        <span className="font-mono">{language || 'text'}</span>
-        <div className="flex items-center gap-1.5">
+    <div
+      data-code-block
+      className="my-3 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--code-bg)]"
+    >
+      <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--side)] px-3.5 py-1.5 text-[11.5px] text-[var(--muted)]">
+        <span className="font-mono font-medium">{language || 'text'}</span>
+        <div className="flex items-center gap-1">
           {isMarkdown && (
             <button
               type="button"
               onClick={() => setView((v) => (v === 'rendered' ? 'source' : 'rendered'))}
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-white/5 hover:text-[var(--text)]"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
               title={view === 'rendered' ? 'View raw markdown' : 'View rendered markdown'}
             >
               {view === 'rendered' ? <Code size={12} /> : <Eye size={12} />}
@@ -42,20 +45,20 @@ function CodeBlock({
           <button
             type="button"
             onClick={copy}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-white/5 hover:text-[var(--text)]"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
             title="Copy code"
           >
-            {copied ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+            {copied ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
             <span>{copied ? 'Copied' : 'Copy'}</span>
           </button>
         </div>
       </div>
       {isMarkdown && view === 'rendered' ? (
-        <div className="bg-[var(--bg)]/40 p-3">
+        <div className="bg-[var(--bg)] p-3.5">
           <MarkdownRenderer text={code} depth={depth + 1} />
         </div>
       ) : (
-        <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-[var(--text)]">
+        <pre className="overflow-x-auto p-3.5 font-mono text-[12.5px] leading-relaxed text-[var(--text)]">
           <code>{code}</code>
         </pre>
       )}
@@ -65,42 +68,50 @@ function CodeBlock({
 
 export function MarkdownRenderer({ text, depth = 0 }: { text: string; depth?: number }) {
   return (
-    <div className="markdown-body space-y-2.5 leading-7 text-[var(--text)]">
+    <div className="markdown-body space-y-2.5 text-[14px] leading-[1.7] text-[var(--text)]">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          h1: ({ children }) => <h1 className="mt-4 text-xl font-semibold tracking-tight">{children}</h1>,
+          h1: ({ children }) => <h1 className="mt-5 text-xl font-semibold tracking-tight">{children}</h1>,
           h2: ({ children }) => <h2 className="mt-4 text-lg font-semibold tracking-tight">{children}</h2>,
-          h3: ({ children }) => <h3 className="mt-3 text-base font-semibold">{children}</h3>,
+          h3: ({ children }) => <h3 className="mt-3.5 text-base font-semibold">{children}</h3>,
           h4: ({ children }) => <h4 className="mt-3 text-sm font-semibold">{children}</h4>,
-          p: ({ children }) => <p className="leading-7">{children}</p>,
+          p: ({ children }) => <p className="leading-[1.7]">{children}</p>,
           a: ({ href, children }) => (
             <a
               href={href}
               target="_blank"
               rel="noreferrer"
-              className="text-[var(--accent)] underline decoration-[var(--accent)]/50 underline-offset-2 hover:decoration-[var(--accent)]"
+              className="text-[var(--accent-text)] underline decoration-[var(--accent)]/45 underline-offset-2 transition-colors hover:decoration-[var(--accent)]"
             >
               {children}
             </a>
           ),
           ul: ({ children }) => <ul className="list-disc space-y-1 pl-5">{children}</ul>,
           ol: ({ children }) => <ol className="list-decimal space-y-1 pl-5">{children}</ol>,
-          li: ({ children }) => <li className="leading-7">{children}</li>,
+          li: ({ children }) => <li className="leading-[1.65]">{children}</li>,
           blockquote: ({ children }) => (
-            <blockquote className="border-l-2 border-[var(--border)] pl-3 italic text-[var(--muted-foreground)]">
+            <blockquote className="border-l-2 border-[var(--accent-border)] pl-3.5 italic text-[var(--muted)]">
               {children}
             </blockquote>
           ),
-          hr: () => <hr className="my-3 border-[var(--border)]" />,
+          hr: () => <hr className="my-4 border-[var(--border)]" />,
           table: ({ children }) => (
-            <div className="my-2 overflow-x-auto rounded-lg border border-[var(--border)]">
-              <table className="w-full border-collapse text-left text-sm">{children}</table>
+            <div className="my-3 overflow-x-auto rounded-lg border border-[var(--border)]">
+              <table className="w-full border-collapse text-left text-[13px]">{children}</table>
             </div>
           ),
-          thead: ({ children }) => <thead className="bg-[var(--card)] text-xs uppercase tracking-wide text-[var(--muted-foreground)]">{children}</thead>,
-          th: ({ children }) => <th className="border-b border-[var(--border)] px-3 py-2 font-medium">{children}</th>,
-          td: ({ children }) => <td className="border-b border-[var(--border)]/60 px-3 py-2 align-top">{children}</td>,
+          thead: ({ children }) => (
+            <thead className="bg-[var(--side)] text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+              {children}
+            </thead>
+          ),
+          th: ({ children }) => (
+            <th className="border-b border-[var(--border)] px-3 py-2 font-medium">{children}</th>
+          ),
+          td: ({ children }) => (
+            <td className="border-b border-[var(--border)]/60 px-3 py-2 align-top">{children}</td>
+          ),
           pre: ({ children }) => <div data-code-block>{children}</div>,
           code: ({ className, children, ...props }) => {
             const match = /language-([^\s]+)/.exec(className || '');
@@ -111,7 +122,7 @@ export function MarkdownRenderer({ text, depth = 0 }: { text: string; depth?: nu
             }
             return (
               <code
-                className="rounded bg-[var(--card)] px-1.5 py-0.5 font-mono text-[0.85em] text-[var(--text)]"
+                className="rounded-md border border-[var(--border)] bg-[var(--code-bg)] px-1.5 py-0.5 font-mono text-[0.86em] text-[var(--text)]"
                 {...props}
               >
                 {children as ReactNode}

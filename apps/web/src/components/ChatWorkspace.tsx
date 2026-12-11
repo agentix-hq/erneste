@@ -2,8 +2,8 @@ import { Mic, Square } from 'lucide-react';
 import { useDictation, voiceRequest, type VoiceStatus } from '../lib/voice';
 import { AssistantSpeech } from './AssistantSpeech';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Loader2, Paperclip, Route, Zap } from 'lucide-react';
-import { ernesteApi, type Agent, type Approval, type Message, type RouterConfig, type RouterPresetConfig, type RunUsageRecord, type Sandbox, type Session, type SessionUsageResponse, type Skill } from '../lib/api';
+import { ArrowDown, ArrowUp, Brain, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Loader2, Paperclip, Route, Zap } from 'lucide-react';
+import { ernesteApi, type Agent, type Approval, type Message, type Project, type RouterConfig, type RouterPresetConfig, type RunUsageRecord, type Sandbox, type Session, type SessionUsageResponse, type Skill } from '../lib/api';
 import {
   UnifiedCommandPopover,
   DEFAULT_SLASH_COMMANDS,
@@ -339,7 +339,7 @@ function WorkProcessBlock({
       </button>
       <div className="work-process-collapse" data-open={expanded ? 'true' : 'false'}>
         <div>
-          <div className="mt-1 space-y-0.5 pb-1 text-sm">
+          <div className="ml-1.5 mt-1.5 space-y-0.5 border-l border-[var(--border)] pb-1 pl-3 text-[13px]">
             {(() => {
               const hasInterleavedThoughts = calls.some(
                 (c) => typeof c === 'object' && c !== null && (c as Record<string, unknown>).kind === 'thought',
@@ -423,6 +423,7 @@ function WaitingMarker({ sending, startingSandbox }: { sending: boolean; startin
 export function ChatWorkspace({
   agent,
   agents = [],
+  projects = [],
   onSelectAgent,
   session,
   messages,
@@ -442,6 +443,7 @@ export function ChatWorkspace({
 }: {
   agent?: Agent;
   agents?: Agent[];
+  projects?: Project[];
   onSelectAgent?: (agent: Agent) => void;
   session?: Session & { presetId?: string | null };
   messages: Message[];
@@ -467,12 +469,35 @@ export function ChatWorkspace({
   const [compactNotice, setCompactNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [attachments, setAttachments] = useState<Array<{ id: string; name: string }>>([]);
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [sessionUsage, setSessionUsage] = useState<SessionUsageResponse | null>(null);
+
+  function copyMessage(id: string, content: string) {
+    void navigator.clipboard
+      .writeText(content)
+      .then(() => {
+        setCopiedId(id);
+        window.setTimeout(() => {
+          setCopiedId((current) => (current === id ? null : current));
+        }, 1500);
+      })
+      .catch((error) => onError(String(error)));
+  }
+
+  function scrollToBottom(smooth = true) {
+    const viewport = bottom.current?.closest('[data-radix-scroll-area-viewport]');
+    if (!viewport) return;
+    viewport.scrollTo({
+      top: viewport.scrollHeight,
+      behavior: smooth ? 'smooth' : 'auto',
+    });
+  }
   useEffect(() => {
     if (!session?.id) {
       setSessionUsage(null);
@@ -633,13 +658,27 @@ export function ChatWorkspace({
     const viewport = bottom.current?.closest(
       '[data-radix-scroll-area-viewport]',
     );
-    if (
-      viewport &&
-      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 120
-    ) {
+    if (!viewport) return;
+    const distance = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+    if (distance < 120) {
       viewport.scrollTop = viewport.scrollHeight;
+      setShowScrollBottom(false);
     }
   }, [messages, approvals]);
+
+  useEffect(() => {
+    const viewport = bottom.current?.closest(
+      '[data-radix-scroll-area-viewport]',
+    );
+    if (!viewport) return;
+    const onScroll = () => {
+      const distance = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+      setShowScrollBottom(distance > 180);
+    };
+    viewport.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    return () => viewport.removeEventListener('scroll', onScroll);
+  }, [session?.id, messages.length > 0]);
   useEffect(() => {
     const profileId = session?.agentProfileId;
     if (!profileId) {
@@ -738,10 +777,17 @@ export function ChatWorkspace({
         value,
         invokedSkillIds.length > 0 ? { invokedSkillIds } : undefined,
       );
+    } catch (err) {
+      setText(value);
+      setCursorPos(value.length);
+      onError(err instanceof Error ? err.message : String(err));
     } finally {
       setSending(false);
     }
   }
+  const activeProject = session?.projectId
+    ? projects.find((p) => p.id === session.projectId)
+    : undefined;
   const activeSandbox = sandboxes.find((s) => s.harness === session?.harness);
   const startingSandbox = Boolean(activeSandbox && activeSandbox.status !== 'running');
   const isNewChat = Boolean(session && messages.length === 0 && approvals.length === 0);
@@ -944,32 +990,55 @@ export function ChatWorkspace({
     </div>
   );
   return (
-    <main className="flex min-h-0 flex-1 flex-col">
-      {!isNewChat && <header className="flex min-w-0 items-center gap-2 border-b border-[var(--border)] px-6 py-4 text-sm">
-        <div className="flex min-w-0 flex-1 items-center">
-          <span className="shrink-0">{agent?.name || 'Erneste'}</span>
-          <span className="shrink-0 text-[#77746d]">/</span>
-          <strong className="min-w-0 truncate" title={session?.title || 'Select a session'}>{session?.title || 'Select a session'}</strong>
-        </div>
-        {sessionUsage && (() => {
-          const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = sessionUsage.totals;
-          const totalCache = cacheReadTokens + cacheWriteTokens;
-          if (inputTokens <= 0 && outputTokens <= 0 && totalCache <= 0) return null;
-          return (
-            <span
-              className="hidden shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5 text-[11px] text-[var(--muted-foreground)] sm:inline-flex"
-              title={`Per-run token usage (separate from account quota): ${inputTokens.toLocaleString()} in, ${outputTokens.toLocaleString()} out${totalCache > 0 ? `, ${totalCache.toLocaleString()} cache` : ''}`}
+    <main className="relative flex min-h-0 flex-1 flex-col bg-[var(--bg)]">
+      {!isNewChat && (
+        <header className="flex h-14 shrink-0 min-w-0 items-center gap-2.5 border-b border-[var(--border)] px-5 text-[13px] sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <HatIcon size={20} color={agent?.hatColor} glyph={agent?.hatGlyph} />
+            <span className="shrink-0 text-[var(--muted)]">{agent?.name || 'Erneste'}</span>
+            <span className="shrink-0 text-[var(--border-strong)]">/</span>
+            <strong
+              className="min-w-0 truncate font-medium text-[var(--text)]"
+              title={session?.title || 'Select a session'}
             >
-              {inputTokens > 0 && <span>In {formatTokenCount(inputTokens)}</span>}
-              {outputTokens > 0 && <span>Out {formatTokenCount(outputTokens)}</span>}
-              {totalCache > 0 && <span>Cache {formatTokenCount(totalCache)}</span>}
-            </span>
-          );
-        })()}
-        {session && (
-          <SessionActions session={session} header onRename={onRenameSession} onFork={onForkSession} onDelete={onDeleteSession} />
-        )}
-      </header>}
+              {session?.title || 'Select a session'}
+            </strong>
+            {activeProject && (
+              <span className="hidden shrink-0 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 text-[11px] text-[var(--muted)] md:inline-flex">
+                <span
+                  className="size-2 rounded-full"
+                  style={{ backgroundColor: activeProject.color || 'var(--accent)' }}
+                />
+                <span className="max-w-[120px] truncate">{activeProject.name}</span>
+              </span>
+            )}
+          </div>
+          {sessionUsage && (() => {
+            const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = sessionUsage.totals;
+            const totalCache = cacheReadTokens + cacheWriteTokens;
+            if (inputTokens <= 0 && outputTokens <= 0 && totalCache <= 0) return null;
+            return (
+              <span
+                className="hidden shrink-0 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 font-mono text-[11px] text-[var(--muted)] sm:inline-flex"
+                title={`Per-run token usage (separate from account quota): ${inputTokens.toLocaleString()} in, ${outputTokens.toLocaleString()} out${totalCache > 0 ? `, ${totalCache.toLocaleString()} cache` : ''}`}
+              >
+                {inputTokens > 0 && <span>In {formatTokenCount(inputTokens)}</span>}
+                {outputTokens > 0 && <span>Out {formatTokenCount(outputTokens)}</span>}
+                {totalCache > 0 && <span>Cache {formatTokenCount(totalCache)}</span>}
+              </span>
+            );
+          })()}
+          {session && (
+            <SessionActions
+              session={session}
+              header
+              onRename={onRenameSession}
+              onFork={onForkSession}
+              onDelete={onDeleteSession}
+            />
+          )}
+        </header>
+      )}
       {isNewChat ? (
         <section className="new-chat-view">
           <div className="new-chat-content">
@@ -979,21 +1048,30 @@ export function ChatWorkspace({
               const enabledRouters = routerList.filter((r) => r.enabled);
               const totalChoices = agents.length + enabledRouters.length;
               return (
-                <>
+                <div className="mb-6 flex flex-col items-center">
+                  {activeProject && (
+                    <span className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5 text-[11.5px] text-[var(--muted)]">
+                      <span
+                        className="size-2 rounded-full"
+                        style={{ backgroundColor: activeProject.color || 'var(--accent)' }}
+                      />
+                      <span>{activeProject.name}</span>
+                    </span>
+                  )}
                   <Popover open={agentPickerOpen} onOpenChange={setAgentPickerOpen}>
                     <PopoverTrigger asChild>
                       <button
                         type="button"
-                        className="new-chat-agent group relative mx-auto cursor-pointer rounded-lg px-2 py-1 transition-colors hover:bg-[var(--card)]"
+                        className="new-chat-agent group cursor-pointer rounded-xl border border-transparent px-3.5 py-1.5 transition-colors hover:border-[var(--border)] hover:bg-[var(--card)]"
                         title="Switch agent or router"
                       >
                         {activeRouter ? (
-                          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--card)] text-[var(--accent)]">
-                            <Route size={20} />
+                          <span className="flex size-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--accent-soft)] text-[var(--accent)]">
+                            <Route size={18} />
                           </span>
                         ) : (
                           <HatIcon
-                            size={32}
+                            size={34}
                             color={agent?.hatColor}
                             glyph={agent?.hatGlyph}
                           />
@@ -1001,11 +1079,8 @@ export function ChatWorkspace({
                         <h1>{activeRouter ? activeRouter.name : (agent?.name || 'Erneste')}</h1>
                         {totalChoices > 1 && (
                           <ChevronDown
-                            size={18}
-                            className={
-                              'pointer-events-none absolute -right-5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)] transition-opacity group-hover:text-[var(--text)] ' +
-                              (agentPickerOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')
-                            }
+                            size={16}
+                            className="text-[var(--muted)] transition-colors group-hover:text-[var(--text)]"
                           />
                         )}
                       </button>
@@ -1019,7 +1094,7 @@ export function ChatWorkspace({
                         >
                           {enabledRouters.length > 0 && (
                             <>
-                              <div className="px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground)]">
+                              <div className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
                                 Routers
                               </div>
                               {enabledRouters.map((rt) => {
@@ -1033,17 +1108,17 @@ export function ChatWorkspace({
                                       setAgentPickerOpen(false);
                                     }}
                                     className={
-                                      'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-[var(--card)] ' +
-                                      (active ? 'bg-[var(--card)] text-[var(--text)]' : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
+                                      'flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors hover:bg-[var(--card)] ' +
+                                      (active ? 'bg-[var(--card)] text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]')
                                     }
                                   >
-                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[var(--card)] text-[var(--accent)]">
+                                    <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent)]">
                                       <Route size={13} />
                                     </span>
                                     <div className="min-w-0 flex-1">
                                       <div className="truncate font-medium text-[var(--text)]">{rt.name}</div>
                                       {rt.description && (
-                                        <div className="truncate text-xs text-[var(--muted-foreground)]">{rt.description}</div>
+                                        <div className="truncate text-[11.5px] text-[var(--muted)]">{rt.description}</div>
                                       )}
                                     </div>
                                     {active && <Check size={14} className="shrink-0 text-[var(--accent)]" />}
@@ -1054,7 +1129,7 @@ export function ChatWorkspace({
                           )}
                           {agents.length > 0 && (
                             <>
-                              <div className="px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground)]">
+                              <div className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--muted)]">
                                 Agents
                               </div>
                               {agents.map((item) => {
@@ -1068,15 +1143,15 @@ export function ChatWorkspace({
                                       setAgentPickerOpen(false);
                                     }}
                                     className={
-                                      'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-[var(--card)] ' +
-                                      (active ? 'bg-[var(--card)] text-[var(--text)]' : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
+                                      'flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors hover:bg-[var(--card)] ' +
+                                      (active ? 'bg-[var(--card)] text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]')
                                     }
                                   >
-                                    <HatIcon size={20} color={item.hatColor} glyph={item.hatGlyph} />
+                                    <HatIcon size={22} color={item.hatColor} glyph={item.hatGlyph} />
                                     <div className="min-w-0 flex-1">
                                       <div className="truncate font-medium text-[var(--text)]">{item.name}</div>
                                       {item.description && (
-                                        <div className="truncate text-xs text-[var(--muted-foreground)]">{item.description}</div>
+                                        <div className="truncate text-[11.5px] text-[var(--muted)]">{item.description}</div>
                                       )}
                                     </div>
                                     {active && <Check size={14} className="shrink-0 text-[var(--accent)]" />}
@@ -1094,122 +1169,175 @@ export function ChatWorkspace({
                       {activeRouter ? activeRouter.description : agent?.description}
                     </p>
                   )}
-                </>
+                </div>
               );
             })()}
             {composer}
+            <p className="mt-3 text-center text-[11.5px] text-[var(--muted)]">
+              <span className="font-mono">/</span> commands · <span className="font-mono">$</span> skills · <span className="font-mono">⌘K</span> search
+            </p>
           </div>
         </section>
-      ) : <>
-      <ScrollArea className="min-h-0 flex-1 overflow-hidden">
-        <div className="mx-auto flex w-full max-w-[760px] flex-col gap-3 px-6 py-6">
-          {messages.map((m, index) =>
-            m.role === 'user' ? (
-              <div key={m.id} className="group ml-auto flex max-w-[70%] flex-col items-end">
-                <div className="w-full whitespace-pre-wrap break-words rounded-2xl border border-[var(--border)] bg-[var(--card)] px-4 py-3">
-                  {m.content}
-                </div>
-                <div className="message-actions justify-end opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
-                  <time dateTime={m.createdAt}>{new Date(m.createdAt).toLocaleString()}</time>
-                  <button type="button" aria-label="Copy message" title="Copy message" onClick={() => void navigator.clipboard.writeText(m.content).catch((error) => onError(String(error)))}><Copy size={15} /></button>
-                  <button type="button" aria-label="Fork at this message" title="Fork at this message" disabled={busy} onClick={() => onForkMessage(m.id)}><GitFork size={15} /></button>
-                </div>
-              </div>
-            ) : m.role === 'system' ? (
-              <div
-                key={m.id}
-                className="my-2 flex items-center gap-3 text-xs text-[var(--muted-foreground)]"
-              >
-                <div className="h-px flex-1 bg-[var(--border)]" />
-                <span className="whitespace-pre-wrap rounded-full border border-[var(--border)] bg-[var(--card)] px-3 py-1 text-center">
-                  {m.content}
-                </span>
-                <div className="h-px flex-1 bg-[var(--border)]" />
-              </div>
-            ) : (
-              <div key={m.id} className="group">
-                {index === messages.length - 1 && routingState?.phase === 'routing' ? (
-                  <RoutingMarker routing={routingState} />
-                ) : (
-                  <div className="mb-2 flex items-center gap-2 text-sm font-medium text-[var(--text)]">
-                    <HatIcon size={22} color={agent?.hatColor} glyph={agent?.hatGlyph} />
-                    <span>{agent?.name || 'Erneste'}</span>
-                  </div>
-                )}
-                {(m.thinkingText || m.toolCallsJson) && (() => {
-                  const prev = index > 0 ? messages[index - 1] : null;
-                  const diffSecs =
-                    prev?.role === 'user' && prev.createdAt && m.createdAt
-                      ? Math.round((new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime()) / 1000)
-                      : null;
-                  const isWorking = (sending || busy) && index === messages.length - 1 && !m.content.trim();
-                  return (
-                    <WorkProcessBlock
-                      thinkingText={m.thinkingText}
-                      toolCallsJson={m.toolCallsJson}
-                      working={isWorking}
-                      initialDurationSeconds={diffSecs && diffSecs > 0 ? diffSecs : null}
-                    />
-                  );
-                })()}
-                {(sending || busy) &&
-                index === messages.length - 1 &&
-                routingState?.phase !== 'routing' &&
-                !m.content.trim() &&
-                !m.toolCallsJson &&
-                !m.thinkingText ? (
-                  <WaitingMarker sending={sending} startingSandbox={startingSandbox} />
-                ) : (
-                  <AssistantSpeech text={m.content} complete={!((busy || sending) && index === messages.length - 1)} />
-                )}
-                <div
-                  className={
-                    'message-actions transition-opacity duration-150 ' +
-                    (busy && index === messages.length - 1
-                      ? 'pointer-events-none opacity-0'
-                      : index === lastAssistantIndex
-                        ? 'opacity-100'
-                        : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')
-                  }
-                >
-                  <button type="button" aria-label="Copy output" title="Copy output" onClick={() => void navigator.clipboard.writeText(m.content).catch((error) => onError(String(error)))}><Copy size={15} /></button>
-                  <button type="button" aria-label="Fork at this message" title="Fork at this message" disabled={busy} onClick={() => onForkMessage(m.id)}><GitFork size={15} /></button>
-                  <time dateTime={m.createdAt}>{new Date(m.createdAt).toLocaleString()}</time>
-                  {(() => {
-                    const run = usageByMessageId.get(m.id);
-                    const badge = run ? formatRunUsageBadge(run) : null;
-                    if (!badge) return null;
-                    return (
-                      <span
-                        className="ml-1 text-[11px] text-[var(--muted-foreground)]"
-                        title={`Per-run token usage (${run?.model || 'model'})`}
+      ) : (
+        <>
+          <ScrollArea className="min-h-0 flex-1 overflow-hidden">
+            <div className="mx-auto flex w-full max-w-[760px] flex-col gap-5 px-5 py-7 sm:px-6">
+              {messages.map((m, index) =>
+                m.role === 'user' ? (
+                  <div key={m.id} className="group ml-auto flex max-w-[82%] flex-col items-end sm:max-w-[72%]">
+                    <div className="w-full whitespace-pre-wrap break-words rounded-2xl rounded-br-md border border-[var(--border)] bg-[var(--card)] px-4 py-3 text-[14px] leading-relaxed text-[var(--text)]">
+                      {m.content}
+                    </div>
+                    <div className="message-actions justify-end opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+                      <time dateTime={m.createdAt}>{new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
+                      <button
+                        type="button"
+                        aria-label={copiedId === m.id ? 'Copied' : 'Copy message'}
+                        title={copiedId === m.id ? 'Copied' : 'Copy message'}
+                        onClick={() => copyMessage(m.id, m.content)}
                       >
-                        · {badge}
-                      </span>
-                    );
-                  })()}
-                </div>
-              </div>
-            ),
+                        {copiedId === m.id ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} />}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Fork at this message"
+                        title="Fork at this message"
+                        disabled={busy}
+                        onClick={() => onForkMessage(m.id)}
+                      >
+                        <GitFork size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ) : m.role === 'system' ? (
+                  <div
+                    key={m.id}
+                    className="my-1 flex items-center gap-3 text-xs text-[var(--muted)]"
+                  >
+                    <div className="h-px flex-1 bg-[var(--border)]" />
+                    <span className="whitespace-pre-wrap rounded-full border border-[var(--border)] bg-[var(--card)] px-3 py-1 text-center text-[11.5px]">
+                      {m.content}
+                    </span>
+                    <div className="h-px flex-1 bg-[var(--border)]" />
+                  </div>
+                ) : (
+                  <div key={m.id} className="group">
+                    {index === messages.length - 1 && routingState?.phase === 'routing' ? (
+                      <RoutingMarker routing={routingState} />
+                    ) : (
+                      <div className="mb-2 flex items-center gap-2 text-[13px] font-medium text-[var(--text)]">
+                        <HatIcon size={21} color={agent?.hatColor} glyph={agent?.hatGlyph} />
+                        <span>{agent?.name || 'Erneste'}</span>
+                      </div>
+                    )}
+                    {(m.thinkingText || m.toolCallsJson) && (() => {
+                      const prev = index > 0 ? messages[index - 1] : null;
+                      const diffSecs =
+                        prev?.role === 'user' && prev.createdAt && m.createdAt
+                          ? Math.round((new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime()) / 1000)
+                          : null;
+                      const isWorking = (sending || busy) && index === messages.length - 1 && !m.content.trim();
+                      return (
+                        <WorkProcessBlock
+                          thinkingText={m.thinkingText}
+                          toolCallsJson={m.toolCallsJson}
+                          working={isWorking}
+                          initialDurationSeconds={diffSecs && diffSecs > 0 ? diffSecs : null}
+                        />
+                      );
+                    })()}
+                    {(sending || busy) &&
+                    index === messages.length - 1 &&
+                    routingState?.phase !== 'routing' &&
+                    !m.content.trim() &&
+                    !m.toolCallsJson &&
+                    !m.thinkingText ? (
+                      <WaitingMarker sending={sending} startingSandbox={startingSandbox} />
+                    ) : (
+                      <AssistantSpeech
+                        text={m.content}
+                        complete={!((busy || sending) && index === messages.length - 1)}
+                      />
+                    )}
+                    <div
+                      className={
+                        'message-actions transition-opacity duration-150 ' +
+                        (busy && index === messages.length - 1
+                          ? 'pointer-events-none opacity-0'
+                          : index === lastAssistantIndex
+                            ? 'opacity-100'
+                            : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')
+                      }
+                    >
+                      <button
+                        type="button"
+                        aria-label={copiedId === m.id ? 'Copied' : 'Copy output'}
+                        title={copiedId === m.id ? 'Copied' : 'Copy output'}
+                        onClick={() => copyMessage(m.id, m.content)}
+                      >
+                        {copiedId === m.id ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} />}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Fork at this message"
+                        title="Fork at this message"
+                        disabled={busy}
+                        onClick={() => onForkMessage(m.id)}
+                      >
+                        <GitFork size={14} />
+                      </button>
+                      <time dateTime={m.createdAt}>
+                        {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </time>
+                      {(() => {
+                        const run = usageByMessageId.get(m.id);
+                        const badge = run ? formatRunUsageBadge(run) : null;
+                        if (!badge) return null;
+                        return (
+                          <span
+                            className="ml-1 font-mono text-[11px] text-[var(--muted)]"
+                            title={`Per-run token usage (${run?.model || 'model'})`}
+                          >
+                            · {badge}
+                          </span>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                ),
+              )}
+              {(sending || busy) &&
+                routingState?.phase !== 'routing' &&
+                messages[messages.length - 1]?.role === 'user' && (
+                  <WaitingMarker sending={sending} startingSandbox={startingSandbox} />
+                )}
+              {approvals.map((a) => (
+                <ApprovalCard
+                  key={a.id}
+                  approval={a}
+                  onChange={onRefresh}
+                  onError={onError}
+                />
+              ))}
+              <div ref={bottom} />
+            </div>
+          </ScrollArea>
+          {showScrollBottom && (
+            <div className="pointer-events-none relative mx-auto w-full max-w-[760px]">
+              <button
+                type="button"
+                aria-label="Scroll to latest message"
+                title="Scroll to bottom"
+                onClick={() => scrollToBottom(true)}
+                className="pointer-events-auto absolute -top-11 left-1/2 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--muted)] shadow-md transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+              >
+                <ArrowDown size={15} />
+              </button>
+            </div>
           )}
-          {(sending || busy) &&
-            routingState?.phase !== 'routing' &&
-            messages[messages.length - 1]?.role === 'user' && (
-              <WaitingMarker sending={sending} startingSandbox={startingSandbox} />
-            )}
-          {approvals.map((a) => (
-            <ApprovalCard
-              key={a.id}
-              approval={a}
-              onChange={onRefresh}
-              onError={onError}
-            />
-          ))}
-          <div ref={bottom} />
-        </div>
-      </ScrollArea>
-      {composer && <div className="composer-bottom">{composer}</div>}
-      </>}
+          {composer && <div className="composer-bottom">{composer}</div>}
+        </>
+      )}
     </main>
   );
 }

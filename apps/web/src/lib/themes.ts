@@ -143,9 +143,16 @@ export function applyTheme(scheme: string, themeId: string, themes = storedTheme
   const mode = scheme.toLowerCase();
   root.dataset.theme = mode;
   variables.forEach((variable) => root.style.removeProperty(variable));
+  const resolved =
+    mode === 'system'
+      ? window.matchMedia('(prefers-color-scheme: light)').matches
+        ? 'light'
+        : 'dark'
+      : mode;
+  root.dataset.resolvedTheme = resolved;
+  root.style.colorScheme = resolved === 'light' ? 'light' : 'dark';
   const theme = [...builtInThemes, ...themes].find((item) => item.id === themeId);
   if (!theme) return;
-  const resolved = mode === 'system' ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : mode;
   const colors = theme.variants?.[resolved as 'light' | 'dark'] ?? theme.colors;
   const mapping: Record<(typeof variables)[number], string | undefined> = {
     '--bg': colors.canvas ?? colors['editor.background'],
@@ -156,6 +163,10 @@ export function applyTheme(scheme: string, themeId: string, themes = storedTheme
     '--muted': colors.textMuted ?? colors['descriptionForeground'],
     '--accent': colors.accent ?? colors['focusBorder'] ?? colors['button.background'],
   };
-  for (const [variable, color] of Object.entries(mapping)) if (typeof color === 'string' && CSS.supports('color', color)) root.style.setProperty(variable, color);
+  for (const [variable, color] of Object.entries(mapping)) {
+    if (typeof color === 'string' && CSS.supports('color', color)) {
+      root.style.setProperty(variable, color);
+    }
+  }
 }
 export function selectTheme(id: string) { localStorage.setItem(selectedKey, id); applyTheme(localStorage.getItem('theme') || 'Dark', id); }

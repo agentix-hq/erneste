@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import {
   ernesteApi,
   type Agent,
@@ -108,7 +109,9 @@ export function RouterModal({
         <DialogContent aria-describedby={undefined} className="modal scrollmodal dialogcontent nested-dialog">
           <div className="modalhead">
             <DialogTitle>{router ? 'Edit Router' : 'Add Router'}</DialogTitle>
-            <DialogClose aria-label="Close" disabled={busy}>×</DialogClose>
+            <DialogClose aria-label="Close" disabled={busy}>
+              <X size={16} />
+            </DialogClose>
           </div>
           <form
             onSubmit={(e) => {

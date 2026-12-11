@@ -27,7 +27,7 @@ export const DialogClose = React.forwardRef<
   <Primitive.Close
     ref={ref}
     className={cn(
-      'rounded focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]',
+      'rounded-md focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]',
       className,
     )}
     {...props}
@@ -41,7 +41,7 @@ export const DialogTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <Primitive.Title
     ref={ref}
-    className={cn('font-semibold', className)}
+    className={cn('text-[15px] font-semibold tracking-tight text-[var(--text)]', className)}
     {...props}
   />
 ));
@@ -53,7 +53,7 @@ export const DialogDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <Primitive.Description
     ref={ref}
-    className={cn('text-[var(--muted)]', className)}
+    className={cn('text-xs leading-relaxed text-[var(--muted)]', className)}
     {...props}
   />
 ));
@@ -65,7 +65,7 @@ export const DialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <Primitive.Overlay
     ref={ref}
-    className={cn('fixed inset-0 z-50 bg-black/60', className)}
+    className={cn('fixed inset-0 z-50 bg-black/55 backdrop-blur-[4px]', className)}
     {...props}
   />
 ));
@@ -77,7 +77,10 @@ export const DialogContent = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <Primitive.Content
     ref={ref}
-    className={cn('dialogcontent text-[var(--text)]', className)}
+    className={cn(
+      'dialogcontent w-[min(92vw,520px)] rounded-xl border border-[var(--border)] bg-[var(--side)] p-5 text-[var(--text)] shadow-2xl focus:outline-none',
+      className,
+    )}
     {...props}
   />
 ));
