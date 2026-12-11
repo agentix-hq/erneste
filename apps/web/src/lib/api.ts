@@ -96,6 +96,30 @@ export interface Sandbox {
   models: Array<string | { id: string; name?: string }>;
 }
 
+export type ProviderLoginHarness = 'fx' | 'pi' | 'opencode';
+export type ProviderLoginAuthKind = 'oauth_native' | 'api_key';
+export type ProviderLoginStatus = 'connected' | 'disconnected' | 'expired' | 'error';
+
+export interface ProviderLoginItem {
+  id: string;
+  harness: ProviderLoginHarness;
+  provider: string;
+  label: string;
+  authKind: ProviderLoginAuthKind;
+  hasSecret: boolean;
+  status: ProviderLoginStatus;
+  lastCheckedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProviderLoginDependent {
+  id: string;
+  name: string;
+  kind: 'agent' | 'bot';
+  harness: string;
+}
+
 export const rpc = hc<AppType>('', { init: { credentials: 'include' } });
 
 type JsonResponse = Pick<Response, 'ok' | 'status' | 'text' | 'json' | 'headers' | 'url'>;
@@ -355,6 +379,75 @@ export const ernesteApi = {
       readSuccess(rpc.api.sandboxes.antigravity['usage-settings'].$patch({ json: { pollIntervalMinutes } })),
     addFxProvider: (json: { name: string; baseUrl: string; apiKey?: string }) =>
       readSuccess(rpc.api.sandboxes.fx.providers.$post({ json })),
+  },
+  providerLogins: {
+    list: (harness: ProviderLoginHarness) =>
+      readJson<{ logins: ProviderLoginItem[] }>(
+        fetch(`/api/harnesses/${encodeURIComponent(harness)}/provider-logins`, {
+          credentials: 'include',
+        }),
+      ),
+    create: (
+      harness: ProviderLoginHarness,
+      json: {
+        provider: string;
+        label: string;
+        authKind: ProviderLoginAuthKind;
+        secret?: string;
+      },
+    ) =>
+      readJson<{
+        login: ProviderLoginItem;
+        authFlow?: { started: boolean; message: string; url?: string };
+      }>(
+        fetch(`/api/harnesses/${encodeURIComponent(harness)}/provider-logins`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(json),
+        }),
+      ),
+    update: (
+      harness: ProviderLoginHarness,
+      id: string,
+      json: {
+        provider?: string;
+        label?: string;
+        secret?: string;
+        reconnect?: boolean;
+      },
+    ) =>
+      readJson<{
+        login: ProviderLoginItem;
+        authFlow?: { started: boolean; message: string; url?: string };
+      }>(
+        fetch(
+          `/api/harnesses/${encodeURIComponent(harness)}/provider-logins/${encodeURIComponent(id)}`,
+          {
+            method: 'PATCH',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(json),
+          },
+        ),
+      ),
+    dependents: (harness: ProviderLoginHarness, id: string) =>
+      readJson<{ dependents: ProviderLoginDependent[] }>(
+        fetch(
+          `/api/harnesses/${encodeURIComponent(harness)}/provider-logins/${encodeURIComponent(id)}/dependents`,
+          { credentials: 'include' },
+        ),
+      ),
+    remove: (harness: ProviderLoginHarness, id: string, force = false) =>
+      readJson<{ ok: true; id: string }>(
+        fetch(
+          `/api/harnesses/${encodeURIComponent(harness)}/provider-logins/${encodeURIComponent(id)}${force ? '?force=true' : ''}`,
+          {
+            method: 'DELETE',
+            credentials: 'include',
+          },
+        ),
+      ),
   },
   directApi: {
     list: () => readSuccess(rpc.api['direct-api'].$get()),

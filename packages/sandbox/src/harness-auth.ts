@@ -46,6 +46,40 @@ export interface HarnessAuthInfo {
   };
 }
 
+export type ProviderLoginHarness = "fx" | "pi" | "opencode";
+export type ProviderLoginAuthKind = "oauth_native" | "api_key";
+export type ProviderLoginStatus = "connected" | "disconnected" | "expired" | "error";
+
+export interface ProviderLoginFlowResult {
+  status: ProviderLoginStatus;
+  started: boolean;
+  message: string;
+  url?: string;
+}
+
+export const PROVIDER_LOGIN_HARNESSES: readonly ProviderLoginHarness[] = [
+  "fx",
+  "pi",
+  "opencode",
+];
+
+function extractLoginUrl(output: string): string | undefined {
+  const match = output.match(/https?:\/\/[^\s"'<>]+/);
+  if (!match) return undefined;
+  return match[0].replace(/[.,;)]+$/, "");
+}
+
+function sanitizeSecret(text: string, secret?: string): string {
+  if (!secret) return text;
+  return text.split(secret).join("[REDACTED]");
+}
+
+function isDockerUnavailableError(text: string): boolean {
+  return /cannot connect to the docker daemon|no such container|is not running|docker: command not found|ENOENT/i.test(
+    text,
+  );
+}
+
 export class HarnessAuth {
   private agyUsageCache = new Map<string, { fetchedAt: number; limits?: HarnessAuthInfo["usageLimits"] }>();
   private agyPollIntervalMs = new Map<string, number>();
@@ -442,5 +476,282 @@ export class HarnessAuth {
       ]);
     }
     return { exitCode: 0, stdout: "", stderr: "" };
+  }
+
+  async checkProviderLoginStatus(
+    harness: ProviderLoginHarness,
+    opts: {
+      provider: string;
+      authKind: ProviderLoginAuthKind;
+      hasSecret: boolean;
+      connectionId?: string;
+    },
+  ): Promise<{ status: ProviderLoginStatus; message: string }> {
+    const id = opts.connectionId ?? harness;
+    const container = `erneste-${id}`;
+
+    if (opts.authKind === "api_key") {
+      if (!opts.hasSecret) {
+        return {
+          status: "disconnected",
+          message: `No API key configured for ${harness} (${opts.provider})`,
+        };
+      }
+      return {
+        status: "connected",
+        message: `API key configured for ${harness} (${opts.provider})`,
+      };
+    }
+
+    if (harness === "fx") {
+      return {
+        status: "disconnected",
+        message: "fx uses API key authentication and does not support native OAuth login",
+      };
+    }
+
+    if (harness === "opencode") {
+      try {
+        const res = await this.runner.run([
+          "docker",
+          "exec",
+          container,
+          "sh",
+          "-c",
+          "(opencode auth status 2>&1 || true); test -s /home/agent/.local/share/opencode/auth.json && echo 'OPENCODE_CREDS_PRESENT'",
+        ]);
+        const output = (res.stdout || res.stderr || "").trim();
+        if (res.exitCode !== 0 && !output) {
+          return {
+            status: "error",
+            message: `Failed to check OpenCode auth status (exit ${res.exitCode})`,
+          };
+        }
+        if (/expired|revoked|invalid_grant|token.*expired/i.test(output)) {
+          return {
+            status: "expired",
+            message:
+              output.replace(/OPENCODE_CREDS_PRESENT/g, "").trim() ||
+              `OpenCode OAuth session expired (${opts.provider})`,
+          };
+        }
+        if (
+          (/logged in|authenticated|OPENCODE_CREDS_PRESENT/i.test(output) &&
+            !/not logged in|unauthenticated/i.test(output)) ||
+          output.includes("OPENCODE_CREDS_PRESENT")
+        ) {
+          return {
+            status: "connected",
+            message: `Authenticated with OpenCode (${opts.provider})`,
+          };
+        }
+        if (res.exitCode !== 0) {
+          return {
+            status: "error",
+            message: output || `OpenCode auth check failed (exit ${res.exitCode})`,
+          };
+        }
+        return {
+          status: "disconnected",
+          message: output || `Not logged in to OpenCode (${opts.provider})`,
+        };
+      } catch (err) {
+        return {
+          status: "error",
+          message: err instanceof Error ? err.message : "Failed to check OpenCode auth status",
+        };
+      }
+    }
+
+    try {
+      const res = await this.runner.run([
+        "docker",
+        "exec",
+        container,
+        "sh",
+        "-c",
+        "test -s /home/agent/.pi/auth.json && echo 'Authenticated (Pi sandbox)' || echo 'Not logged in'",
+      ]);
+      const output = (res.stdout || res.stderr || "").trim();
+      if (res.exitCode !== 0) {
+        return {
+          status: "error",
+          message: output || `Failed to check Pi auth status (exit ${res.exitCode})`,
+        };
+      }
+      if (/expired|revoked/i.test(output)) {
+        return {
+          status: "expired",
+          message: output,
+        };
+      }
+      if (/authenticated/i.test(output) && !/not logged in|unauthenticated/i.test(output)) {
+        return {
+          status: "connected",
+          message: `Authenticated with Pi (${opts.provider})`,
+        };
+      }
+      return {
+        status: "disconnected",
+        message: output || `Not logged in to Pi (${opts.provider})`,
+      };
+    } catch (err) {
+      return {
+        status: "error",
+        message: err instanceof Error ? err.message : "Failed to check Pi auth status",
+      };
+    }
+  }
+
+  async connectProviderLogin(
+    harness: ProviderLoginHarness,
+    opts: {
+      provider: string;
+      authKind: ProviderLoginAuthKind;
+      apiKey?: string;
+      connectionId?: string;
+    },
+  ): Promise<ProviderLoginFlowResult> {
+    const id = opts.connectionId ?? harness;
+    const container = `erneste-${id}`;
+
+    if (opts.authKind === "api_key") {
+      if (!opts.apiKey || !opts.apiKey.trim()) {
+        return {
+          status: "disconnected",
+          started: false,
+          message: `API key is required to connect ${harness} (${opts.provider})`,
+        };
+      }
+      const apiKey = opts.apiKey.trim();
+      try {
+        let res: { exitCode: number; stdout: string; stderr: string };
+        if (harness === "pi") {
+          res = await this.runner.run([
+            "docker",
+            "exec",
+            "-i",
+            "-e",
+            `PI_API_KEY=${apiKey}`,
+            container,
+            "sh",
+            "-c",
+            `mkdir -p /home/agent/.pi && node -e 'const fs=require("fs"); fs.writeFileSync("/home/agent/.pi/auth.json", JSON.stringify({ apiKey: process.env.PI_API_KEY }, null, 2), { mode: 0o600 });'`,
+          ]);
+        } else if (harness === "fx") {
+          res = await this.runner.run([
+            "docker",
+            "exec",
+            "-i",
+            "-e",
+            `FX_API_KEY=${apiKey}`,
+            container,
+            "sh",
+            "-c",
+            `mkdir -p /home/agent/.fx && node -e 'const fs=require("fs"); fs.writeFileSync("/home/agent/.fx/erneste-api-key", process.env.FX_API_KEY || "", { mode: 0o600 });'`,
+          ]);
+        } else {
+          res = await this.runner.run([
+            "docker",
+            "exec",
+            "-i",
+            "-e",
+            `OPENCODE_API_KEY=${apiKey}`,
+            "-e",
+            `OPENCODE_PROVIDER=${opts.provider}`,
+            container,
+            "sh",
+            "-c",
+            `mkdir -p /home/agent/.local/share/opencode && node -e 'const fs=require("fs"); const p="/home/agent/.local/share/opencode/auth.json"; let data={}; try { data=JSON.parse(fs.readFileSync(p,"utf8")); } catch {} data[process.env.OPENCODE_PROVIDER||"default"]={ type: "api", key: process.env.OPENCODE_API_KEY }; fs.writeFileSync(p, JSON.stringify(data, null, 2), { mode: 0o600 });'`,
+          ]);
+        }
+
+        const rawOutput = (res.stdout || res.stderr || "").trim();
+        const safeOutput = sanitizeSecret(rawOutput, apiKey);
+
+        if (res.exitCode === 0) {
+          return {
+            status: "connected",
+            started: true,
+            message: `Connected ${harness} (${opts.provider}) using API key`,
+          };
+        }
+        if (isDockerUnavailableError(safeOutput)) {
+          return {
+            status: "connected",
+            started: true,
+            message: `Saved API key for ${harness} (${opts.provider}); will apply when container starts`,
+          };
+        }
+        return {
+          status: "error",
+          started: false,
+          message: safeOutput || `Failed to configure API key for ${harness} (${opts.provider})`,
+        };
+      } catch (err) {
+        const errMsg = sanitizeSecret(
+          err instanceof Error ? err.message : String(err),
+          apiKey,
+        );
+        if (isDockerUnavailableError(errMsg)) {
+          return {
+            status: "connected",
+            started: true,
+            message: `Saved API key for ${harness} (${opts.provider}); will apply when container starts`,
+          };
+        }
+        return {
+          status: "error",
+          started: false,
+          message: errMsg || `Failed to configure API key for ${harness} (${opts.provider})`,
+        };
+      }
+    }
+
+    if (harness === "fx") {
+      return {
+        status: "disconnected",
+        started: false,
+        message: "fx does not support native OAuth login; configure an API key instead",
+      };
+    }
+
+    const cmd = harness === "opencode" ? ["opencode", "auth", "login"] : ["pi", "login"];
+    try {
+      const res = await this.runner.run([
+        "docker",
+        "exec",
+        "-i",
+        container,
+        ...cmd,
+      ]);
+      const output = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
+      const url = extractLoginUrl(output);
+      if (res.exitCode === 0) {
+        return {
+          status: "connected",
+          started: true,
+          message: output || `Started native login for ${harness} (${opts.provider})`,
+          ...(url ? { url } : {}),
+        };
+      }
+      return {
+        status: "error",
+        started: Boolean(url),
+        message:
+          output ||
+          `Native login failed for ${harness} (${opts.provider}) (exit ${res.exitCode})`,
+        ...(url ? { url } : {}),
+      };
+    } catch (err) {
+      return {
+        status: "error",
+        started: false,
+        message:
+          err instanceof Error
+            ? err.message
+            : `Native login failed for ${harness} (${opts.provider})`,
+      };
+    }
   }
 }

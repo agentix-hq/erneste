@@ -1,0 +1,289 @@
+import { describe, expect, it } from 'bun:test';
+import { eq } from 'drizzle-orm';
+import { createApp } from '../src/app';
+import { createDb } from '../src/db';
+import * as schema from '../src/db/schema';
+import { decryptSecret } from '../../../packages/mcp-gateway/src/index';
+import { getOAuthSecretKey } from '../src/oauth-store';
+
+function createTestHarness() {
+  const db = createDb(':memory:');
+  const app = createApp(db, { requireAuth: false });
+  return { db, app };
+}
+
+describe('Harness Provider Logins API', () => {
+  it('lists, creates (api_key and oauth_native), and strictly redacts secrets', async () => {
+    const { db, app } = createTestHarness();
+    const plaintextSecret = 'sk-super-secret-provider-key-12345';
+
+    // Initially empty for fx
+    const emptyRes = await app.request('/api/harnesses/fx/provider-logins');
+    expect(emptyRes.status).toBe(200);
+    expect(await emptyRes.json()).toEqual({ logins: [] });
+
+    // Create api_key login
+    const createApiRes = await app.request('/api/harnesses/fx/provider-logins', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'anthropic',
+        label: 'Anthropic Prod',
+        authKind: 'api_key',
+        secret: plaintextSecret,
+      }),
+    });
+    expect(createApiRes.status).toBe(201);
+    const createApiText = await createApiRes.text();
+    expect(createApiText).not.toContain(plaintextSecret);
+    expect(createApiText).not.toContain('encryptedSecret');
+    const createApiJson = JSON.parse(createApiText) as { login: Record<string, unknown> };
+    expect(createApiJson.login.harness).toBe('fx');
+    expect(createApiJson.login.provider).toBe('anthropic');
+    expect(createApiJson.login.label).toBe('Anthropic Prod');
+    expect(createApiJson.login.authKind).toBe('api_key');
+    expect(createApiJson.login.hasSecret).toBe(true);
+    expect(createApiJson.login.status).toBe('connected');
+    expect(typeof createApiJson.login.lastCheckedAt).toBe('string');
+
+    // Verify encrypted at rest in DB
+    const dbRow = db
+      .select()
+      .from(schema.harnessProviderLogins)
+      .where(eq(schema.harnessProviderLogins.id, String(createApiJson.login.id)))
+      .get();
+    expect(dbRow).toBeTruthy();
+    expect(dbRow!.encryptedSecret).toBeTruthy();
+    expect(dbRow!.encryptedSecret).not.toBe(plaintextSecret);
+    expect(decryptSecret(dbRow!.encryptedSecret!, getOAuthSecretKey())).toBe(plaintextSecret);
+
+    // Create oauth_native login on pi
+    const createOAuthRes = await app.request('/api/harnesses/pi/provider-logins', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'github-copilot',
+        label: 'GitHub Personal',
+        authKind: 'oauth_native',
+      }),
+    });
+    expect(createOAuthRes.status).toBe(201);
+    const createOAuthJson = (await createOAuthRes.json()) as {
+      login: Record<string, unknown>;
+      authFlow?: { started: boolean; message: string };
+    };
+    expect(createOAuthJson.login.harness).toBe('pi');
+    expect(createOAuthJson.login.authKind).toBe('oauth_native');
+    expect(createOAuthJson.login.hasSecret).toBe(false);
+    expect(createOAuthJson.authFlow?.started).toBe(true);
+
+    // GET list redacts secrets
+    const listRes = await app.request('/api/harnesses/fx/provider-logins');
+    expect(listRes.status).toBe(200);
+    const listText = await listRes.text();
+    expect(listText).not.toContain(plaintextSecret);
+    expect(listText).not.toContain('encryptedSecret');
+    const listJson = JSON.parse(listText) as { logins: Array<Record<string, unknown>> };
+    expect(listJson.logins).toHaveLength(1);
+    expect(listJson.logins[0].id).toBe(createApiJson.login.id);
+    expect(listJson.logins[0].hasSecret).toBe(true);
+  });
+
+  it('edits label, preserves secret when omitted/blank, replaces secret when provided, and handles reconnect', async () => {
+    const { db, app } = createTestHarness();
+    const initialSecret = 'sk-initial-key-111';
+    const rotatedSecret = 'sk-rotated-key-222';
+
+    const createRes = await app.request('/api/harnesses/opencode/provider-logins', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'openai',
+        label: 'OpenAI Key',
+        authKind: 'api_key',
+        secret: initialSecret,
+      }),
+    });
+    const { login } = (await createRes.json()) as { login: { id: string } };
+
+    // Update label with blank secret -> preserves existing encryptedSecret
+    const patchBlankRes = await app.request(`/api/harnesses/opencode/provider-logins/${login.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        label: 'OpenAI Primary',
+        secret: '',
+      }),
+    });
+    expect(patchBlankRes.status).toBe(200);
+    const patchBlankText = await patchBlankRes.text();
+    expect(patchBlankText).not.toContain(initialSecret);
+    expect(patchBlankText).not.toContain('encryptedSecret');
+    const patchBlankJson = JSON.parse(patchBlankText) as { login: Record<string, unknown> };
+    expect(patchBlankJson.login.label).toBe('OpenAI Primary');
+    expect(patchBlankJson.login.hasSecret).toBe(true);
+
+    const afterBlankRow = db
+      .select()
+      .from(schema.harnessProviderLogins)
+      .where(eq(schema.harnessProviderLogins.id, login.id))
+      .get();
+    expect(decryptSecret(afterBlankRow!.encryptedSecret!, getOAuthSecretKey())).toBe(initialSecret);
+
+    // Replace secret with new value
+    const patchRotateRes = await app.request(`/api/harnesses/opencode/provider-logins/${login.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        secret: rotatedSecret,
+      }),
+    });
+    expect(patchRotateRes.status).toBe(200);
+    const patchRotateText = await patchRotateRes.text();
+    expect(patchRotateText).not.toContain(rotatedSecret);
+    expect(patchRotateText).not.toContain('encryptedSecret');
+
+    const afterRotateRow = db
+      .select()
+      .from(schema.harnessProviderLogins)
+      .where(eq(schema.harnessProviderLogins.id, login.id))
+      .get();
+    expect(decryptSecret(afterRotateRow!.encryptedSecret!, getOAuthSecretKey())).toBe(rotatedSecret);
+
+    // Reconnect triggers status/lastCheckedAt update and authFlow
+    const reconnectRes = await app.request(`/api/harnesses/opencode/provider-logins/${login.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ reconnect: true }),
+    });
+    expect(reconnectRes.status).toBe(200);
+    const reconnectJson = (await reconnectRes.json()) as {
+      login: { status: string; lastCheckedAt: string | null };
+      authFlow?: { started: boolean; message: string };
+    };
+    expect(reconnectJson.login.status).toBe('connected');
+    expect(reconnectJson.login.lastCheckedAt).toBeTruthy();
+    expect(reconnectJson.authFlow?.started).toBe(true);
+  });
+
+  it('finds dependent agent profiles and bots, blocks delete with 409 unless ?force=true', async () => {
+    const { db, app } = createTestHarness();
+    const now = new Date().toISOString();
+
+    // Seed an agent profile and a bot (router) using fx
+    db.insert(schema.agentProfiles)
+      .values({
+        id: 'agent-fx-1',
+        name: 'FX Coder',
+        defaultHarness: 'fx',
+        defaultModel: 'claude-sonnet',
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    db.insert(schema.agentProfiles)
+      .values({
+        id: 'agent-fx-2',
+        name: 'FX Variant',
+        defaultHarness: 'fx:work',
+        defaultModel: 'claude-sonnet',
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    db.insert(schema.routers)
+      .values({
+        id: 'bot-fx-1',
+        name: 'FX Triage Bot',
+        harness: 'fx-prod',
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    // Create login on fx
+    const createRes = await app.request('/api/harnesses/fx/provider-logins', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'anthropic',
+        label: 'Anthropic FX',
+        authKind: 'api_key',
+        secret: 'sk-fx-123',
+      }),
+    });
+    const { login } = (await createRes.json()) as { login: { id: string } };
+
+    // GET dependents
+    const depRes = await app.request(`/api/harnesses/fx/provider-logins/${login.id}/dependents`);
+    expect(depRes.status).toBe(200);
+    const depJson = (await depRes.json()) as {
+      dependents: Array<{ id: string; name: string; kind: string; harness: string }>;
+    };
+    expect(depJson.dependents).toHaveLength(3);
+    expect(depJson.dependents).toEqual(
+      expect.arrayContaining([
+        { id: 'agent-fx-1', name: 'FX Coder', kind: 'agent', harness: 'fx' },
+        { id: 'agent-fx-2', name: 'FX Variant', kind: 'agent', harness: 'fx:work' },
+        { id: 'bot-fx-1', name: 'FX Triage Bot', kind: 'bot', harness: 'fx-prod' },
+      ]),
+    );
+
+    // DELETE without force -> 409
+    const delBlockedRes = await app.request(`/api/harnesses/fx/provider-logins/${login.id}`, {
+      method: 'DELETE',
+    });
+    expect(delBlockedRes.status).toBe(409);
+    const delBlockedJson = (await delBlockedRes.json()) as {
+      error: string;
+      requiresConfirmation: boolean;
+      dependents: Array<{ id: string }>;
+    };
+    expect(delBlockedJson.requiresConfirmation).toBe(true);
+    expect(delBlockedJson.dependents).toHaveLength(3);
+
+    // DELETE with ?force=true -> 200
+    const delForceRes = await app.request(`/api/harnesses/fx/provider-logins/${login.id}?force=true`, {
+      method: 'DELETE',
+    });
+    expect(delForceRes.status).toBe(200);
+    expect(await delForceRes.json()).toEqual({ ok: true, id: login.id });
+
+    // Confirm deleted
+    const listAfter = await app.request('/api/harnesses/fx/provider-logins');
+    expect(await listAfter.json()).toEqual({ logins: [] });
+  });
+
+  it('rejects unsupported harnesses with 400', async () => {
+    const { app } = createTestHarness();
+
+    for (const harness of ['codex', 'claude', 'antigravity', 'unknown']) {
+      const getRes = await app.request(`/api/harnesses/${harness}/provider-logins`);
+      expect(getRes.status).toBe(400);
+
+      const postRes = await app.request(`/api/harnesses/${harness}/provider-logins`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ provider: 'openai', label: 'Test', authKind: 'api_key', secret: 'sk-1' }),
+      });
+      expect(postRes.status).toBe(400);
+
+      const patchRes = await app.request(`/api/harnesses/${harness}/provider-logins/pl-1`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ label: 'Updated' }),
+      });
+      expect(patchRes.status).toBe(400);
+
+      const depRes = await app.request(`/api/harnesses/${harness}/provider-logins/pl-1/dependents`);
+      expect(depRes.status).toBe(400);
+
+      const delRes = await app.request(`/api/harnesses/${harness}/provider-logins/pl-1`, {
+        method: 'DELETE',
+      });
+      expect(delRes.status).toBe(400);
+    }
+  });
+});
