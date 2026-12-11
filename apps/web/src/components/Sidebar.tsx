@@ -337,7 +337,7 @@ export function Sidebar({
           (isCollapsed ? 'w-16! min-w-16! max-w-16!' : 'w-64!') +
           ' ' +
           (mobileOpen
-            ? 'fixed inset-y-0 left-0 z-50 translate-x-0 shadow-2xl md:static md:shadow-none'
+            ? 'fixed inset-y-0 left-0 z-50 flex translate-x-0 shadow-2xl md:static md:shadow-none'
             : 'hidden md:flex')
         }
       >

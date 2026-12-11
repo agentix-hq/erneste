@@ -62,7 +62,7 @@ export function ApprovalCard({
       className="my-2 rounded-xl border border-amber-500/40 bg-[var(--card)] p-4 shadow-sm"
     >
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 font-medium text-amber-500 dark:text-amber-300">
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 font-medium text-[var(--warning)]">
           <ShieldAlert size={13} />
           Approval Required
         </span>
@@ -70,7 +70,7 @@ export function ApprovalCard({
           {approval.toolName}
         </span>
         {pending && (
-          <time className="ml-auto inline-flex items-center gap-1 font-mono text-[11px] text-amber-600 dark:text-amber-400">
+          <time className="ml-auto inline-flex items-center gap-1 font-mono text-[11px] font-medium text-[var(--warning)]">
             <Clock size={12} />
             {seconds <= 0
               ? 'Expired'

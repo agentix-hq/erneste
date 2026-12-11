@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@custom-variant dark (&:where([data-resolved-theme="dark"], [data-resolved-theme="dark"] *));
 
 :root {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -31,8 +32,8 @@
 
   --success: #2cc48e;
   --success-soft: color-mix(in srgb, #2cc48e 14%, transparent);
-  --warning: #e5a03c;
-  --warning-soft: color-mix(in srgb, #e5a03c 14%, transparent);
+  --warning: #f0b24a;
+  --warning-soft: color-mix(in srgb, #f0b24a 14%, transparent);
   --danger: #e05d56;
   --danger-soft: color-mix(in srgb, #e05d56 14%, transparent);
 
@@ -54,6 +55,9 @@
   --muted: #6c665d;
   --accent: #c85320;
   --code-bg: #f4f1ea;
+  --success: #15803d;
+  --warning: #b45309;
+  --danger: #dc2626;
   --shadow-popover: 0 10px 28px -6px rgb(31 28 24 / 0.14), 0 2px 6px -2px rgb(31 28 24 / 0.08);
   --shadow-modal: 0 24px 60px -12px rgb(31 28 24 / 0.2), 0 4px 14px -4px rgb(31 28 24 / 0.08);
   --shadow-composer: 0 4px 20px -6px rgb(31 28 24 / 0.1);
@@ -175,7 +179,6 @@
   width: 256px;
   background: var(--side);
   border-right: 1px solid var(--border);
-  display: flex;
   flex-direction: column;
   flex-shrink: 0;
   user-select: none;
