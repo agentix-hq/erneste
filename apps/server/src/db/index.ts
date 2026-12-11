@@ -120,8 +120,33 @@ CREATE TABLE IF NOT EXISTS plugins (
   enabled INTEGER NOT NULL DEFAULT 1,
   config_json TEXT NOT NULL DEFAULT '{}',
   proxy_ref TEXT,
+  version TEXT,
+  sha256 TEXT,
+  registry_id TEXT,
+  trust_state TEXT,
+  publisher_key_id TEXT,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS trusted_publisher_keys (
+  id TEXT PRIMARY KEY,
+  publisher_name TEXT NOT NULL,
+  key_id TEXT NOT NULL,
+  algorithm TEXT NOT NULL DEFAULT 'ed25519',
+  public_key_pem TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS approved_plugin_artifacts (
+  id TEXT PRIMARY KEY,
+  registry_source TEXT NOT NULL,
+  plugin_id TEXT NOT NULL,
+  version TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  approved_by_user_id TEXT NOT NULL,
+  approved_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS approved_plugin_artifacts_tuple_idx
+  ON approved_plugin_artifacts(registry_source, plugin_id, version, sha256);
 CREATE TABLE IF NOT EXISTS plugin_registries (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -261,6 +286,21 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   }
   if (!pluginCols.some((c) => c.name === 'proxy_ref')) {
     sqlite.exec('ALTER TABLE plugins ADD COLUMN proxy_ref TEXT');
+  }
+  if (!pluginCols.some((c) => c.name === 'version')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN version TEXT');
+  }
+  if (!pluginCols.some((c) => c.name === 'sha256')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN sha256 TEXT');
+  }
+  if (!pluginCols.some((c) => c.name === 'registry_id')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN registry_id TEXT');
+  }
+  if (!pluginCols.some((c) => c.name === 'trust_state')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN trust_state TEXT');
+  }
+  if (!pluginCols.some((c) => c.name === 'publisher_key_id')) {
+    sqlite.exec('ALTER TABLE plugins ADD COLUMN publisher_key_id TEXT');
   }
   const tokenCols = sqlite.query('PRAGMA table_info(bearer_tokens)').all() as { name: string }[];
   if (!tokenCols.some((c) => c.name === 'token_type')) {
