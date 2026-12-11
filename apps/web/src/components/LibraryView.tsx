@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  BookOpen,
   Download,
   File as FileIcon,
   FileCode,
   FileImage,
   FileText,
+  Folder,
   FolderOpen,
   LayoutTemplate,
+  Rocket,
   Search,
+  Server,
   Trash2,
   Upload,
   X,
@@ -60,6 +64,14 @@ function isTextPreviewable(file: LibraryFile): boolean {
   return /\.(md|markdown|txt|json|yaml|yml|toml|ts|tsx|js|jsx|py|go|rs|sh|css|html|xml|csv|sql|log|env)$/i.test(
     file.name,
   );
+}
+
+function ProjectIcon({ icon, className }: { icon?: string | null; className?: string }) {
+  const key = (icon ?? '').toLowerCase();
+  if (key === 'rocket') return <Rocket size={13} className={className} />;
+  if (key === 'server') return <Server size={13} className={className} />;
+  if (key === 'book') return <BookOpen size={13} className={className} />;
+  return <Folder size={13} className={className} />;
 }
 
 function getFileExtension(name: string): string {
@@ -250,6 +262,19 @@ export function LibraryView({
     return sessionMap.get(file.ownerId)?.title ?? 'Standalone Session';
   }
 
+  function getSessionLabel(file: LibraryFile): string {
+    if (file.scope === 'session') {
+      return sessionMap.get(file.ownerId)?.title ?? file.ownerName ?? 'Standalone session';
+    }
+    if ((file as { sessionId?: string | null }).sessionId) {
+      const sid = (file as { sessionId?: string | null }).sessionId!;
+      const sess = sessionMap.get(sid);
+      if (sess?.title) return sess.title;
+    }
+    const projectSession = sessions.find((s) => s.projectId === file.ownerId);
+    return projectSession?.title ?? 'Project workspace';
+  }
+
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       {/* Header & Filter Pills */}
@@ -267,8 +292,8 @@ export function LibraryView({
               className={
                 'inline-flex size-8 items-center justify-center rounded-md border transition-colors ' +
                 (query.trim()
-                  ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--text)]'
-                  : 'border-[var(--border)]/70 bg-[var(--card)] text-[var(--muted)] hover:text-[var(--text)]')
+                  ? '!border-[var(--accent)] !bg-[var(--accent)]/15 text-[var(--text)]'
+                  : '!border-[var(--border)] !bg-[var(--card)] text-[var(--muted)] hover:text-[var(--text)]')
               }
             >
               <Search size={15} />
@@ -288,10 +313,10 @@ export function LibraryView({
             aria-selected={selectedFilter === 'all'}
             onClick={() => setSelectedFilter('all')}
             className={
-              'inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] transition-colors ' +
+              'inline-flex items-center gap-2 !rounded-full border px-3.5 py-1.5 text-[13px] transition-colors ' +
               (selectedFilter === 'all'
-                ? 'bg-[var(--text)] font-medium text-[var(--bg)]'
-                : 'border border-[var(--border)]/60 bg-[var(--card)] text-[var(--text)]/85 hover:bg-[var(--card)]/80 hover:text-[var(--text)]')
+                ? '!border-transparent !bg-[var(--text)] font-medium !text-[var(--bg)]'
+                : '!border-[var(--border)] !bg-[var(--card)] text-[var(--text)]/85 hover:!border-[var(--muted)]/50 hover:text-[var(--text)]')
             }
           >
             <span>All</span>
@@ -311,15 +336,15 @@ export function LibraryView({
                 aria-selected={active}
                 onClick={() => setSelectedFilter(project.id)}
                 className={
-                  'inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] transition-colors ' +
+                  'inline-flex items-center gap-2 !rounded-full border px-3.5 py-1.5 text-[13px] transition-colors ' +
                   (active
-                    ? 'bg-[var(--text)] font-medium text-[var(--bg)]'
-                    : 'border border-[var(--border)]/60 bg-[var(--card)] text-[var(--text)]/85 hover:bg-[var(--card)]/80 hover:text-[var(--text)]')
+                    ? '!border-transparent !bg-[var(--text)] font-medium !text-[var(--bg)]'
+                    : '!border-[var(--border)] !bg-[var(--card)] text-[var(--text)]/85 hover:!border-[var(--muted)]/50 hover:text-[var(--text)]')
                 }
               >
-                <span
-                  className="size-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: project.color || 'var(--accent)' }}
+                <ProjectIcon
+                  icon={project.icon}
+                  className={active ? 'shrink-0 text-[var(--bg)]/75' : 'shrink-0 text-[var(--muted)]'}
                 />
                 <span className="max-w-[160px] truncate">{project.name}</span>
                 <span className={active ? 'text-[var(--bg)]/60' : 'text-[var(--muted)]'}>
@@ -335,13 +360,12 @@ export function LibraryView({
             aria-selected={selectedFilter === 'standalone'}
             onClick={() => setSelectedFilter('standalone')}
             className={
-              'inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] transition-colors ' +
+              'inline-flex items-center gap-2 !rounded-full border px-3.5 py-1.5 text-[13px] transition-colors ' +
               (selectedFilter === 'standalone'
-                ? 'bg-[var(--text)] font-medium text-[var(--bg)]'
-                : 'border border-[var(--border)]/60 bg-[var(--card)] text-[var(--text)]/85 hover:bg-[var(--card)]/80 hover:text-[var(--text)]')
+                ? '!border-transparent !bg-[var(--text)] font-medium !text-[var(--bg)]'
+                : '!border-[var(--border)] !bg-[var(--card)] text-[var(--text)]/85 hover:!border-[var(--muted)]/50 hover:text-[var(--text)]')
             }
           >
-            <span className="size-2 shrink-0 rounded-full bg-[var(--muted)]" />
             <span>No project</span>
             <span className={selectedFilter === 'standalone' ? 'text-[var(--bg)]/60' : 'text-[var(--muted)]'}>
               {allFilesCount.standalone ?? 0}
@@ -369,7 +393,8 @@ export function LibraryView({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {files.map((file) => {
               const project = file.scope === 'project' ? projectMap.get(file.ownerId) : undefined;
-              const sourceLabel = getSourceLabel(file);
+              const projectName = file.scope === 'project' ? (project?.name ?? getSourceLabel(file)) : 'No project';
+              const sessionLabel = getSessionLabel(file);
               const ext = getFileExtension(file.name);
               return (
                 <div
@@ -418,30 +443,17 @@ export function LibraryView({
                     </span>
                   </div>
 
-                  {/* File Name, Source & Project Badge */}
+                  {/* Project Name (above), File Name & Session Source */}
                   <div className="mt-2 min-w-0">
-                    <div className="truncate text-[15px] font-medium text-[var(--text)]" title={file.path}>
+                    <div className="truncate text-[12px] text-[var(--muted)]" title={projectName}>
+                      {projectName}
+                    </div>
+                    <div className="mt-0.5 truncate text-[15px] font-medium text-[var(--text)]" title={file.path}>
                       {file.name}
                     </div>
-                    <div className="mt-0.5 truncate text-[13px] text-[var(--muted)]/70" title={sourceLabel}>
+                    <div className="mt-0.5 truncate text-[13px] text-[var(--muted)]/70" title={sessionLabel}>
                       <span>from </span>
-                      <span className="text-[var(--muted)]">{sourceLabel}</span>
-                    </div>
-                    <div className="mt-3 flex items-center gap-1.5 text-[12px] text-[var(--muted)]">
-                      {file.scope === 'project' ? (
-                        <>
-                          <span
-                            className="size-2 shrink-0 rounded-full"
-                            style={{ backgroundColor: project?.color || 'var(--accent)' }}
-                          />
-                          <span className="truncate">{project?.name ?? sourceLabel}</span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="size-2 shrink-0 rounded-full bg-[var(--muted)]/70" />
-                          <span className="truncate">No project</span>
-                        </>
-                      )}
+                      <span className="text-[var(--muted)]">{sessionLabel}</span>
                     </div>
                   </div>
                 </div>
