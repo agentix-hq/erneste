@@ -1,8 +1,8 @@
 ---
 title: Projects, Persistent Workspaces, and Library
-status: draft
+status: active
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 issues: [9, 17]
 created: 2026-12-11
 ---
@@ -131,7 +131,7 @@ Introduce **Projects**, **Persistent Workspaces**, and a **Library** view:
 ---
 
 ## Progress
-- [ ] Slice 1: Schema, WorkspaceManager & Sandbox Mounts
-- [ ] Slice 2: Projects & Project Agent Overrides API
-- [ ] Slice 3: Library File API
-- [ ] Slice 4: Web UI (Sidebar, Project View, Library Grid)
+- [x] Slice 1: Schema, WorkspaceManager & Sandbox Mounts
+- [x] Slice 2: Projects & Project Agent Overrides API
+- [x] Slice 3: Library File API
+- [x] Slice 4: Web UI (Sidebar, Project View, Library Grid)

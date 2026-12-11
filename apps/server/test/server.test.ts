@@ -113,10 +113,12 @@ describe('apps/server integration', () => {
     const workspace = await mkdtemp(join(import.meta.dir, '.workspace-test-'));
     try {
       const runtime = createRuntime(db, { workspace });
+      let createdSessionId = '';
       runtime.adapters.register({
         id: 'test', harness: 'antigravity', async startSession(directory) {
-          expect(directory).toBe(join(workspace, 'agents', 'agent-research'));
-          expect(await Bun.file(join(directory, 'AGENTS.md')).exists()).toBe(true);
+          expect(directory).toBe(runtime.workspaceManager.getWorkspacePath('session', createdSessionId));
+          expect(await Bun.file(join(workspace, 'agents', 'agent-research', 'AGENTS.md')).exists()).toBe(true);
+          expect(await Bun.file(join(directory, 'AGENTS.md')).exists()).toBe(false);
           return 'harness-session';
         },
         async *sendPrompt() { yield { type: 'text_delta', text: 'Hello' }; yield { type: 'done' }; },
@@ -127,6 +129,7 @@ describe('apps/server integration', () => {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agentProfileId: 'agent-research' }),
       });
       const { session } = await created.json() as { session: { id: string } };
+      createdSessionId = session.id;
       const response = await app.request(`/api/sessions/${session.id}/messages`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: 'Hi' }),
       });

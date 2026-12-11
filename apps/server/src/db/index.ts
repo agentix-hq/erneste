@@ -260,6 +260,38 @@ CREATE TABLE IF NOT EXISTS harness_provider_logins (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  icon TEXT,
+  color TEXT,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_agent_overrides (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  agent_profile_id TEXT NOT NULL,
+  removed INTEGER NOT NULL DEFAULT 0,
+  overrides_json TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS project_agent_overrides_project_agent_idx
+  ON project_agent_overrides (project_id, agent_profile_id);
+CREATE TABLE IF NOT EXISTS session_filter_presets (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  criteria_json TEXT NOT NULL DEFAULT '{}',
+  is_default INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;
 
 export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite') {
@@ -284,6 +316,12 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   }
   if (!sessCols.some((c) => c.name === 'routed_to_agent_id')) {
     sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN routed_to_agent_id TEXT');
+  }
+  if (!sessCols.some((c) => c.name === 'project_id')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN project_id TEXT');
+  }
+  if (!sessCols.some((c) => c.name === 'archived')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
   }
   const mcpCols = sqlite.query('PRAGMA table_info(remote_mcps)').all() as Array<{ name: string }>;
   const searchCols = sqlite.query('PRAGMA table_info(web_search_providers)').all() as Array<{ name: string }>;
