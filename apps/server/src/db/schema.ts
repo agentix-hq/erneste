@@ -76,6 +76,8 @@ export const chatSessions = sqliteTable('chat_sessions', {
   guardianReview: integer('guardian_review', { mode: 'boolean' }).notNull().default(true),
   routerId: text('router_id'),
   routedToAgentId: text('routed_to_agent_id'),
+  compactedSummary: text('compacted_summary'),
+  compactedAtMessageId: text('compacted_at_message_id'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });

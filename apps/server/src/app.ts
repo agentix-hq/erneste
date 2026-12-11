@@ -782,8 +782,19 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       if (!session) return c.json({ error: 'Session not found' }, 404);
 
       const history = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
-      compactSessionForHandoff(
-        history.map((m) => ({ role: m.role as 'user' | 'assistant' | 'system', content: m.content })),
+      const priorCheckpointIdx = session.compactedAtMessageId
+        ? history.findIndex((m) => m.id === session.compactedAtMessageId)
+        : -1;
+      const messagesToCompact = (
+        priorCheckpointIdx >= 0 ? history.slice(priorCheckpointIdx + 1) : history
+      )
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .map((m) => ({ role: m.role as 'user' | 'assistant' | 'system', content: m.content }));
+      if (session.compactedSummary) {
+        messagesToCompact.unshift({ role: 'system', content: session.compactedSummary });
+      }
+      const compactedSummary = compactSessionForHandoff(
+        messagesToCompact,
         session.contextTier as ContextTier,
       );
 
@@ -800,7 +811,14 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         createdAt: now,
       };
       db.insert(schema.messages).values(markerMessage).run();
-      db.update(schema.chatSessions).set({ updatedAt: now }).where(eq(schema.chatSessions.id, id)).run();
+      db.update(schema.chatSessions)
+        .set({
+          compactedSummary,
+          compactedAtMessageId: markerMessage.id,
+          updatedAt: now,
+        })
+        .where(eq(schema.chatSessions.id, id))
+        .run();
       broadcast('session:compacted', { sessionId: id, markerMessage });
 
       return c.json({
@@ -1120,20 +1138,30 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             }
           }
           const preamble = starting || handoff ? buildTurnOnePreamble(effectiveIdentity) : '';
-          const priorTurns = starting && !handoff
-            ? history
-                .slice(0, -1)
-                .filter((m) => m.role === 'user' || m.role === 'assistant')
-                .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
-                .join('\n\n')
-            : '';
+          const compactedContextBlock =
+            starting && !handoff && currentSession.compactedSummary
+              ? `<compacted-context>\n${currentSession.compactedSummary}\n</compacted-context>`
+              : '';
+          const historySliceForReplay = (() => {
+            if (!starting || handoff) return [];
+            const beforeCurrent = history.slice(0, -1);
+            if (!currentSession.compactedSummary) return beforeCurrent;
+            const checkpointIdx = currentSession.compactedAtMessageId
+              ? beforeCurrent.findIndex((m) => m.id === currentSession.compactedAtMessageId)
+              : -1;
+            return checkpointIdx >= 0 ? beforeCurrent.slice(checkpointIdx + 1) : [];
+          })();
+          const priorTurns = historySliceForReplay
+            .filter((m) => m.role === 'user' || m.role === 'assistant')
+            .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
+            .join('\n\n');
           const historyBlock = priorTurns
             ? `<conversation-history>\n${priorTurns}\n</conversation-history>`
             : '';
           const invokedSkillsBlock = invokedSkills
             .map((s) => `<invoked-skill slug="${s.slug}">\n${s.content}\n</invoked-skill>`)
             .join('\n\n');
-          const prompt = [preamble, availableToolsBlock, handoff?.content, historyBlock, invokedSkillsBlock, content].filter(Boolean).join('\n\n');
+          const prompt = [preamble, availableToolsBlock, handoff?.content, compactedContextBlock, historyBlock, invokedSkillsBlock, content].filter(Boolean).join('\n\n');
           const harnessSession = active.id;
           const streamedToolCalls = new Map<string, Record<string, unknown>>();
           let activeThoughtKey: string | null = null;

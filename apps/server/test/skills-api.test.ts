@@ -260,6 +260,54 @@ Check correctness, security, tests, and edge cases.
     expect(rows[3].role).toBe('system');
   });
 
+  test('Next turn after /compact uses persisted compacted summary instead of replaying pre-compaction raw turns', async () => {
+    const workspace = await makeTempDir('erneste-compact-workspace-');
+    const db = createDb(':memory:');
+    const capturedPrompts: string[] = [];
+    const adapters = new HarnessAdapterRegistry().register(createFakeAdapter(capturedPrompts), 'codex');
+    const runtime = createRuntime(db, { workspace, adapters });
+    const app = createApp(db, { requireAuth: false, runtime });
+
+    const createSessionRes = await app.request('/api/sessions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ agentProfileId: 'agent-research', harness: 'codex', contextTier: 'compact' }),
+    });
+    expect(createSessionRes.status).toBe(201);
+    const { session } = (await createSessionRes.json()) as { session: { id: string } };
+
+    // Seed pre-compaction turns in DB
+    const now = new Date().toISOString();
+    db.insert(schema.messages).values([
+      { id: 'pre-1', sessionId: session.id, role: 'user', content: 'PRE_COMPACT_SECRET_TURN_1', createdAt: now },
+      { id: 'pre-2', sessionId: session.id, role: 'assistant', content: 'PRE_COMPACT_ANSWER_1', createdAt: now },
+      { id: 'pre-3', sessionId: session.id, role: 'user', content: 'PRE_COMPACT_SECRET_TURN_2', createdAt: now },
+      { id: 'pre-4', sessionId: session.id, role: 'assistant', content: 'PRE_COMPACT_ANSWER_2', createdAt: now },
+    ]).run();
+
+    const compactRes = await app.request(`/api/sessions/${session.id}/compact`, { method: 'POST' });
+    expect(compactRes.status).toBe(200);
+
+    // Send a new turn after compaction
+    const nextRes = await app.request(`/api/sessions/${session.id}/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ content: 'Post-compaction follow-up question' }),
+    });
+    expect(nextRes.status).toBe(200);
+    await nextRes.text();
+
+    expect(capturedPrompts.length).toBe(1);
+    const prompt = capturedPrompts[0];
+    expect(prompt).toContain('<compacted-context>');
+    expect(prompt).not.toContain('<conversation-history>');
+    expect(prompt).toContain('Post-compaction follow-up question');
+
+    // Visible transcript still preserves all 4 pre-compaction messages + marker + new user/assistant messages
+    const rows = db.select().from(schema.messages).where(eq(schema.messages.sessionId, session.id)).all();
+    expect(rows.slice(0, 4).map((r) => r.id)).toEqual(['pre-1', 'pre-2', 'pre-3', 'pre-4']);
+  });
+
   test('POST /api/sessions/:id/messages rejects unassigned invokedSkillIds with 403', async () => {
     const db = createDb(':memory:');
     const app = createApp(db, { requireAuth: false });

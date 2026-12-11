@@ -283,6 +283,12 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   if (!sessCols.some((c) => c.name === 'routed_to_agent_id')) {
     sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN routed_to_agent_id TEXT');
   }
+  if (!sessCols.some((c) => c.name === 'compacted_summary')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN compacted_summary TEXT');
+  }
+  if (!sessCols.some((c) => c.name === 'compacted_at_message_id')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN compacted_at_message_id TEXT');
+  }
   const mcpCols = sqlite.query('PRAGMA table_info(remote_mcps)').all() as Array<{ name: string }>;
   const searchCols = sqlite.query('PRAGMA table_info(web_search_providers)').all() as Array<{ name: string }>;
   const pluginCols = sqlite.query('PRAGMA table_info(plugins)').all() as Array<{ name: string }>;
