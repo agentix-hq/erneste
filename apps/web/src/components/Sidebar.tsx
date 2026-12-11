@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
   Plus,
+  Settings2,
+  Menu,
+  X,
+  Users,
   Search,
   MoreHorizontal,
-  ChevronRight,
   ChevronDown,
   PanelLeftClose,
   PanelLeftOpen,
@@ -15,6 +18,7 @@ import {
   CalendarClock,
   Bot as BotIcon,
 } from 'lucide-react';
+import * as Dialog from '@radix-ui/react-dialog';
 import { HatIcon } from './HatIcon';
 import { SessionActions } from './SessionActions';
 import { SessionFiltersBar } from './SessionFiltersBar';
@@ -172,11 +176,25 @@ export function Sidebar({
   const [userName, setUserName] = useState('');
   const [userImage, setUserImage] = useState<string | null>(null);
   const [visibleSessions, setVisibleSessions] = useState(6);
-  const [collapsed, setCollapsed] = useState(
+  const [desktopCollapsed, setCollapsed] = useState(
     () => localStorage.getItem('erneste:sidebar-collapsed') === '1',
   );
   const [recentPopoverOpen, setRecentPopoverOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const [mobile, setMobile] = useState(() => typeof matchMedia !== 'undefined' && matchMedia('(max-width: 700px)').matches);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const collapsed = !mobile && desktopCollapsed;
+
+  useEffect(() => {
+    const query = matchMedia('(max-width: 700px)');
+    const resize = () => {
+      setMobile(query.matches);
+      setDrawerOpen(false);
+    };
+    query.addEventListener('change', resize);
+    return () => query.removeEventListener('change', resize);
+  }, []);
 
   function toggleCollapsed() {
     setCollapsed((current) => {
@@ -230,12 +248,17 @@ export function Sidebar({
   const pinnedProjects = projects.filter((p) => p.pinned && !p.archived);
   const filterActive = hasActiveSessionFilter(activePresetId, activeFilterCriteria);
 
-  return (
+  const sidebar = (
     <aside
       aria-label="Workspace sidebar"
+      onClick={mobile ? (event) => {
+        if (event.target instanceof Element && event.target.closest('.sideitem, .session, .profile')) {
+          setDrawerOpen(false);
+        }
+      } : undefined}
       data-collapsed={collapsed || undefined}
       className={
-        (collapsed ? 'w-16! min-w-16! max-w-16!' : 'min-[651px]:w-64!') +
+        (collapsed ? 'w-16! min-w-16! max-w-16!' : '') +
         ' overflow-hidden transition-[width] duration-150 [&_button]:rounded-md [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-[var(--accent)]'
       }
     >
@@ -246,12 +269,12 @@ export function Sidebar({
         </div>
         <button
           type="button"
-          onClick={toggleCollapsed}
+          onClick={mobile ? () => setDrawerOpen(false) : toggleCollapsed}
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           className="flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]"
         >
-          {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          {mobile ? <X size={18} /> : collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
         </button>
       </div>
       <div className={'sidecontent ' + (collapsed ? 'items-center px-2!' : '')}>
@@ -419,7 +442,7 @@ export function Sidebar({
           title="More agents"
           onClick={onMoreAgents}
         >
-          <ChevronRight size={15} /> {!collapsed && 'More agents'}
+          <Users size={15} /> {!collapsed && 'All agents'}
         </button>
         <button
           className={'sideitem muted' + (collapsed ? ' justify-center px-0!' : '')}
@@ -673,9 +696,28 @@ export function Sidebar({
               {userImage ? <img src={userImage} alt="" className="size-full object-cover" /> : initials}
             </span>
             <span>{userName || 'Operator'}</span>
+            <Settings2 size={17} />
           </button>
         )}
       </div>
     </aside>
+  );
+
+  if (!mobile) return sidebar;
+  return (
+    <Dialog.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <div className="mobile-nav">
+        <Dialog.Trigger aria-label="Open navigation"><Menu size={21} /></Dialog.Trigger>
+        <span>Erneste</span>
+        <button aria-label="New session" onClick={onNew}><Plus size={21} /></button>
+      </div>
+      <Dialog.Portal>
+        <Dialog.Overlay className="drawer-overlay" />
+        <Dialog.Content className="drawer" aria-describedby={undefined}>
+          <Dialog.Title className="sr-only">Workspace navigation</Dialog.Title>
+          {sidebar}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

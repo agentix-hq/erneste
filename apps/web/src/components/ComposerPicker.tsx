@@ -98,7 +98,7 @@ export function ComposerPicker({
         >
           <span className={`composer-picker-status${running ? ' is-running' : ''}`} />
           {activeRouter && <Route size={13} className="text-[#ed9871]" />}
-          <span className="composer-picker-label">{activeRouter ? activeRouter.name : modelName}</span>
+          <span className="composer-picker-label">{activeRouter ? activeRouter.name : modelName || 'Choose model'}</span>
           <ChevronDown size={14} className="composer-picker-chevron" />
         </button>
       </PopoverTrigger>

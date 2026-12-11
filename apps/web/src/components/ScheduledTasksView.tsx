@@ -5,7 +5,6 @@ import {
   BellOff,
   Bot as BotIcon,
   CalendarClock,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -687,7 +686,7 @@ export function ScheduledTasksView({ bots = [], agents = [] }: ScheduledTasksVie
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-6 py-4">
+      <div className="workspace-heading flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)]">
         <div className="flex items-center gap-2.5">
           <CalendarClock size={20} className="text-[var(--accent)]" />
           <div>
@@ -724,6 +723,7 @@ export function ScheduledTasksView({ bots = [], agents = [] }: ScheduledTasksVie
             <button
               key={t}
               type="button"
+              aria-pressed={targetFilter === t}
               onClick={() => setTargetFilter(t)}
               className={`rounded px-2.5 py-1 capitalize ${
                 targetFilter === t
@@ -967,12 +967,25 @@ export function ScheduledTasksView({ bots = [], agents = [] }: ScheduledTasksVie
             Loading scheduled tasks…
           </div>
         ) : filteredTasks.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border)] py-14 text-center">
-            <CheckCircle2 size={24} className="mb-2 text-[var(--muted)]" />
-            <p className="text-[13px] text-[var(--text)]">No scheduled tasks match these filters</p>
-            <p className="mt-1 text-[12px] text-[var(--muted)]">
-              Create a scheduled task to automate recurring or one-off runs.
-            </p>
+          !showForm && !error && <div className="empty-view">
+            <CalendarClock />
+            {tasks.length ? (
+              <>
+                <h2>No matching tasks</h2>
+                <p>Try a different state, target, or goal.</p>
+                <button className="primary" onClick={() => {
+                  setTargetFilter('all');
+                  setStateFilter('all');
+                  setGoalFilter('all');
+                }}>Clear filters</button>
+              </>
+            ) : (
+              <>
+                <h2>No scheduled tasks yet</h2>
+                <p>Choose a bot or agent to run a task once or on a recurring schedule.</p>
+                <button className="primary" onClick={openNewForm}>Create your first task</button>
+              </>
+            )}
           </div>
         ) : (
           <div className="space-y-3">
