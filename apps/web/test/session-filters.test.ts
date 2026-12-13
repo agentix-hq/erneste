@@ -161,8 +161,8 @@ describe('SessionFiltersBar rendering', () => {
     );
 
     expect(html).toContain('My Focus');
-    expect(html).toContain('Custom');
-    expect(html).toContain('Clear');
+    expect(html).toContain('All');
+    expect(html).toContain('Edit or add filter');
     expect(html).toContain('Default preset');
     expect(html).not.toContain('Alpha Project');
   });

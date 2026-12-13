@@ -1,0 +1,27 @@
+import type { ScheduledTask } from '../../../components/ScheduledTasksView';
+
+export const TASK_FIXTURE: ScheduledTask = {
+  id: 'task_proposal_1',
+  title: 'Check dependency advisories',
+  targetType: 'bot',
+  targetId: 'bot_sec',
+  projectId: 'proj_1',
+  scheduleKind: 'cron',
+  scheduleExpr: '0 9 * * 1-5',
+  timezone: 'UTC',
+  instructions: 'Scan workspace lockfiles and open a summary if critical CVEs are detected.',
+  goalLabel: 'Security Hygiene',
+  sessionMode: 'reused',
+  reusedSessionId: 'sess_sec_1',
+  deliveryRule: 'on_change',
+  enabled: true,
+  state: 'needs_you',
+  nextRunAt: new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString(),
+  lastRunAt: new Date(Date.now() - 21 * 60 * 60 * 1000).toISOString(),
+  lastOutputHash: 'abc123',
+  blockerKind: 'approve_once',
+  blockerMessage: 'Needs approval to open a pull request on erneste/core.',
+  createdBy: 'user',
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+};

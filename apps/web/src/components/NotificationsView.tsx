@@ -1,15 +1,5 @@
 import { useMemo, useState } from 'react';
-import {
-  AlertCircle,
-  AlertTriangle,
-  Bell,
-  BellOff,
-  Bot as BotIcon,
-  Check,
-  CheckCheck,
-  Info,
-  Sparkles,
-} from 'lucide-react';
+import { Bell, BellOff, Check, CheckCheck } from 'lucide-react';
 import type { BlockerActionType } from './ScheduledTasksView';
 
 export type NotificationKind = 'info' | 'change' | 'needs_you' | 'error';
@@ -38,32 +28,6 @@ export interface NotificationsViewProps {
   onToggleBrowserNotifications: () => void;
 }
 
-const KIND_META: Record<
-  NotificationKind,
-  { label: string; className: string; Icon: typeof Info }
-> = {
-  info: {
-    label: 'Info',
-    className: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-    Icon: Info,
-  },
-  change: {
-    label: 'Change',
-    className: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-    Icon: Sparkles,
-  },
-  needs_you: {
-    label: 'Needs you',
-    className: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-    Icon: AlertTriangle,
-  },
-  error: {
-    label: 'Error',
-    className: 'bg-red-500/15 text-red-300 border-red-500/30',
-    Icon: AlertCircle,
-  },
-};
-
 function formatTimestamp(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
@@ -86,157 +50,174 @@ export function NotificationsView({
 }: NotificationsViewProps) {
   const [unreadOnly, setUnreadOnly] = useState(false);
 
-  const visibleNotifications = useMemo(() => {
-    if (!unreadOnly) return notifications;
-    return notifications.filter((n) => !n.readAt);
-  }, [notifications, unreadOnly]);
+  const visible = useMemo(
+    () => (unreadOnly ? notifications.filter((n) => !n.readAt) : notifications),
+    [notifications, unreadOnly],
+  );
+
+  const urgent = useMemo(
+    () => visible.filter((n) => n.kind === 'needs_you' || n.kind === 'error'),
+    [visible],
+  );
+
+  const ambient = useMemo(
+    () => visible.filter((n) => n.kind !== 'needs_you' && n.kind !== 'error'),
+    [visible],
+  );
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-6 py-4">
-        <div className="flex items-center gap-2.5">
-          <Bell size={20} className="text-[var(--accent)]" />
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-[16px] font-semibold">Notifications</h1>
-              {unreadCount > 0 && (
-                <span className="inline-flex items-center rounded-full bg-[var(--accent)] px-2 py-0.5 text-[11px] font-medium text-white">
-                  {unreadCount} unread
-                </span>
-              )}
-            </div>
-            <p className="text-[12px] text-[var(--muted)]">
-              Updates, changes, and blockers from your Bots and Scheduled Tasks
-            </p>
+    <div className="mx-auto flex h-full w-full max-w-3xl flex-col px-6 py-6 text-xs">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+        <div className="flex items-center gap-3">
+          <h1 className="text-base font-semibold text-[var(--text)]">Notifications</h1>
+          <div className="inline-flex rounded-md border border-[var(--border)] bg-[var(--side)] p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setUnreadOnly(false)}
+              className={`rounded px-2 py-0.5 ${
+                !unreadOnly
+                  ? 'bg-[var(--card)] font-medium text-[var(--text)]'
+                  : 'text-[var(--muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              onClick={() => setUnreadOnly(true)}
+              className={`rounded px-2 py-0.5 ${
+                unreadOnly
+                  ? 'bg-[var(--card)] font-medium text-[var(--text)]'
+                  : 'text-[var(--muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              Unread ({unreadCount})
+            </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setUnreadOnly((v) => !v)}
-            className={`rounded-md border px-3 py-1.5 text-[12px] ${
-              unreadOnly
-                ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]'
-                : 'border-[var(--border)] bg-[var(--card)] text-[var(--muted)] hover:text-[var(--text)]'
-            }`}
-          >
-            Unread only
-          </button>
-
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onToggleBrowserNotifications}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-[12px] ${
-              browserNotificationsEnabled
-                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                : 'border-[var(--border)] bg-[var(--card)] text-[var(--muted)] hover:text-[var(--text)]'
-            }`}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[11px] text-[var(--muted)] hover:text-[var(--text)]"
           >
-            {browserNotificationsEnabled ? <Bell size={13} /> : <BellOff size={13} />}
-            Browser alerts: {browserNotificationsEnabled ? 'On' : 'Off'}
+            {browserNotificationsEnabled ? <Bell size={12} /> : <BellOff size={12} />}
+            <span>{browserNotificationsEnabled ? 'Alerts on' : 'Alerts off'}</span>
           </button>
-
-          <button
-            type="button"
-            disabled={unreadCount === 0}
-            onClick={onMarkAllRead}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-[12px] text-[var(--text)] hover:bg-white/5 disabled:opacity-40"
-          >
-            <CheckCheck size={14} />
-            Mark all read
-          </button>
+          {unreadCount > 0 && (
+            <button
+              type="button"
+              onClick={onMarkAllRead}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[11px] text-[var(--text)] hover:border-[var(--accent)]"
+            >
+              <CheckCheck size={12} />
+              <span>Mark all read</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* List */}
-      <div className="flex-1 overflow-y-auto px-6 py-4">
-        {visibleNotifications.length === 0 ? (
-          <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border)] py-16 text-center">
-            <Bell size={24} className="mb-2 text-[var(--muted)]" />
-            <p className="text-[13px] text-[var(--text)]">
-              {unreadOnly ? 'No unread notifications' : 'No notifications yet'}
-            </p>
-            <p className="mt-1 text-[12px] text-[var(--muted)]">
-              When a Bot or scheduled task needs you or detects a change, it will appear here.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {visibleNotifications.map((item) => {
-              const isUnread = !item.readAt;
-              const meta = KIND_META[item.kind] ?? KIND_META.info;
-              const KindIcon = meta.Icon;
-
-              return (
-                <div
-                  key={item.id}
-                  className={`rounded-lg border p-4 transition-colors ${
-                    isUnread
-                      ? 'border-[var(--accent)]/40 bg-[var(--card)]'
-                      : 'border-[var(--border)] bg-[var(--card)]/60 opacity-85'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {isUnread && (
-                          <span
-                            className="size-2 shrink-0 rounded-full bg-[var(--accent)]"
-                            aria-label="Unread"
-                          />
-                        )}
+      {visible.length === 0 ? (
+        <div className="py-12 text-center text-xs text-[var(--muted)]">
+          {unreadOnly ? 'No unread notifications.' : 'No notifications yet.'}
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {urgent.length > 0 && (
+            <section className="space-y-1.5">
+              <div className="text-xs font-medium text-[var(--muted)]">
+                Requires action ({urgent.length})
+              </div>
+              <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--card)]">
+                {urgent.map((n) => (
+                  <div
+                    key={n.id}
+                    className={`flex items-start justify-between gap-3 px-3.5 py-2.5 ${
+                      n.readAt ? 'opacity-70' : ''
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
                         <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${meta.className}`}
-                        >
-                          <KindIcon size={10} />
-                          {meta.label}
-                        </span>
-                        <h3 className="text-[13px] font-medium text-[var(--text)]">{item.title}</h3>
-                        <span className="text-[11px] text-[var(--muted)]">
-                          {formatTimestamp(item.createdAt)}
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                            n.kind === 'error' ? 'bg-red-400' : 'bg-amber-400'
+                          }`}
+                        />
+                        <span className="font-medium text-[var(--text)]">{n.title}</span>
+                        <span className="font-mono text-[10px] text-[var(--muted)]">
+                          {formatTimestamp(n.createdAt)}
                         </span>
                       </div>
-
-                      {item.body && (
-                        <p className="whitespace-pre-wrap text-[12px] leading-relaxed text-[var(--muted)]">
-                          {item.body}
-                        </p>
-                      )}
+                      <p className="mt-0.5 pl-3.5 text-[11px] text-[var(--muted)]">{n.body}</p>
                     </div>
-
                     <div className="flex shrink-0 items-center gap-1.5">
-                      {item.botId && onSelectBot && (
+                      {n.botId && onSelectBot && (
                         <button
                           type="button"
-                          onClick={() => onSelectBot(item.botId!)}
-                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] text-[var(--text)] hover:bg-white/5"
+                          onClick={() => onSelectBot(n.botId!)}
+                          className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--text)] hover:border-[var(--accent)]"
                         >
-                          <BotIcon size={12} />
-                          Open Bot
+                          Open bot
                         </button>
                       )}
-                      {isUnread && (
+                      {!n.readAt && (
                         <button
                           type="button"
-                          onClick={() => onMarkRead(item.id)}
-                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] text-[var(--muted)] hover:text-[var(--text)]"
+                          onClick={() => onMarkRead(n.id)}
+                          className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--muted)] hover:text-[var(--text)]"
+                          title="Mark read"
                         >
-                          <Check size={12} />
-                          Mark read
+                          <Check size={11} />
+                          <span>{n.actionType ? n.actionType.replace('_', ' ') : 'Done'}</span>
                         </button>
                       )}
                     </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {ambient.length > 0 && (
+            <section className="space-y-1.5">
+              <div className="text-xs font-medium text-[var(--muted)]">
+                Activity ({ambient.length})
+              </div>
+              <div className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
+                {ambient.map((n) => (
+                  <div
+                    key={n.id}
+                    className={`flex items-baseline justify-between gap-3 py-2 ${
+                      n.readAt ? 'opacity-70' : ''
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <span className="font-medium text-[var(--text)]">{n.title}</span>
+                      <span className="ml-2 text-[var(--muted)]">{n.body}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="font-mono text-[10px] text-[var(--muted)]">
+                        {formatTimestamp(n.createdAt)}
+                      </span>
+                      {!n.readAt && (
+                        <button
+                          type="button"
+                          onClick={() => onMarkRead(n.id)}
+                          className="text-[11px] text-[var(--muted)] hover:text-[var(--text)]"
+                          title="Mark read"
+                        >
+                          <Check size={12} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
     </div>
   );
 }
-
-export default NotificationsView;
