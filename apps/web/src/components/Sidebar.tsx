@@ -241,16 +241,23 @@ export function Sidebar({
       }
     >
       <div className={'brand ' + (collapsed ? 'flex-col justify-center gap-2 px-0!' : 'justify-between')}>
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           onClick={onNew}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onNew();
+            }
+          }}
           aria-label="New session"
           title="New session"
-          className="flex items-center gap-2.5 overflow-hidden text-left hover:opacity-90"
+          className="flex cursor-pointer items-center gap-2.5 overflow-hidden"
         >
           <HatIcon />
           {!collapsed && <span className="truncate">Erneste</span>}
-        </button>
+        </div>
         <button
           type="button"
           onClick={toggleCollapsed}
