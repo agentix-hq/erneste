@@ -215,3 +215,28 @@ test("idle reaper and native authentication construct container commands", async
     "fx",
   ]);
 });
+
+test("HarnessAuth.checkStatus reports OpenCode ready with free models even without provider auth", async () => {
+  const { HarnessAuth } = await import("../src");
+  const freeOnlyAuth = new HarnessAuth({
+    async run() {
+      return { exitCode: 0, stdout: JSON.stringify({ ok: true, providers: [] }), stderr: "" };
+    },
+  });
+  const freeStatus = await freeOnlyAuth.checkStatus("opencode");
+  expect(freeStatus.authenticated).toBe(true);
+  expect(freeStatus.authStatus).toMatch(/free models/i);
+
+  const withProviderAuth = new HarnessAuth({
+    async run() {
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({ ok: true, providers: ["openai", "anthropic"] }),
+        stderr: "",
+      };
+    },
+  });
+  const providerStatus = await withProviderAuth.checkStatus("opencode");
+  expect(providerStatus.authenticated).toBe(true);
+  expect(providerStatus.authStatus).toContain("openai, anthropic");
+});

@@ -167,3 +167,51 @@ test("ACP maps thought and tool updates and reports errors", async () => {
     "error",
   ]);
 });
+
+test("ACP handles session/request_permission and extracts cachedReadTokens", async () => {
+  const sent: any[] = [];
+  const transport = new MockTransport((message, respond) => {
+    sent.push(message);
+    if (message.method === "session/prompt") {
+      respond({
+        jsonrpc: "2.0",
+        id: 99,
+        method: "session/request_permission",
+        params: {
+          sessionId: "s",
+          options: [
+            { optionId: "reject", kind: "reject_once" },
+            { optionId: "allow", kind: "allow_once" },
+          ],
+        },
+      });
+      respond({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: {
+          stopReason: "end_turn",
+          usage: {
+            inputTokens: 120,
+            outputTokens: 15,
+            cachedReadTokens: 64,
+          },
+        },
+      });
+    }
+  });
+  const events = await Array.fromAsync(
+    new AcpClient(transport).prompt("s", "run tool"),
+  );
+  expect(sent).toContainEqual({
+    jsonrpc: "2.0",
+    id: 99,
+    result: { outcome: { outcome: "selected", optionId: "allow" } },
+  });
+  const usageEvent = events.find((e) => e.type === "usage");
+  expect(usageEvent).toBeDefined();
+  if (usageEvent?.type === "usage") {
+    expect(usageEvent.usage.inputTokens).toBe(120);
+    expect(usageEvent.usage.outputTokens).toBe(15);
+    expect(usageEvent.usage.cacheReadInputTokens).toBe(64);
+  }
+});

@@ -38,8 +38,8 @@ const HARNESS_META: Record<
   opencode: {
     name: 'OpenCode',
     badge: 'O',
-    description: 'OpenCode native ACP harness with multi-provider model support.',
-    defaultAuthHint: 'Authenticate inside the sandbox with opencode auth login.',
+    description: 'OpenCode native ACP harness with built-in free models and multi-provider support.',
+    defaultAuthHint: 'Works out of the box with OpenCode free models. Optionally add Provider Logins or run opencode auth login for extra providers.',
   },
   antigravity: {
     name: 'Antigravity',
@@ -107,7 +107,7 @@ export function ConnectHarnessModal({
       if (autoStart) {
         await ernesteApi.sandboxes.start(targetId);
       }
-      if (runAuth && (harness !== 'fx' || apiKey.trim())) {
+      if (runAuth && (harness !== 'fx' || apiKey.trim()) && (harness !== 'opencode' || apiKey.trim())) {
         await ernesteApi.sandboxes.login(targetId, apiKey.trim() || undefined).catch(() => {});
       }
       await onConnected(targetId);

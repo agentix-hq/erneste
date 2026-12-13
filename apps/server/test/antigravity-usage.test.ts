@@ -170,4 +170,105 @@ describe('antigravity usage persistence & quota endpoint', () => {
     expect(body.totals).toBeUndefined();
     expect(body.runs).toBeUndefined();
   });
+
+  test('preserves last active authentication and usage data when a sandbox is stopped, and clears it on logout', async () => {
+    const db = createDb(':memory:');
+    const runtime = createRuntime(db);
+
+    let sandboxRunning = true;
+    runtime.dockerManager.listStatuses = async (ids = []) =>
+      Object.fromEntries(ids.map((id) => [id, id === 'codex' && sandboxRunning ? 'running' : 'stopped']));
+    runtime.harnessAuth.checkStatus = async (harness) => {
+      if (harness === 'codex' && sandboxRunning) {
+        return {
+          authenticated: true,
+          authStatus: 'Logged in using ChatGPT',
+          usageLimits: {
+            summary: 'Codex Usage',
+            windows: [{ label: '5-hour window', usedPercent: 42, resetsAt: '2026-12-13T18:00:00.000Z' }],
+          },
+        };
+      }
+      return { authenticated: false, authStatus: 'Error response from daemon: container is not running' };
+    };
+    runtime.harnessAuth.logout = async () => ({ exitCode: 0, stdout: 'Logged out', stderr: '' });
+
+    const app = createApp(db, { requireAuth: false, runtime });
+
+    // 1. While running, auth + usage data is returned and persisted
+    const runningRes = await app.request('/api/sandboxes');
+    expect(runningRes.status).toBe(200);
+    const runningBody = (await runningRes.json()) as {
+      sandboxes: Array<{ harness: string; status: string; authenticated: boolean; authStatus: string; usageLimits?: { summary?: string; windows?: Array<{ label: string; usedPercent?: number }> } }>;
+    };
+    const codexRunning = runningBody.sandboxes.find((s) => s.harness === 'codex');
+    expect(codexRunning?.status).toBe('running');
+    expect(codexRunning?.authenticated).toBe(true);
+    expect(codexRunning?.authStatus).toBe('Logged in using ChatGPT');
+    expect(codexRunning?.usageLimits?.summary).toBe('Codex Usage');
+
+    // 2. When stopped, last active auth + usage data is preserved
+    sandboxRunning = false;
+    const stoppedRes = await app.request('/api/sandboxes');
+    expect(stoppedRes.status).toBe(200);
+    const stoppedBody = (await stoppedRes.json()) as typeof runningBody;
+    const codexStopped = stoppedBody.sandboxes.find((s) => s.harness === 'codex');
+    expect(codexStopped?.status).toBe('stopped');
+    expect(codexStopped?.authenticated).toBe(true);
+    expect(codexStopped?.authStatus).toBe('Logged in using ChatGPT');
+    expect(codexStopped?.usageLimits?.windows?.[0]?.usedPercent).toBe(42);
+
+    // 3. After logout, cached auth data is cleared
+    const logoutRes = await app.request('/api/sandboxes/codex/logout', { method: 'POST' });
+    expect(logoutRes.status).toBe(200);
+    const afterLogoutRes = await app.request('/api/sandboxes');
+    const afterLogoutBody = (await afterLogoutRes.json()) as typeof runningBody;
+    const codexAfterLogout = afterLogoutBody.sandboxes.find((s) => s.harness === 'codex');
+    expect(codexAfterLogout?.authenticated).toBe(false);
+    expect(codexAfterLogout?.authStatus).toBe('Sandbox stopped');
+    expect(codexAfterLogout?.usageLimits).toBeUndefined();
+  });
+
+  test('GET /api/harnesses/antigravity/quota preserves last active quota when sandbox is stopped', async () => {
+    const db = createDb(':memory:');
+    const runtime = createRuntime(db);
+
+    let running = true;
+    runtime.harnessAuth.checkStatus = async () => {
+      if (running) {
+        return {
+          authenticated: true,
+          authStatus: 'Logged in to Antigravity',
+          usageLimits: {
+            summary: 'Antigravity Pro Quota',
+            windows: [{ label: 'Gemini 4 Neon', usedPercent: 25 }],
+          },
+        };
+      }
+      return {
+        authenticated: false,
+        authStatus: 'Error response from daemon: container erneste-antigravity is not running',
+      };
+    };
+
+    const app = createApp(db, { requireAuth: false, runtime });
+
+    const activeRes = await app.request('/api/harnesses/antigravity/quota?connectionId=antigravity');
+    expect(activeRes.status).toBe(200);
+    const activeBody = (await activeRes.json()) as {
+      authenticated: boolean;
+      summary: string;
+      windows: Array<{ label: string; usedPercent: number; remainingPercent: number }>;
+    };
+    expect(activeBody.authenticated).toBe(true);
+    expect(activeBody.windows).toEqual([{ label: 'Gemini 4 Neon', usedPercent: 25, remainingPercent: 75 }]);
+
+    running = false;
+    const stoppedRes = await app.request('/api/harnesses/antigravity/quota?connectionId=antigravity');
+    expect(stoppedRes.status).toBe(200);
+    const stoppedBody = (await stoppedRes.json()) as typeof activeBody;
+    expect(stoppedBody.authenticated).toBe(true);
+    expect(stoppedBody.summary).toBe('Antigravity Pro Quota');
+    expect(stoppedBody.windows).toEqual([{ label: 'Gemini 4 Neon', usedPercent: 25, remainingPercent: 75 }]);
+  });
 });

@@ -65,6 +65,7 @@ function extractUsageMetrics(payload: unknown): UsageMetrics | null {
     "cache_read_input_tokens",
     "cacheReadTokens",
     "cache_read_tokens",
+    "cachedReadTokens",
     "cachedContentTokenCount",
     "cachedTokens",
     "cached_tokens",
@@ -217,6 +218,34 @@ export class AcpClient {
       msg.error
         ? p.reject(new Error(msg.error.message))
         : p.resolve(msg.result);
+      return;
+    }
+    if (
+      (typeof msg.id === "number" || typeof msg.id === "string") &&
+      msg.method === "session/request_permission"
+    ) {
+      const options = Array.isArray(msg.params?.options)
+        ? msg.params.options
+        : [];
+      const selected =
+        options.find(
+          (o: any) => o?.kind === "allow_once" || o?.kind === "allow_always",
+        ) ?? options[0];
+      try {
+        this.transport.write(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              outcome: selected?.optionId
+                ? { outcome: "selected", optionId: selected.optionId }
+                : { outcome: "cancelled" },
+            },
+          }),
+        );
+      } catch {
+        // ignore write errors on closed transport
+      }
       return;
     }
     if (msg.method !== "session/update") return;
