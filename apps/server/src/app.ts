@@ -1,6 +1,7 @@
 import { voiceRoutes } from './voice';
 import { createScheduledTasksRoutes } from './routes/scheduled-tasks';
 import { createBotsRoutes } from './routes/bots';
+import { createBotHooksRoutes } from './bot-triggers';
 import { createNotificationsRoutes } from './routes/notifications';
 import { registerProviderLoginRoutes } from './provider-logins';
 import { createHash, randomBytes } from 'node:crypto';
@@ -280,6 +281,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         path === '/api/health' ||
         path.startsWith('/api/auth/') ||
         path === '/api/mcp' ||
+        path.startsWith('/api/hooks/bots/') ||
         /^\/api\/tools\/remote-mcps\/[^/]+\/oauth\/callback$/.test(path)
       ) {
         return next();
@@ -4094,6 +4096,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   // Mount Scheduled Tasks (#15), Bots & Notifications (#18) sub-routers after /api/* auth middleware
   app.route('/api/scheduled-tasks', createScheduledTasksRoutes({ db, scheduler: runtime.scheduler, broadcast }));
   app.route('/api/bots', createBotsRoutes({ db, broadcast, runTask: (taskId, opts) => runtime.scheduler.runTask(taskId, opts) }));
+  app.route('/api/hooks/bots', createBotHooksRoutes({ db, broadcast }));
   app.route('/api/notifications', createNotificationsRoutes({ db, broadcast }));
 
   registerProviderLoginRoutes(app, { db, harnessAuth: runtime.harnessAuth });

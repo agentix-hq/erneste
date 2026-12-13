@@ -6,11 +6,19 @@ import type { ErnesteDb } from '../db';
 import {
   bots,
   botSubagentThreads,
+  botTriggerDeliveries,
+  botTriggers,
   chatSessions,
   messages,
   scheduledTasks,
   taskRuns,
 } from '../db/schema';
+import {
+  encryptTriggerSecret,
+  generateTriggerSecret,
+  hashTriggerSecret,
+  serializeTrigger,
+} from '../bot-triggers';
 
 export function intersectAllowedTools(parentTools: string[], requestedTools?: string[]): string[] {
   if (parentTools.length === 0) return [];
@@ -219,6 +227,8 @@ export function createBotsRoutes(deps: {
     }
 
     db.delete(botSubagentThreads).where(eq(botSubagentThreads.botId, id)).run();
+    db.delete(botTriggerDeliveries).where(eq(botTriggerDeliveries.botId, id)).run();
+    db.delete(botTriggers).where(eq(botTriggers.botId, id)).run();
 
     const botTasks = db
       .select({ id: scheduledTasks.id })
@@ -637,6 +647,153 @@ export function createBotsRoutes(deps: {
     }
 
     return c.json({ task: updated });
+  });
+
+  // List triggers for a bot
+  app.get('/:id/triggers', (c) => {
+    const botId = c.req.param('id');
+    const bot = db.select().from(bots).where(eq(bots.id, botId)).get();
+    if (!bot) {
+      return c.json({ error: 'Bot not found' }, 404);
+    }
+
+    const rows = db
+      .select()
+      .from(botTriggers)
+      .where(eq(botTriggers.botId, botId))
+      .orderBy(desc(botTriggers.createdAt))
+      .all();
+
+    return c.json({ triggers: rows.map(serializeTrigger) });
+  });
+
+  // Create a bot trigger (returns raw secret once)
+  app.post('/:id/triggers', async (c) => {
+    const botId = c.req.param('id');
+    const bot = db.select().from(bots).where(eq(bots.id, botId)).get();
+    if (!bot) {
+      return c.json({ error: 'Bot not found' }, 404);
+    }
+
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name) {
+      return c.json({ error: 'Trigger name is required' }, 400);
+    }
+
+    const kind = body.kind === 'git_hook' ? 'git_hook' : 'webhook';
+    const eventFilter =
+      typeof body.eventFilter === 'string' && body.eventFilter.trim()
+        ? body.eventFilter.trim()
+        : null;
+    const promptTemplate = typeof body.promptTemplate === 'string' ? body.promptTemplate : '';
+    const enabled = typeof body.enabled === 'boolean' ? body.enabled : true;
+
+    const rawSecret = generateTriggerSecret();
+    const secretHash = hashTriggerSecret(rawSecret);
+    const secretEnc = encryptTriggerSecret(rawSecret);
+    const now = new Date().toISOString();
+    const triggerId = `trig-${crypto.randomUUID()}`;
+
+    db.insert(botTriggers)
+      .values({
+        id: triggerId,
+        botId,
+        name,
+        kind,
+        eventFilter,
+        secretHash,
+        secretEnc,
+        promptTemplate,
+        enabled,
+        lastTriggeredAt: null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    const created = db.select().from(botTriggers).where(eq(botTriggers.id, triggerId)).get()!;
+    const serialized = serializeTrigger(created);
+    broadcast('bot:trigger_created', { botId, trigger: serialized });
+    return c.json({ trigger: serialized, secret: rawSecret }, 201);
+  });
+
+  // Update a bot trigger (pause/resume, edit filter/template/name)
+  app.patch('/:id/triggers/:triggerId', async (c) => {
+    const botId = c.req.param('id');
+    const triggerId = c.req.param('triggerId');
+    const existing = db
+      .select()
+      .from(botTriggers)
+      .where(and(eq(botTriggers.id, triggerId), eq(botTriggers.botId, botId)))
+      .get();
+    if (!existing) {
+      return c.json({ error: 'Trigger not found' }, 404);
+    }
+
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const now = new Date().toISOString();
+    const updates: Partial<typeof botTriggers.$inferInsert> = { updatedAt: now };
+
+    if (typeof body.name === 'string' && body.name.trim()) updates.name = body.name.trim();
+    if (body.kind === 'webhook' || body.kind === 'git_hook') updates.kind = body.kind;
+    if (body.eventFilter === null) {
+      updates.eventFilter = null;
+    } else if (typeof body.eventFilter === 'string') {
+      updates.eventFilter = body.eventFilter.trim() || null;
+    }
+    if (typeof body.promptTemplate === 'string') updates.promptTemplate = body.promptTemplate;
+    if (typeof body.enabled === 'boolean') updates.enabled = body.enabled;
+
+    db.update(botTriggers).set(updates).where(eq(botTriggers.id, triggerId)).run();
+    const updated = db.select().from(botTriggers).where(eq(botTriggers.id, triggerId)).get()!;
+    const serialized = serializeTrigger(updated);
+    broadcast('bot:trigger_updated', { botId, trigger: serialized });
+    return c.json({ trigger: serialized });
+  });
+
+  // Delete a bot trigger and its delivery history
+  app.delete('/:id/triggers/:triggerId', (c) => {
+    const botId = c.req.param('id');
+    const triggerId = c.req.param('triggerId');
+    const existing = db
+      .select()
+      .from(botTriggers)
+      .where(and(eq(botTriggers.id, triggerId), eq(botTriggers.botId, botId)))
+      .get();
+    if (!existing) {
+      return c.json({ error: 'Trigger not found' }, 404);
+    }
+
+    db.delete(botTriggerDeliveries).where(eq(botTriggerDeliveries.triggerId, triggerId)).run();
+    db.delete(botTriggers).where(eq(botTriggers.id, triggerId)).run();
+    broadcast('bot:trigger_deleted', { botId, triggerId });
+    return c.json({ ok: true, id: triggerId });
+  });
+
+  // List recent trigger deliveries (event feed) for a bot
+  app.get('/:id/triggers/deliveries', (c) => {
+    const botId = c.req.param('id');
+    const bot = db.select().from(bots).where(eq(bots.id, botId)).get();
+    if (!bot) {
+      return c.json({ error: 'Bot not found' }, 404);
+    }
+
+    const triggerId = c.req.query('triggerId');
+    const conditions = [eq(botTriggerDeliveries.botId, botId)];
+    if (triggerId) {
+      conditions.push(eq(botTriggerDeliveries.triggerId, triggerId));
+    }
+
+    const deliveries = db
+      .select()
+      .from(botTriggerDeliveries)
+      .where(and(...conditions))
+      .orderBy(desc(botTriggerDeliveries.createdAt))
+      .limit(50)
+      .all();
+
+    return c.json({ deliveries });
   });
 
   return app;

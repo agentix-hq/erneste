@@ -7,6 +7,12 @@ import type { ConnectorToolTransport } from './remote-mcp';
 import type { ToolDefinition } from './plugins';
 import type { WebSearchProvider } from './web-search';
 import { runCodeMode } from './code-mode';
+import {
+  BOT_META_TOOL_DEFINITIONS,
+  dispatchBotMetaTool,
+  isBotMetaTool,
+  type BotMetaToolProvider,
+} from './bot-meta-tools';
 export type ContextTier = 'compact' | 'standard' | 'full';
 export const OUTPUT_TIER_LIMITS: Record<ContextTier, number> = {
   compact: 4_096,
@@ -40,7 +46,11 @@ export class McpGateway {
     private sources: ConnectorToolTransport[],
     private approvals: ApprovalManager,
     private search: WebSearchProvider,
+    private botMetaProvider?: BotMetaToolProvider,
   ) {}
+  setBotMetaProvider(provider: BotMetaToolProvider | undefined) {
+    this.botMetaProvider = provider;
+  }
   private capOutput(value: unknown, tier: ContextTier): unknown {
     const limit = OUTPUT_TIER_LIMITS[tier];
     const serialized =
@@ -93,6 +103,12 @@ export class McpGateway {
       ),
     );
     const tools = settled.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+    if (this.botMetaProvider) {
+      const botId = await this.botMetaProvider.resolveBotForMainSession(ctx.sessionId);
+      if (botId) {
+        tools.push(...BOT_META_TOOL_DEFINITIONS);
+      }
+    }
     const allowed = tools.filter((t) => evaluatePolicy(ctx.policy, t.name) !== 'deny');
     const q = query.trim().toLowerCase();
     const tokens = q ? q.split(/\s+/).filter((tok) => tok.length >= 2) : [];
@@ -144,6 +160,19 @@ export class McpGateway {
       }))
     )
       throw new Error('Permission denied');
+    if (isBotMetaTool(name)) {
+      if (!this.botMetaProvider) {
+        throw new Error('Bot meta-tools are not configured');
+      }
+      const botId = await this.botMetaProvider.resolveBotForMainSession(ctx.sessionId);
+      if (!botId) {
+        throw new Error('Bot meta-tools are only available to a Bot main session');
+      }
+      return this.capOutput(
+        await dispatchBotMetaTool(this.botMetaProvider, botId, name, args),
+        ctx.tier,
+      );
+    }
     for (const source of this.sources)
       if ((await source.tools()).some((t) => t.name === name))
         return this.capOutput(await source.execute(name, args), ctx.tier);

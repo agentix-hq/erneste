@@ -85,8 +85,8 @@ Add a `bot_triggers` table and inbound webhook endpoint so external systems (Git
 4. **Slice 4 — Web UI: Triggers Management & Event Feed**
 
 ## Acceptance Criteria
-- [ ] `GLOSSARY.md` clearly distinguishes `Agent Profile` / `Session`, `Project`, and `Bot` with concrete guidance.
-- [ ] Messaging a Bot's main thread allows the Bot to autonomously spawn, list, message, and stop subthreads via MCP meta-tools, while subthreads cannot spawn further subthreads or exceed the Bot's `allowedTools`.
-- [ ] An inbound webhook to `/api/hooks/bots/:triggerId` with a valid signature injects an untrusted-framed event into the Bot's main thread; invalid signatures are rejected with `401`.
-- [ ] A triggered PR/issue flow can spawn a restricted subthread and fail closed on `ask`-gated actions until approved by the user.
-- [ ] Users can create, copy the secret for, pause, and delete Bot triggers in the Web UI.
+- [x] `GLOSSARY.md` clearly distinguishes `Agent Profile` / `Session`, `Project`, and `Bot` with concrete guidance.
+- [x] Messaging a Bot's main thread allows the Bot to autonomously spawn, list, message, and stop subthreads via MCP meta-tools, while subthreads cannot spawn further subthreads or exceed the Bot's `allowedTools`.
+- [x] An inbound webhook to `/api/hooks/bots/:triggerId` with a valid signature injects an untrusted-framed event into the Bot's main thread; invalid signatures are rejected with `401`.
+- [x] A triggered PR/issue flow can spawn a restricted subthread and fail closed on `ask`-gated actions until approved by the user.
+- [x] Users can create, copy the secret for, pause, and delete Bot triggers in the Web UI.

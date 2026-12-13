@@ -12,8 +12,10 @@ import {
   Send,
   Settings2,
   Square,
+  Webhook,
   X,
 } from 'lucide-react';
+import { BotTriggersPanel } from './BotTriggersPanel';
 import { HatIcon } from './HatIcon';
 import {
   TaskCard,
@@ -83,7 +85,7 @@ const SUBAGENT_STATUS_STYLES: Record<BotSubagentStatus, string> = {
 };
 
 export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProps) {
-  const [activeTab, setActiveTab] = useState<'session' | 'tasks'>('session');
+  const [activeTab, setActiveTab] = useState<'session' | 'tasks' | 'triggers'>('session');
 
   // Session tab state
   const [messages, setMessages] = useState<SessionMessage[]>([]);
@@ -453,6 +455,20 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProp
                 {needsYouCount}
               </span>
             )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'triggers'}
+            onClick={() => setActiveTab('triggers')}
+            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 font-medium transition-colors ${
+              activeTab === 'triggers'
+                ? 'bg-[var(--card)] text-[var(--text)]'
+                : 'text-[var(--muted)] hover:text-[var(--text)]'
+            }`}
+          >
+            <Webhook size={13} />
+            Triggers
           </button>
         </div>
 
@@ -1022,6 +1038,8 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProp
           )}
         </div>
       )}
+
+      {activeTab === 'triggers' && <BotTriggersPanel botId={bot.id} />}
     </div>
   );
 }
