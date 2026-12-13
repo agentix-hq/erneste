@@ -154,6 +154,6 @@ Replace Docker workspace bind-mounts with a unified, harness-agnostic **MCP work
 ---
 
 ## Progress
-- [ ] Slice 1: Remove Sandbox `/workspace` Mount & Add Session-Scoped MCP Identity
-- [ ] Slice 2: `workspace_file` Top-Level MCP Tool & Version History Persistence
-- [ ] Slice 3: Web UI: "Edited files" Section & Right-Sidebar Tabbed File Viewer with Version History
+- [x] Slice 1: Remove Sandbox `/workspace` Mount & Add Session-Scoped MCP Identity
+- [x] Slice 2: `workspace_file` Top-Level MCP Tool & Version History Persistence
+- [x] Slice 3: Web UI: "Edited files" Section & Right-Sidebar Tabbed File Viewer with Version History

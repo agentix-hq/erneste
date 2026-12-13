@@ -275,7 +275,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     .post('/api/auth/delete-user', rpcInput<{ json: Record<string, never> }>(), (c) => handleAuth(c.req.raw))
     .on(['GET', 'POST'], '/api/auth/*', (c) => handleAuth(c.req.raw))
 
-    // External MCP Gateway (Streamable HTTP authenticated by per-profile Bearer token)
+    // External & Sandbox MCP Gateway (Streamable HTTP authenticated by Bearer token)
     .on(['POST', 'DELETE'], '/api/mcp', rpcInput<{ json?: { jsonrpc: '2.0'; id?: string | number | null; method: string; params?: Record<string, unknown> } }>(), async (c) => {
       return handleMcpHttpRequest(c.req.raw, runtime.gateway, async (token) => {
         const tokenHash = hashToken(token);
@@ -286,10 +286,13 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           .from(schema.permissionRules)
           .where(eq(schema.permissionRules.agentProfileId, found.agentProfileId))
           .all();
+        const boundSession = found.sessionId
+          ? db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, found.sessionId)).get()
+          : undefined;
         return {
           profileId: found.agentProfileId,
-          sessionId: `external-${found.id}`,
-          tier: 'standard',
+          sessionId: boundSession ? boundSession.id : `external-${found.id}`,
+          tier: (boundSession?.contextTier as ContextTier | undefined) ?? 'standard',
           policy: {
             rules: rules.map((r) => ({ pattern: r.toolPattern, decision: r.action as 'allow' | 'ask' | 'deny' })),
           },
@@ -826,7 +829,24 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       if (!session) return c.json({ error: 'Session not found' }, 404);
       const sessionMessages = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
       const approvals = db.select().from(schema.approvalRequests).where(eq(schema.approvalRequests.sessionId, id)).all();
-      return c.json({ session, messages: sessionMessages, approvals });
+      const editedFilesByMessage = runtime.workspaceFileService.getEditedFilesByMessage(id);
+      return c.json({ session, messages: sessionMessages, approvals, editedFilesByMessage });
+    })
+
+    .get('/api/sessions/:id/file-history', (c) => {
+      const id = c.req.param('id');
+      const relPath = c.req.query('path') ?? '';
+      if (!relPath.trim()) {
+        return c.json({ error: 'path query parameter is required' }, 400);
+      }
+      const session = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
+      if (!session) return c.json({ error: 'Session not found' }, 404);
+      try {
+        const history = runtime.workspaceFileService.getFileHistory(id, relPath);
+        return c.json(history);
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : 'Failed to load file history' }, 400);
+      }
     })
 
     .patch('/api/sessions/:id', rpcInput<{ json: SessionInput }>(), async (c) => {
@@ -1387,18 +1407,19 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           const starting = !active || active.harness !== currentSession.harness;
           if (!active || starting) {
             const workspace = runtime.resolveSessionWorkspaceDir(currentSession);
-            let mcpToken = runtime.sandboxMcpTokens.get(currentSession.agentProfileId);
+            let mcpToken = runtime.sandboxMcpTokens.get(currentSession.id);
             if (!mcpToken) {
               mcpToken = `erneste_sandbox_${crypto.randomUUID().replace(/-/g, '')}`;
               db.insert(schema.bearerTokens).values({
                 id: `tok-${crypto.randomUUID().slice(0, 8)}`,
-                label: `sandbox-mcp:${currentSession.agentProfileId}`,
+                label: `sandbox-mcp:${currentSession.id}`,
                 tokenPrefix: mcpToken.slice(0, 12),
                 tokenHash: hashToken(mcpToken),
                 agentProfileId: currentSession.agentProfileId,
+                sessionId: currentSession.id,
                 createdAt: new Date().toISOString(),
               }).run();
-              runtime.sandboxMcpTokens.set(currentSession.agentProfileId, mcpToken);
+              runtime.sandboxMcpTokens.set(currentSession.id, mcpToken);
             }
             const mcpServers = [{
               name: 'erneste',
@@ -1512,6 +1533,9 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             rawUsageJson: string;
             createdAt: string;
           }> = [];
+          const pendingAssistantMsgId = `msg-${crypto.randomUUID()}`;
+          runtime.setActiveTurnMessageId(id, pendingAssistantMsgId);
+          try {
           for await (const event of adapter.sendPrompt(harnessSession, prompt)) {
             if (event.type === 'error') throw new Error(event.message);
             if (event.type === 'text_delta') replyText += event.text;
@@ -1575,8 +1599,11 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             }
             if (event.type !== 'done') await stream.writeSSE({ event: event.type, data: JSON.stringify(event.type === 'text_delta' ? { delta: event.text } : event) });
           }
+          } finally {
+            runtime.setActiveTurnMessageId(id, null);
+          }
           const assistantMsg = {
-            id: `msg-${crypto.randomUUID()}`,
+            id: pendingAssistantMsgId,
             sessionId: id,
             role: 'assistant',
             content: replyText,
@@ -1652,7 +1679,9 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               }
             }
           }
-          await stream.writeSSE({ event: 'done', data: JSON.stringify({ message: assistantMsg }) });
+          const editedFiles =
+            runtime.workspaceFileService.getEditedFilesByMessage(id)[assistantMsg.id] ?? [];
+          await stream.writeSSE({ event: 'done', data: JSON.stringify({ message: assistantMsg, editedFiles }) });
         } catch (error) {
           await stream.writeSSE({ event: 'error', data: JSON.stringify({ error: String(error) }) });
         }
@@ -3048,25 +3077,13 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       addHarness(conn.id);
       return c.json({ added: true });
     })
-    .post('/api/sandboxes/:harness/start', rpcInput<{ json: { agentId?: string; sessionId?: string; projectId?: string } }>(), async (c) => {
+    .post('/api/sandboxes/:harness/start', rpcInput<{ json: { agentId?: string } }>(), async (c) => {
       const conn = resolveConnection(c.req.param('harness')); if (!conn) return c.json({ error: 'Unknown harness' }, 400);
       const body = await c.req.json().catch(() => ({}));
-      let workspaceDir: string | undefined;
-      if (typeof body.sessionId === 'string' && body.sessionId.trim()) {
-        const sess = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, body.sessionId.trim())).get();
-        if (sess) {
-          workspaceDir = runtime.resolveSessionWorkspaceDir(sess);
-        }
-      } else if (typeof body.projectId === 'string' && body.projectId.trim()) {
-        const projId = body.projectId.trim();
-        const proj = db.select({ id: schema.projects.id }).from(schema.projects).where(eq(schema.projects.id, projId)).get();
-        if (!proj) return c.json({ error: 'Project not found' }, 404);
-        workspaceDir = runtime.workspaceManager.ensureWorkspace('project', projId);
-      }
       const agentId = String(body.agentId ?? 'default');
       const identityDir = runtime.getAgentWorkspaceDir(agentId);
       mkdirSync(identityDir, { recursive: true });
-      const name = await runtime.dockerManager.startInstance(conn.kind, agentId, identityDir, conn.id, workspaceDir);
+      const name = await runtime.dockerManager.startInstance(conn.kind, agentId, identityDir, conn.id);
       addHarness(conn.id);
       broadcast('sandbox:status', { harness: conn.id, status: 'running' }); return c.json({ sandbox: { harness: conn.id, status: 'running' as const, name } });
     })

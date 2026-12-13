@@ -306,7 +306,7 @@ describe('Projects, Project Agent Overrides, and Library API', () => {
     });
   });
 
-  test('Project sessions apply project_agent_overrides, reject removed agents, and sandbox start validates projectId', async () => {
+  test('Project sessions apply project_agent_overrides and reject removed agents', async () => {
     await withTestApp(async ({ app }) => {
 
       const createRes = await app.request('/api/projects', {
@@ -358,14 +358,6 @@ describe('Projects, Project Agent Overrides, and Library API', () => {
         body: JSON.stringify({ agentProfileId: agentId, projectId: project.id }),
       });
       expect(removedSessRes.status).toBe(403);
-
-      // Sandbox start with nonexistent projectId returns 404
-      const sandboxRes = await app.request('/api/sandboxes/opencode/start', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ projectId: 'proj-does-not-exist' }),
-      });
-      expect(sandboxRes.status).toBe(404);
     });
   });
 });

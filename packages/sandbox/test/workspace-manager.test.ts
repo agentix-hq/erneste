@@ -154,8 +154,8 @@ describe("WorkspaceManager", () => {
   });
 });
 
-describe("docker-manager workspace mount args", () => {
-  test("mounts workspaceDir at /workspace (rw) with -w /workspace, separate from Identity Layer", () => {
+describe("docker-manager sandbox mount args", () => {
+  test("mounts only Identity Layer at /agents/<agentId>:ro with -w /agents/<agentId> and never /workspace", () => {
     const args = buildDockerRunArgs({
       name: "erneste-opencode",
       netName: "erneste-internal",
@@ -165,47 +165,25 @@ describe("docker-manager workspace mount args", () => {
       connectionId: "opencode",
       agentId: "agent-1",
       identityDir: "/data/agents/agent-1",
-      workspaceDir: "/data/workspaces/projects/proj-1",
       mcpUrl: "http://host.docker.internal:3001/mcp",
       image: "erneste/opencode:latest",
     });
 
-    // Identity Layer mount is preserved separately
+    // Identity Layer mount is preserved
     const identityIdx = args.indexOf("/data/agents/agent-1:/agents/agent-1:ro");
     expect(identityIdx).toBeGreaterThan(0);
     expect(args[identityIdx - 1]).toBe("-v");
 
-    // Workspace mount is /workspace:rw
-    const wsIdx = args.indexOf("/data/workspaces/projects/proj-1:/workspace:rw");
-    expect(wsIdx).toBeGreaterThan(0);
-    expect(args[wsIdx - 1]).toBe("-v");
-
-    // Working directory is /workspace
-    const workdirIdx = args.indexOf("-w");
-    expect(workdirIdx).toBeGreaterThan(0);
-    expect(args[workdirIdx + 1]).toBe("/workspace");
-  });
-
-  test("falls back to -w /agents/<agentId> when workspaceDir is omitted", () => {
-    const args = buildDockerRunArgs({
-      name: "erneste-opencode",
-      netName: "erneste-internal",
-      proxyHost: "host.docker.internal",
-      proxyUrl: "http://host.docker.internal:8080",
-      connectionId: "opencode",
-      agentId: "agent-1",
-      identityDir: "/data/agents/agent-1",
-      mcpUrl: "http://host.docker.internal:3001/mcp",
-      image: "erneste/opencode:latest",
-    });
-
+    // Session/Project workspace is never bind-mounted into the sandbox
     expect(args.some((a) => a.includes(":/workspace"))).toBe(false);
+
+    // Working directory is /agents/<agentId>
     const workdirIdx = args.indexOf("-w");
     expect(workdirIdx).toBeGreaterThan(0);
     expect(args[workdirIdx + 1]).toBe("/agents/agent-1");
   });
 
-  test("DockerHarnessManager.startInstance passes workspaceDir to docker run", async () => {
+  test("DockerHarnessManager.startInstance never mounts /workspace", async () => {
     const calls: string[][] = [];
     const runner: CommandRunner = {
       async run(args) {
@@ -235,14 +213,13 @@ describe("docker-manager workspace mount args", () => {
       harness: "opencode",
       agentId: "agent-1",
       workspace: "/data/agents/agent-1",
-      workspaceDir: "/data/workspaces/sessions/sess-1",
     });
 
     const runCall = calls.find((c) => c[1] === "run");
     expect(runCall).toBeDefined();
     expect(runCall).toContain("/data/agents/agent-1:/agents/agent-1:ro");
-    expect(runCall).toContain("/data/workspaces/sessions/sess-1:/workspace:rw");
+    expect(runCall!.some((a) => a.includes(":/workspace"))).toBe(false);
     const workdirIdx = runCall!.indexOf("-w");
-    expect(runCall![workdirIdx + 1]).toBe("/workspace");
+    expect(runCall![workdirIdx + 1]).toBe("/agents/agent-1");
   });
 });

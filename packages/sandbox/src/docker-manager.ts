@@ -27,7 +27,6 @@ export interface StartInstanceOptions {
   connectionId?: string;
   agentId: string;
   workspace: string;
-  workspaceDir?: string;
 }
 
 export interface BuildDockerRunArgsParams {
@@ -39,7 +38,6 @@ export interface BuildDockerRunArgsParams {
   connectionId: string;
   agentId: string;
   identityDir: string;
-  workspaceDir?: string;
   mcpUrl: string;
   image: string;
 }
@@ -54,13 +52,12 @@ export function buildDockerRunArgs(params: BuildDockerRunArgsParams): string[] {
     connectionId,
     agentId,
     identityDir,
-    workspaceDir,
     mcpUrl,
     image,
   } = params;
 
   const normalizedProxyUrl = proxyUrl.replace(/\/$/, "");
-  const workDir = workspaceDir ? "/workspace" : `/agents/${agentId}`;
+  const workDir = `/agents/${agentId}`;
 
   return [
     "run",
@@ -74,7 +71,6 @@ export function buildDockerRunArgs(params: BuildDockerRunArgsParams): string[] {
     `erneste-auth-${connectionId}:/home/agent`,
     "-v",
     `${identityDir}:/agents/${agentId}:ro`,
-    ...(workspaceDir ? ["-v", `${workspaceDir}:/workspace:rw`] : []),
     "-w",
     workDir,
     "-e",
@@ -147,23 +143,20 @@ export class DockerHarnessManager {
     agentId: string,
     workspace: string,
     connectionId?: string,
-    workspaceDir?: string,
   ): Promise<string>;
   async startInstance(
     first: Harness | StartInstanceOptions,
     id?: string,
     path?: string,
     connId?: string,
-    wsDir?: string,
   ) {
-    const { harness, connectionId, agentId, workspace, workspaceDir } =
+    const { harness, connectionId, agentId, workspace } =
       typeof first === "string"
         ? {
             harness: first,
             connectionId: connId ?? first,
             agentId: id!,
             workspace: path!,
-            workspaceDir: wsDir,
           }
         : { ...first, connectionId: first.connectionId ?? first.harness };
     if (!/^[a-zA-Z0-9_-]+$/.test(agentId)) throw new Error("Invalid agent ID");
@@ -182,7 +175,6 @@ export class DockerHarnessManager {
       connectionId,
       agentId,
       identityDir: workspace,
-      workspaceDir,
       mcpUrl: this.options.mcpUrl,
       image: this.options.images[harness],
     });

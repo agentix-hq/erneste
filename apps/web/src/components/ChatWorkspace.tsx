@@ -1,10 +1,12 @@
 import { Mic } from 'lucide-react';
 import { useDictation, voiceRequest, type VoiceStatus } from '../lib/voice';
 import { VoiceComposerStrip } from './VoiceComposerStrip';
-import { AssistantSpeech } from './AssistantSpeech';
-import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Loader2, Paperclip, RotateCcw, Route, Zap } from 'lucide-react';
-import { ernesteApi, type Agent, type Approval, type Message, type RouterConfig, type RouterPresetConfig, type RunUsageRecord, type Sandbox, type Session, type SessionUsageResponse, type Skill } from '../lib/api';
+import { AssistantMessage, WaitingMarker, formatTokenCount, type RoutingStatus } from './AssistantMessage';
+import { EditedFilesGrid } from './EditedFilesGrid';
+import { WorkspaceFilePanel } from './WorkspaceFilePanel';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, Check, ChevronDown, Copy, GitFork, Loader2, Paperclip, Route, Zap } from 'lucide-react';
+import { ernesteApi, type Agent, type Approval, type EditedFileSummary, type Message, type RouterConfig, type RouterPresetConfig, type RunUsageRecord, type Sandbox, type Session, type SessionUsageResponse, type Skill } from '../lib/api';
 import {
   UnifiedCommandPopover,
   DEFAULT_SLASH_COMMANDS,
@@ -18,409 +20,9 @@ import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from './ui/pop
 import { ScrollArea } from './ui/scroll-area';
 import { ApprovalCard } from './ApprovalCard';
 import { ComposerPicker } from './ComposerPicker';
-import { Marker, MarkerContent, MarkerIcon } from './ui/marker';
 import { HatIcon } from './HatIcon';
 import { SessionActions } from './SessionActions';
-function formatDuration(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
-}
-
-function formatTokenCount(count: number): string {
-  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
-  if (count >= 1_000) return `${(count / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
-  return String(count);
-}
-
-function formatRunUsageBadge(run: RunUsageRecord): string | null {
-  const parts: string[] = [];
-  if (run.inputTokens > 0) parts.push(`${formatTokenCount(run.inputTokens)} in`);
-  if (run.outputTokens > 0) parts.push(`${formatTokenCount(run.outputTokens)} out`);
-  const cacheTokens = (run.cacheReadTokens || 0) + (run.cacheWriteTokens || 0);
-  if (cacheTokens > 0) parts.push(`${formatTokenCount(cacheTokens)} cache`);
-  return parts.length > 0 ? parts.join(' · ') : null;
-}
-
-interface ParsedWebResult {
-  title: string;
-  url: string;
-  snippet?: string;
-  published?: string;
-}
-
-function extractWebSearchResults(data: Record<string, unknown>): ParsedWebResult[] {
-  const candidates: unknown[] = [data.rawOutput, data.output, data.result];
-  if (Array.isArray(data.content)) {
-    for (const item of data.content) {
-      if (item && typeof item === 'object') {
-        const rec = item as Record<string, unknown>;
-        if (typeof rec.text === 'string') candidates.push(rec.text);
-        if (rec.content && typeof rec.content === 'object') {
-          const inner = rec.content as Record<string, unknown>;
-          if (typeof inner.text === 'string') candidates.push(inner.text);
-        }
-      }
-    }
-  }
-  const tryParse = (val: unknown): ParsedWebResult[] => {
-    if (!val) return [];
-    if (typeof val === 'string') {
-      const trimmed = val.trim();
-      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-        try {
-          return tryParse(JSON.parse(trimmed));
-        } catch {
-          return [];
-        }
-      }
-      return [];
-    }
-    if (typeof val === 'object') {
-      const rec = val as Record<string, unknown>;
-      if (Array.isArray(rec.results)) {
-        return rec.results
-          .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
-          .map((r) => ({
-            title: String(r.title ?? r.url ?? ''),
-            url: String(r.url ?? ''),
-            snippet: typeof r.snippet === 'string' ? r.snippet : typeof r.description === 'string' ? r.description : typeof r.content === 'string' ? r.content : undefined,
-            published: typeof r.published === 'string' ? r.published : undefined,
-          }))
-          .filter((r) => r.title || r.url);
-      }
-      if (rec.result) {
-        const nested = tryParse(rec.result);
-        if (nested.length) return nested;
-      }
-      if (Array.isArray(rec.content)) {
-        for (const item of rec.content) {
-          if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).text === 'string') {
-            const nested = tryParse((item as Record<string, unknown>).text);
-            if (nested.length) return nested;
-          }
-        }
-      }
-    }
-    return [];
-  };
-  for (const c of candidates) {
-    const found = tryParse(c);
-    if (found.length) return found;
-  }
-  return [];
-}
-
-function ToolCallRow({ call }: { call: unknown }) {
-  const data = typeof call === 'object' && call !== null ? (call as Record<string, unknown>) : {};
-  const rawName = String(data.toolName || data.title || data.name || 'tool');
-  const rawInput = (data.rawInput ?? data.args ?? {}) as Record<string, unknown>;
-  const nestedArgs = (rawInput.Arguments ?? rawInput.arguments ?? rawInput) as Record<string, unknown>;
-  const mcpToolName = String(rawInput.ToolName ?? rawInput.tool ?? '');
-  const status = String(data.status || '').toLowerCase();
-  const inProgress = status !== 'completed' && status !== 'success' && status !== 'failed' && status !== 'error';
-  const isWebSearch = mcpToolName === 'web_search' || /\b(web_search|search_web|websearch)\b/i.test(rawName);
-  const isErnesteMcp =
-    rawInput.ServerName === 'erneste' ||
-    rawInput.server === 'erneste' ||
-    /\berneste\b/i.test(rawName) ||
-    Boolean(mcpToolName);
-
-  let displayLabel = rawName;
-  let displayDetail = '';
-  if (isWebSearch) {
-    const suffix = isErnesteMcp ? '' : ' (internal)';
-    displayLabel = inProgress ? `Using web search${suffix}...` : `Used web search${suffix}`;
-    if (typeof nestedArgs.query === 'string') displayDetail = nestedArgs.query;
-  } else if (mcpToolName === 'search_tools' || /\bsearch_tools\b/i.test(rawName)) {
-    displayLabel = inProgress ? 'Finding tools...' : 'Searched tools';
-    if (typeof nestedArgs.query === 'string') displayDetail = nestedArgs.query;
-  } else if (mcpToolName === 'execute' || /\bexecute\b/i.test(rawName)) {
-    const targetTool = typeof nestedArgs.name === 'string' ? nestedArgs.name : 'tool';
-    displayLabel = inProgress ? `Running ${targetTool}...` : `Ran ${targetTool}`;
-    const innerArgs = (nestedArgs.arguments ?? {}) as Record<string, unknown>;
-    if (typeof innerArgs.query === 'string') displayDetail = innerArgs.query;
-  } else if (typeof nestedArgs.query === 'string') {
-    displayDetail = nestedArgs.query;
-  }
-
-  const webResults = isWebSearch ? extractWebSearchResults(data) : [];
-  const hasFormatted = isWebSearch && webResults.length > 0;
-  const [activeTab, setActiveTab] = useState<'formatted' | 'request' | 'response'>(
-    hasFormatted ? 'formatted' : 'request',
-  );
-
-  const requestPayload = data.rawInput ?? data.args ?? call;
-  const responsePayload = data.rawOutput ?? data.content ?? null;
-
-  const StatusIcon =
-    status === 'completed' || status === 'success'
-      ? CircleCheck
-      : status === 'failed' || status === 'error'
-        ? CircleX
-        : CircleDashed;
-
-  return (
-    <details className="tool-activity-item">
-      <summary className="flex cursor-pointer items-center gap-2 rounded py-1 text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]">
-        <StatusIcon size={13} className={`tool-status shrink-0 ${status}`} />
-        <span className="shrink-0 text-[var(--text)]/90">{displayLabel}</span>
-        {displayDetail && (
-          <span className="min-w-0 truncate text-[var(--muted-foreground)]/70">{displayDetail}</span>
-        )}
-        <ChevronRight size={12} className="ml-auto shrink-0 opacity-60" />
-      </summary>
-      <div className="mt-1">
-        <div className="mb-1.5 flex items-center gap-1">
-          {hasFormatted && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('formatted')}
-              className={
-                'rounded px-2 py-0.5 text-[11px] font-medium transition-colors ' +
-                (activeTab === 'formatted'
-                  ? 'bg-[var(--card)] text-[var(--text)]'
-                  : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
-              }
-            >
-              Formatted ({webResults.length})
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setActiveTab('request')}
-            className={
-              'rounded px-2 py-0.5 text-[11px] font-medium transition-colors ' +
-              (activeTab === 'request'
-                ? 'bg-[var(--card)] text-[var(--text)]'
-                : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
-            }
-          >
-            Request
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('response')}
-            className={
-              'rounded px-2 py-0.5 text-[11px] font-medium transition-colors ' +
-              (activeTab === 'response'
-                ? 'bg-[var(--card)] text-[var(--text)]'
-                : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
-            }
-          >
-            Response
-          </button>
-        </div>
-        {activeTab === 'formatted' && hasFormatted ? (
-          <div className="max-h-72 space-y-2.5 overflow-y-auto py-1 pr-1">
-            {webResults.map((res, i) => (
-              <div key={`${res.url}-${i}`} className="space-y-0.5">
-                <a
-                  href={res.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="block truncate text-xs font-medium text-[var(--accent)] hover:underline"
-                >
-                  {res.title || res.url}
-                </a>
-                <div className="truncate text-[11px] text-emerald-400/80">
-                  {res.url}
-                  {res.published ? ` · ${res.published.slice(0, 10)}` : ''}
-                </div>
-                {res.snippet && (
-                  <p className="line-clamp-2 text-xs text-[var(--muted-foreground)]">{res.snippet}</p>
-                )}
-              </div>
-            ))}
-          </div>
-        ) : activeTab === 'request' ? (
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs text-[var(--muted-foreground)]">
-            {typeof requestPayload === 'string' ? requestPayload : JSON.stringify(requestPayload, null, 2)}
-          </pre>
-        ) : (
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs text-[var(--muted-foreground)]">
-            {responsePayload === null || responsePayload === undefined
-              ? 'No response yet'
-              : typeof responsePayload === 'string'
-                ? responsePayload
-                : JSON.stringify(responsePayload, null, 2)}
-          </pre>
-        )}
-      </div>
-    </details>
-  );
-}
-
-function WorkProcessBlock({
-  thinkingText,
-  toolCallsJson,
-  working,
-  initialDurationSeconds,
-}: {
-  thinkingText?: string | null;
-  toolCallsJson?: string | null;
-  working: boolean;
-  initialDurationSeconds?: number | null;
-}) {
-  const [expanded, setExpanded] = useState(working);
-  const userToggledRef = useRef(false);
-  const startTimeRef = useRef<number | null>(working ? Date.now() : null);
-  const [elapsedSeconds, setElapsedSeconds] = useState<number | null>(
-    working ? 0 : (initialDurationSeconds ?? null),
-  );
-
-  useEffect(() => {
-    if (working) {
-      if (!userToggledRef.current) setExpanded(true);
-      if (startTimeRef.current === null) {
-        startTimeRef.current = Date.now();
-        setElapsedSeconds(0);
-      }
-      const interval = setInterval(() => {
-        if (startTimeRef.current !== null) {
-          setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startTimeRef.current) / 1000)));
-        }
-      }, 1000);
-      return () => clearInterval(interval);
-    } else if (startTimeRef.current !== null) {
-      const finalSecs = Math.max(1, Math.round((Date.now() - startTimeRef.current) / 1000));
-      setElapsedSeconds(finalSecs);
-      startTimeRef.current = null;
-      if (!userToggledRef.current) setExpanded(false);
-    }
-  }, [working]);
-
-  let calls: unknown[] = [];
-  if (toolCallsJson) {
-    try {
-      const parsed: unknown = JSON.parse(toolCallsJson);
-      calls = Array.isArray(parsed) ? parsed : [parsed];
-    } catch {
-      calls = [toolCallsJson];
-    }
-  }
-
-  const trimmedThought = thinkingText?.trim() || '';
-  if (!trimmedThought && !calls.length) return null;
-
-  const summaryParts: string[] = [];
-  if (calls.length > 0) summaryParts.push(`${calls.length} ${calls.length === 1 ? 'tool call' : 'tool calls'}`);
-  if (trimmedThought) summaryParts.push('thought process');
-
-  const headerLabel = working
-    ? `Working${elapsedSeconds && elapsedSeconds > 0 ? ` (${formatDuration(elapsedSeconds)})` : '...'}`
-    : elapsedSeconds && elapsedSeconds > 0
-      ? `Worked for ${formatDuration(elapsedSeconds)}`
-      : 'Worked';
-
-  const thoughtPreview = trimmedThought.split('\n')[0]?.slice(0, 120) || 'Thinking';
-
-  return (
-    <div className="mb-1.5">
-      <button
-        type="button"
-        onClick={() => {
-          userToggledRef.current = true;
-          setExpanded((prev) => !prev);
-        }}
-        className="group/marker inline-flex items-center py-0.5 text-left"
-      >
-        <Marker
-          role={working ? 'status' : undefined}
-          className="transition-colors group-hover/marker:text-[var(--text)]"
-        >
-          <MarkerContent className={working ? 'shimmer font-medium' : undefined}>
-            {headerLabel}
-          </MarkerContent>
-          <MarkerIcon>
-            {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          </MarkerIcon>
-        </Marker>
-      </button>
-      <div className="work-process-collapse" data-open={expanded ? 'true' : 'false'}>
-        <div>
-          <div className="mt-1 space-y-0.5 pb-1 text-sm">
-            {(() => {
-              const hasInterleavedThoughts = calls.some(
-                (c) => typeof c === 'object' && c !== null && (c as Record<string, unknown>).kind === 'thought',
-              );
-              return (
-                <>
-                  {!hasInterleavedThoughts && trimmedThought && (
-                    <details className="tool-activity-item">
-                      <summary className="flex cursor-pointer items-center gap-2 rounded py-1 text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]">
-                        <Brain size={13} className="shrink-0 opacity-75" />
-                        <span className="truncate">{thoughtPreview}</span>
-                        <ChevronRight size={12} className="ml-auto shrink-0 opacity-60" />
-                      </summary>
-                      <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap text-xs text-[var(--muted-foreground)]">
-                        {trimmedThought}
-                      </pre>
-                    </details>
-                  )}
-                  {calls.map((call, index) => {
-                    const data = typeof call === 'object' && call !== null ? (call as Record<string, unknown>) : {};
-                    if (data.kind === 'thought') {
-                      const text = String(data.text ?? '').trim();
-                      if (!text) return null;
-                      const preview = text.split('\n')[0]?.slice(0, 120) || 'Thinking';
-                      return (
-                        <details className="tool-activity-item" key={String(data.toolCallId || `thought-${index}`)}>
-                          <summary className="flex cursor-pointer items-center gap-2 rounded py-1 text-[var(--muted-foreground)] transition-colors hover:text-[var(--text)]">
-                            <Brain size={13} className="shrink-0 opacity-75" />
-                            <span className="truncate">{preview}</span>
-                            <ChevronRight size={12} className="ml-auto shrink-0 opacity-60" />
-                          </summary>
-                          <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap text-xs text-[var(--muted-foreground)]">
-                            {text}
-                          </pre>
-                        </details>
-                      );
-                    }
-                    return <ToolCallRow key={String(data.toolCallId || index)} call={call} />;
-                  })}
-                </>
-              );
-            })()}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-export interface RoutingStatus {
-  phase: 'routing' | 'routed';
-  routerName: string;
-  targetAgentName?: string;
-  fallback?: boolean;
-}
-function RoutingMarker({ routing }: { routing: RoutingStatus }) {
-  if (routing.phase !== 'routing') return null;
-  return (
-    <div className="py-1">
-      <Marker role="status">
-        <MarkerContent className="shimmer font-medium">
-          {`Routing using ${routing.routerName}...`}
-        </MarkerContent>
-      </Marker>
-    </div>
-  );
-}
-function WaitingMarker({ sending, startingSandbox }: { sending: boolean; startingSandbox?: boolean }) {
-  const label = startingSandbox
-    ? 'Starting agent sandbox...'
-    : sending
-      ? 'Sending...'
-      : 'Waiting for output...';
-  return (
-    <div className="py-1">
-      <Marker role="status">
-        <MarkerContent className="shimmer font-medium">{label}</MarkerContent>
-      </Marker>
-    </div>
-  );
-}
+export type { RoutingStatus };
 export function ChatWorkspace({
   agent,
   agents = [],
@@ -431,6 +33,8 @@ export function ChatWorkspace({
   sandboxes,
   routers,
   routingState,
+  editedFilesByMessage,
+  workspaceRefreshKey = 0,
   busy,
   onChange,
   onSend,
@@ -452,6 +56,8 @@ export function ChatWorkspace({
   sandboxes: Sandbox[];
   routers?: RouterConfig[];
   routingState?: RoutingStatus;
+  editedFilesByMessage?: Record<string, EditedFileSummary[]>;
+  workspaceRefreshKey?: number;
   busy: boolean;
   onChange: (c: Partial<Session> & { presetId?: string | null }) => void;
   onSend: (s: string, options?: { invokedSkillIds?: string[] }) => Promise<void>;
@@ -478,6 +84,39 @@ export function ChatWorkspace({
   const bottom = useRef<HTMLDivElement>(null);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [sessionUsage, setSessionUsage] = useState<SessionUsageResponse | null>(null);
+  const [openFileTabs, setOpenFileTabs] = useState<string[]>([]);
+  const [activeFilePath, setActiveFilePath] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOpenFileTabs([]);
+    setActiveFilePath(null);
+  }, [session?.id]);
+
+  const fileOpsByPath = useMemo(() => {
+    const map = new Map<string, EditedFileSummary['operation']>();
+    if (!editedFilesByMessage) return map;
+    for (const list of Object.values(editedFilesByMessage)) {
+      for (const item of list) {
+        map.set(item.path, item.operation);
+      }
+    }
+    return map;
+  }, [editedFilesByMessage]);
+
+  const openWorkspaceFile = (path: string) => {
+    setOpenFileTabs((prev) => (prev.includes(path) ? prev : [...prev, path]));
+    setActiveFilePath(path);
+  };
+
+  const closeWorkspaceFile = (path: string) => {
+    setOpenFileTabs((prev) => {
+      const next = prev.filter((item) => item !== path);
+      if (activeFilePath === path) {
+        setActiveFilePath(next[next.length - 1] ?? null);
+      }
+      return next;
+    });
+  };
   useEffect(() => {
     if (!session?.id) {
       setSessionUsage(null);
@@ -959,7 +598,8 @@ export function ChatWorkspace({
     </div>
   );
   return (
-    <main className="flex min-h-0 flex-1 flex-col">
+    <main className="flex min-h-0 flex-1 flex-row overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col">
       {!isNewChat && !hideHeader && <header className="flex min-w-0 items-center gap-2 border-b border-[var(--border)] px-6 py-4 text-sm">
         <div className="flex min-w-0 flex-1 items-center gap-1">
           {agent && onSelectAgent ? (
@@ -1152,74 +792,41 @@ export function ChatWorkspace({
                 </span>
                 <div className="h-px flex-1 bg-[var(--border)]" />
               </div>
-            ) : (
-              <div key={m.id} className="group">
-                {index === messages.length - 1 && routingState?.phase === 'routing' ? (
-                  <RoutingMarker routing={routingState} />
-                ) : (
-                  <div className="mb-2 flex items-center gap-2 text-sm font-medium text-[var(--text)]">
-                    <HatIcon size={22} color={agent?.hatColor} glyph={agent?.hatGlyph} />
-                    <span>{agent?.name || 'Erneste'}</span>
-                  </div>
-                )}
-                {(m.thinkingText || m.toolCallsJson) && (() => {
-                  const prev = index > 0 ? messages[index - 1] : null;
-                  const diffSecs =
-                    prev?.role === 'user' && prev.createdAt && m.createdAt
-                      ? Math.round((new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime()) / 1000)
-                      : null;
-                  const isWorking = (sending || busy) && index === messages.length - 1 && !m.content.trim();
-                  return (
-                    <WorkProcessBlock
-                      thinkingText={m.thinkingText}
-                      toolCallsJson={m.toolCallsJson}
-                      working={isWorking}
-                      initialDurationSeconds={diffSecs && diffSecs > 0 ? diffSecs : null}
-                    />
-                  );
-                })()}
-                {(sending || busy) &&
-                index === messages.length - 1 &&
-                routingState?.phase !== 'routing' &&
-                !m.content.trim() &&
-                !m.toolCallsJson &&
-                !m.thinkingText ? (
-                  <WaitingMarker sending={sending} startingSandbox={startingSandbox} />
-                ) : (
-                  <AssistantSpeech text={m.content} complete={!((busy || sending) && index === messages.length - 1)} />
-                )}
-                <div
-                  className={
-                    'message-actions transition-opacity duration-150 ' +
-                    (busy && index === messages.length - 1
-                      ? 'pointer-events-none opacity-0'
-                      : index === lastAssistantIndex
-                        ? 'opacity-100'
-                        : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')
+            ) : (() => {
+              const prev = index > 0 ? messages[index - 1] : null;
+              const diffSecs =
+                prev?.role === 'user' && prev.createdAt && m.createdAt
+                  ? Math.round((new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime()) / 1000)
+                  : null;
+              const msgEditedFiles = editedFilesByMessage?.[m.id] ?? [];
+              return (
+                <AssistantMessage
+                  key={m.id}
+                  message={m}
+                  agent={agent}
+                  isLastMessage={index === messages.length - 1}
+                  isLastAssistant={index === lastAssistantIndex}
+                  busy={busy}
+                  sending={sending}
+                  startingSandbox={startingSandbox}
+                  routingState={routingState}
+                  durationSeconds={diffSecs}
+                  runUsage={usageByMessageId.get(m.id)}
+                  onRegenerate={onRegenerateMessage}
+                  onFork={onForkMessage}
+                  onError={onError}
+                  afterContent={
+                    msgEditedFiles.length > 0 ? (
+                      <EditedFilesGrid
+                        files={msgEditedFiles}
+                        activePath={activeFilePath}
+                        onSelectFile={openWorkspaceFile}
+                      />
+                    ) : undefined
                   }
-                >
-                  <button type="button" aria-label="Copy output" title="Copy output" onClick={() => void navigator.clipboard.writeText(m.content).catch((error) => onError(String(error)))}><Copy size={15} /></button>
-                  {onRegenerateMessage && (
-                    <button type="button" aria-label="Regenerate response" title="Regenerate response" disabled={busy || sending} onClick={() => onRegenerateMessage(m.id)}><RotateCcw size={15} /></button>
-                  )}
-                  <button type="button" aria-label="Fork at this message" title="Fork at this message" disabled={busy} onClick={() => onForkMessage(m.id)}><GitFork size={15} /></button>
-                  <time dateTime={m.createdAt}>{new Date(m.createdAt).toLocaleString()}</time>
-                  {(() => {
-                    const run = usageByMessageId.get(m.id);
-                    const badge = run ? formatRunUsageBadge(run) : null;
-                    if (!badge) return null;
-                    return (
-                      <span
-                        className="ml-1 text-[11px] text-[var(--muted-foreground)]"
-                        title={`Per-run token usage (${run?.model || 'model'})`}
-                      >
-                        · {badge}
-                      </span>
-                    );
-                  })()}
-                </div>
-              </div>
-            ),
+                />
+              );
+            })(),
           )}
           {(sending || busy) &&
             routingState?.phase !== 'routing' &&
@@ -1239,6 +846,22 @@ export function ChatWorkspace({
       </ScrollArea>
       {composer && <div className="composer-bottom">{composer}</div>}
       </>}
+      </div>
+      {session?.id && openFileTabs.length > 0 && activeFilePath && (
+        <WorkspaceFilePanel
+          sessionId={session.id}
+          openTabs={openFileTabs}
+          activePath={activeFilePath}
+          fileOpsByPath={fileOpsByPath}
+          refreshVersion={workspaceRefreshKey}
+          onSelectTab={setActiveFilePath}
+          onCloseTab={closeWorkspaceFile}
+          onCloseAll={() => {
+            setOpenFileTabs([]);
+            setActiveFilePath(null);
+          }}
+        />
+      )}
     </main>
   );
 }

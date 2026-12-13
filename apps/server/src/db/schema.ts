@@ -272,9 +272,25 @@ export const bearerTokens = sqliteTable('bearer_tokens', {
   scope: text('scope').notNull().default('full'),
   userId: text('user_id'),
   agentProfileId: text('agent_profile_id').notNull(),
+  sessionId: text('session_id'),
   label: text('label').notNull(),
   tokenPrefix: text('token_prefix').notNull(),
   tokenHash: text('token_hash').notNull(),
+  createdAt: text('created_at').notNull(),
+});
+
+export const workspaceFileVersions = sqliteTable('workspace_file_versions', {
+  id: text('id').primaryKey(),
+  sessionId: text('session_id').notNull(),
+  messageId: text('message_id'),
+  path: text('path').notNull(),
+  versionNumber: integer('version_number').notNull(),
+  operation: text('operation').notNull(),
+  beforeContent: text('before_content'),
+  afterContent: text('after_content'),
+  diffHunksJson: text('diff_hunks_json').notNull(),
+  addedLines: integer('added_lines').notNull().default(0),
+  removedLines: integer('removed_lines').notNull().default(0),
   createdAt: text('created_at').notNull(),
 });
 

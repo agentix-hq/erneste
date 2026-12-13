@@ -1,10 +1,13 @@
 import type { ComponentType } from 'react';
 import { ApprovalCardShowcase } from './components/ApprovalCardShowcase';
+import { AssistantMessageShowcase } from './components/AssistantMessageShowcase';
 import { ComposerPickerShowcase } from './components/ComposerPickerShowcase';
 import { SessionFiltersBarShowcase } from './components/SessionFiltersBarShowcase';
 import { NotificationsViewShowcase } from './components/NotificationsViewShowcase';
 import { TaskCardShowcase } from './components/TaskCardShowcase';
 import { VoiceComposerStripShowcase } from './components/VoiceComposerStripShowcase';
+import { EditedFilesGridProposalPage } from './proposals/edited-files-grid/page';
+import { WorkspaceFileTabProposalPage } from './proposals/workspace-file-tab/page';
 
 export interface MetadesignComponentEntry {
   slug: string;
@@ -24,6 +27,13 @@ export interface MetadesignProposalEntry {
 }
 
 export const componentShowcases: MetadesignComponentEntry[] = [
+  {
+    slug: 'assistant-message',
+    title: 'AssistantMessage',
+    description: 'Agent message block used in session view with HatIcon header, WorkProcessBlock, AssistantSpeech, and message actions.',
+    sourcePath: 'src/components/AssistantMessage.tsx',
+    component: AssistantMessageShowcase,
+  },
   {
     slug: 'approval-card',
     title: 'ApprovalCard',
@@ -68,4 +78,23 @@ export const componentShowcases: MetadesignComponentEntry[] = [
   },
 ];
 
-export const activeProposals: MetadesignProposalEntry[] = [];
+export const activeProposals: MetadesignProposalEntry[] = [
+  {
+    slug: 'edited-files-grid',
+    title: 'EditedFilesGrid',
+    description:
+      'Edited files grid rendered below assistant responses showing created/edited/deleted badges and +N/-M line deltas.',
+    targetComponent: 'src/components/EditedFilesGrid.tsx',
+    variantCount: 3,
+    component: EditedFilesGridProposalPage,
+  },
+  {
+    slug: 'workspace-file-tab',
+    title: 'WorkspaceFilePanel',
+    description:
+      'Right-sidebar tabbed file viewer with top Version select for Current file and compact thread-wide diff history.',
+    targetComponent: 'src/components/WorkspaceFilePanel.tsx',
+    variantCount: 3,
+    component: WorkspaceFileTabProposalPage,
+  },
+];

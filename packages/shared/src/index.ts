@@ -1,4 +1,5 @@
 import { z } from 'zod';
+export * from './diff';
 
 export const ContextTierSchema = z.enum(['compact', 'standard', 'full']);
 export type ContextTier = z.infer<typeof ContextTierSchema>;
