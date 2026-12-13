@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
   Bot as BotIcon,
   CalendarClock,
+  Copy,
   GitBranch,
   MessageSquare,
   PanelRightClose,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { BotTriggersPanel } from './BotTriggersPanel';
 import { HatIcon } from './HatIcon';
+import { AssistantSpeech } from './AssistantSpeech';
 import {
   TaskCard,
   type BlockerActionType,
@@ -74,6 +76,7 @@ export interface BotWorkspaceProps {
   bot: Bot;
   onEditBot: () => void;
   onRefreshBots: () => void;
+  sessionView?: ReactNode;
 }
 
 const SUBAGENT_STATUS_STYLES: Record<BotSubagentStatus, string> = {
@@ -84,7 +87,7 @@ const SUBAGENT_STATUS_STYLES: Record<BotSubagentStatus, string> = {
   failed: 'bg-red-500/15 text-red-300 border-red-500/30',
 };
 
-export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProps) {
+export function BotWorkspace({ bot, onEditBot, onRefreshBots, sessionView }: BotWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<'session' | 'tasks' | 'triggers'>('session');
 
   // Session tab state
@@ -398,9 +401,9 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProp
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
-      {/* Top Bar: Bot identity + two-tab switcher (Session | Tasks) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-3">
-        <div className="flex items-center gap-3 min-w-0">
+      {/* Top Bar: Bot identity + centered tab switcher (Session | Tasks | Triggers) */}
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-[var(--border)] px-5 py-3">
+        <div className="flex items-center gap-3 min-w-0 justify-self-start">
           <HatIcon color={bot.hatColor} glyph={bot.hatGlyph} size={28} />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -411,17 +414,14 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProp
                 </span>
               )}
             </div>
-            {bot.description && (
-              <p className="truncate text-[12px] text-[var(--muted)]">{bot.description}</p>
-            )}
           </div>
         </div>
 
-        {/* Strict two-tab top bar: Session | Tasks */}
+        {/* Centered tab bar: Session | Tasks | Triggers */}
         <div
           role="tablist"
           aria-label="Bot workspace tabs"
-          className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--side)] p-0.5 text-[12px]"
+          className="inline-flex justify-self-center rounded-lg border border-[var(--border)] bg-[var(--side)] p-0.5 text-[12px]"
         >
           <button
             type="button"
@@ -472,7 +472,7 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProp
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 justify-self-end">
           {activeTab === 'session' && (
             <button
               type="button"
@@ -512,7 +512,10 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProp
       {/* TAB 1: SESSION */}
       {activeTab === 'session' && (
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* Main Conversation Area */}
+          {sessionView ? (
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden">{sessionView}</div>
+          ) : (
+          /* Main Conversation Area (fallback when sessionView is not provided) */
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
               {loadingMessages && messages.length === 0 ? (
@@ -529,25 +532,58 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProp
                   </p>
                 </div>
               ) : (
-                messages.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                  >
-                    <div
-                      className={`max-w-[82%] rounded-lg border px-3.5 py-2.5 text-[13px] leading-relaxed ${
-                        m.role === 'user'
-                          ? 'border-[var(--accent)]/40 bg-[var(--accent)]/15 text-[var(--text)]'
-                          : 'border-[var(--border)] bg-[var(--card)] text-[var(--text)]'
-                      }`}
-                    >
-                      <div className="mb-1 text-[10px] uppercase tracking-wide text-[var(--muted)]">
-                        {m.role === 'user' ? 'You' : bot.name}
+                <div className="mx-auto flex w-full max-w-[760px] flex-col gap-3">
+                  {messages.map((m) =>
+                    m.role === 'user' ? (
+                      <div key={m.id} className="group ml-auto flex max-w-[70%] flex-col items-end">
+                        <div className="w-full whitespace-pre-wrap break-words rounded-2xl border border-[var(--border)] bg-[var(--card)] px-4 py-3 text-[14px]">
+                          {m.content}
+                        </div>
+                        <div className="message-actions justify-end opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+                          <time dateTime={m.createdAt}>{new Date(m.createdAt).toLocaleString()}</time>
+                          <button
+                            type="button"
+                            aria-label="Copy message"
+                            title="Copy message"
+                            onClick={() => void navigator.clipboard.writeText(m.content)}
+                          >
+                            <Copy size={15} />
+                          </button>
+                        </div>
                       </div>
-                      <div className="whitespace-pre-wrap">{m.content}</div>
-                    </div>
-                  </div>
-                ))
+                    ) : m.role === 'system' ? (
+                      <div
+                        key={m.id}
+                        className="my-2 flex items-center gap-3 text-xs text-[var(--muted-foreground)]"
+                      >
+                        <div className="h-px flex-1 bg-[var(--border)]" />
+                        <span className="whitespace-pre-wrap rounded-full border border-[var(--border)] bg-[var(--card)] px-3 py-1 text-center">
+                          {m.content}
+                        </span>
+                        <div className="h-px flex-1 bg-[var(--border)]" />
+                      </div>
+                    ) : (
+                      <div key={m.id} className="group">
+                        <div className="mb-2 flex items-center gap-2 text-sm font-medium text-[var(--text)]">
+                          <HatIcon size={22} color={bot.hatColor} glyph={bot.hatGlyph} />
+                          <span>{bot.name}</span>
+                        </div>
+                        <AssistantSpeech text={m.content} complete />
+                        <div className="message-actions opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+                          <button
+                            type="button"
+                            aria-label="Copy output"
+                            title="Copy output"
+                            onClick={() => void navigator.clipboard.writeText(m.content)}
+                          >
+                            <Copy size={15} />
+                          </button>
+                          <time dateTime={m.createdAt}>{new Date(m.createdAt).toLocaleString()}</time>
+                        </div>
+                      </div>
+                    ),
+                  )}
+                </div>
               )}
 
               {/* Short subagent summary links in main conversation */}
@@ -607,6 +643,7 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProp
               </div>
             </form>
           </div>
+          )}
 
           {/* Collapsible Right Panel: Subagent Threads */}
           {panelOpen && (
@@ -684,21 +721,23 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots }: BotWorkspaceProp
                         No messages in this subagent thread yet.
                       </div>
                     ) : (
-                      subagentMessages.map((m) => (
-                        <div
-                          key={m.id}
-                          className={`rounded-md border px-2.5 py-2 text-[12px] ${
-                            m.role === 'user'
-                              ? 'border-[var(--accent)]/35 bg-[var(--accent)]/10'
-                              : 'border-[var(--border)] bg-[var(--card)]'
-                          }`}
-                        >
-                          <div className="mb-0.5 text-[10px] uppercase text-[var(--muted)]">
-                            {m.role}
+                      subagentMessages.map((m) =>
+                        m.role === 'user' ? (
+                          <div key={m.id} className="group ml-auto flex max-w-[85%] flex-col items-end">
+                            <div className="w-full whitespace-pre-wrap break-words rounded-2xl border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-[12px]">
+                              {m.content}
+                            </div>
                           </div>
-                          <div className="whitespace-pre-wrap">{m.content}</div>
-                        </div>
-                      ))
+                        ) : (
+                          <div key={m.id} className="group text-[12px]">
+                            <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-[var(--text)]">
+                              <HatIcon size={16} color={bot.hatColor} glyph={bot.hatGlyph} />
+                              <span>{selectedSubagent.title}</span>
+                            </div>
+                            <AssistantSpeech text={m.content} complete />
+                          </div>
+                        ),
+                      )
                     )}
                   </div>
 

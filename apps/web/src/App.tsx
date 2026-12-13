@@ -89,6 +89,7 @@ export default function App() {
   const [showAgents, setShowAgents] = useState(false);
   const [bots, setBots] = useState<Bot[]>([]);
   const [activeBotId, setActiveBotId] = useState('');
+  const activeBot = bots.find((b) => b.id === activeBotId) ?? null;
   const [showScheduledTasks, setShowScheduledTasks] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [notifications, setNotifications] = useState<ErnesteNotification[]>([]);
@@ -98,6 +99,11 @@ export default function App() {
   );
   const [botModal, setBotModal] = useState<null | { bot?: Bot }>(null);
   const [sessionId, setSessionId] = useState('');
+  useEffect(() => {
+    if (activeBot && sessionId !== activeBot.mainSessionId) {
+      selectSession(activeBot.mainSessionId);
+    }
+  }, [activeBot, sessionId]);
   const [draftSession, setDraftSession] = useState<Session | undefined>(() => {
     const savedAgentId =
       localStorage.getItem('erneste:default-agent') || cachedDefaultAgent?.id || '';
@@ -968,12 +974,65 @@ export default function App() {
         <main className="main overflow-y-auto">
           <ScheduledTasksView />
         </main>
-      ) : activeBotId && bots.some((b) => b.id === activeBotId) ? (
+      ) : activeBot ? (
         <main className="main overflow-hidden">
           <BotWorkspace
-            bot={bots.find((b) => b.id === activeBotId)!}
-            onEditBot={() => setBotModal({ bot: bots.find((b) => b.id === activeBotId) })}
+            bot={activeBot}
+            onEditBot={() => setBotModal({ bot: activeBot })}
             onRefreshBots={() => void refresh()}
+            sessionView={
+              <ChatWorkspace
+                key={activeBot.mainSessionId}
+                agent={
+                  agents.find((a) => a.id === activeBot.agentProfileId) ?? {
+                    id: activeBot.id,
+                    name: activeBot.name,
+                    description: activeBot.description,
+                    hatColor: activeBot.hatColor,
+                    hatGlyph: activeBot.hatGlyph,
+                    defaultHarness: activeBot.defaultHarness,
+                    defaultModel: activeBot.defaultModel,
+                    contextTier: activeBot.contextTier,
+                    instructions: activeBot.instructions,
+                    pinned: activeBot.pinned,
+                  }
+                }
+                agents={agents}
+                onSelectAgent={(profile) => createSession(profile)}
+                session={session}
+                routers={routers}
+                routingState={routingStates[activeBot.mainSessionId]}
+                messages={messages}
+                approvals={currentDetail?.approvals ?? []}
+                sandboxes={sandboxes}
+                busy={Boolean(turn)}
+                onChange={(changes) => void changeSession(changes)}
+                onSend={send}
+                onRefresh={() => void loadSession()}
+                onError={setNotice}
+                onRenameSession={(id, title) => {
+                  void ernesteApi.sessions.update(id, { title }).then(() => {
+                    void refresh();
+                    if (selectedSession.current === id) void loadSession();
+                  }).catch((error) => setNotice(String(error)));
+                }}
+                onForkSession={(id) => {
+                  void ernesteApi.sessions.fork(id).then(({ session: forked }) => {
+                    setActiveBotId('');
+                    selectSession(forked.id);
+                    void refresh();
+                  }).catch((error) => setNotice(String(error)));
+                }}
+                onDeleteSession={deleteSession}
+                onForkMessage={(messageId) => {
+                  void ernesteApi.sessions.fork(activeBot.mainSessionId, messageId).then(({ session: forked }) => {
+                    setActiveBotId('');
+                    selectSession(forked.id);
+                    void refresh();
+                  }).catch((error) => setNotice(String(error)));
+                }}
+              />
+            }
           />
         </main>
       ) : activeView === 'project' && activeProject ? (
