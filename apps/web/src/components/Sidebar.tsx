@@ -14,6 +14,7 @@ import {
   Bell,
   CalendarClock,
   Bot as BotIcon,
+  Settings,
 } from 'lucide-react';
 import { HatIcon } from './HatIcon';
 import { SessionActions } from './SessionActions';
@@ -263,42 +264,6 @@ export function Sidebar({
         >
           <Plus size={16} /> {!collapsed && 'New session'}
         </button>
-        <button
-          className={'sideitem ' + (collapsed ? 'justify-center px-0!' : '')}
-          aria-label="Search"
-          aria-keyshortcuts="Meta+K Control+K"
-          title="Search... (⌘K)"
-          onClick={onSearch}
-        >
-          <Search size={16} />
-          {!collapsed && (
-            <>
-              <span className="flex-1 text-left">Search</span>
-              <kbd className="text-[11px] text-[var(--muted-foreground)]">⌘K</kbd>
-            </>
-          )}
-        </button>
-        {onNotifications && (
-          <button
-            className={
-              'sideitem relative ' +
-              (notificationsActive ? 'active ' : '') +
-              (collapsed ? 'justify-center px-0!' : '')
-            }
-            aria-label="Notifications"
-            aria-current={notificationsActive ? 'page' : undefined}
-            title="Notifications"
-            onClick={onNotifications}
-          >
-            <Bell size={16} />
-            {!collapsed && <span className="flex-1 text-left">Notifications</span>}
-            {unreadNotifications > 0 && (
-              <span className="rounded-full bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
-                {unreadNotifications > 99 ? '99+' : unreadNotifications}
-              </span>
-            )}
-          </button>
-        )}
         {onLibrary && (
           <button
             type="button"
@@ -316,28 +281,25 @@ export function Sidebar({
             {!collapsed && <span className="flex-1 text-left">Library</span>}
           </button>
         )}
-        {onScheduledTasks && (
-          <button
-            className={
-              'sideitem ' +
-              (scheduledTasksActive ? 'active ' : '') +
-              (collapsed ? 'justify-center px-0!' : '')
-            }
-            aria-label="Scheduled Tasks"
-            aria-current={scheduledTasksActive ? 'page' : undefined}
-            title="Scheduled Tasks"
-            onClick={onScheduledTasks}
-          >
-            <CalendarClock size={16} />
-            {!collapsed && <span className="flex-1 text-left">Scheduled Tasks</span>}
-          </button>
-        )}
         {onBot && (
           <>
             {collapsed ? (
               <div className="my-1 h-px w-8 shrink-0 bg-[var(--border)]" role="separator" />
             ) : (
-              <div className="label" title="Persistent Assistants">Bots</div>
+              <div className="label flex items-center justify-between" title="Persistent Assistants">
+                <span>Bots</span>
+                {onBotNew && (
+                  <button
+                    type="button"
+                    aria-label="New bot"
+                    title="New bot"
+                    onClick={onBotNew}
+                    className="rounded p-0.5 text-[var(--muted)] hover:bg-[var(--card)] hover:text-[var(--text)]"
+                  >
+                    <Plus size={13} />
+                  </button>
+                )}
+              </div>
             )}
             {bots.map((b) => (
               <button
@@ -357,21 +319,23 @@ export function Sidebar({
                 )}
               </button>
             ))}
-            {onBotNew && (
-              <button
-                className={'sideitem muted' + (collapsed ? ' justify-center px-0!' : '')}
-                title="New bot"
-                onClick={onBotNew}
-              >
-                <Plus size={15} /> {!collapsed && 'New bot'}
-              </button>
-            )}
           </>
         )}
         {collapsed ? (
           <div className="my-1 h-px w-8 shrink-0 bg-[var(--border)]" role="separator" />
         ) : (
-          <div className="label" title="Pinned agents">Agents</div>
+          <div className="label flex items-center justify-between" title="Pinned agents">
+            <span>Agents</span>
+            <button
+              type="button"
+              aria-label="New agent"
+              title="New agent"
+              onClick={onAgentNew}
+              className="rounded p-0.5 text-[var(--muted)] hover:bg-[var(--card)] hover:text-[var(--text)]"
+            >
+              <Plus size={13} />
+            </button>
+          </div>
         )}
         {agents
           .filter((a) => a.pinned)
@@ -420,13 +384,6 @@ export function Sidebar({
           onClick={onMoreAgents}
         >
           <ChevronRight size={15} /> {!collapsed && 'More agents'}
-        </button>
-        <button
-          className={'sideitem muted' + (collapsed ? ' justify-center px-0!' : '')}
-          title="New agent"
-          onClick={onAgentNew}
-        >
-          <Plus size={15} /> {!collapsed && 'New agent'}
         </button>
         {(onProject || onAllProjects) && (
           <>
@@ -614,20 +571,6 @@ export function Sidebar({
                     aria-current={sessionId === s.id || undefined}
                     onClick={() => onSession(s.id)}
                   >
-                    <Marker
-                      compact
-                      status={sessionStatuses?.[s.id] ?? 'idle'}
-                      title={
-                        sessionStatuses?.[s.id] === 'waiting'
-                          ? 'Waiting to send...'
-                          : sessionStatuses?.[s.id] === 'streaming'
-                            ? 'Streaming...'
-                            : sessionStatuses?.[s.id] === 'error'
-                              ? 'Error'
-                              : 'Ready'
-                      }
-                      className="mr-2"
-                    />
                     <span className="truncate">{s.title}</span>
                     {s.archived && (
                       <span className="ml-1.5 shrink-0 rounded border border-[var(--border)] px-1 py-0.2 text-[9px] text-[var(--muted-foreground)]">
@@ -635,7 +578,26 @@ export function Sidebar({
                       </span>
                     )}
                   </button>
-                  <SessionActions session={s} onRename={onRename} onFork={onFork} onDelete={onDelete} />
+                  <div className="relative flex h-6 w-6 shrink-0 items-center justify-center">
+                    <span className="transition-opacity group-hover:opacity-0">
+                      <Marker
+                        compact
+                        status={sessionStatuses?.[s.id] ?? 'idle'}
+                        title={
+                          sessionStatuses?.[s.id] === 'waiting'
+                            ? 'Waiting to send...'
+                            : sessionStatuses?.[s.id] === 'streaming'
+                              ? 'Streaming...'
+                              : sessionStatuses?.[s.id] === 'error'
+                                ? 'Error'
+                                : 'Ready'
+                        }
+                      />
+                    </span>
+                    <div className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
+                      <SessionActions session={s} onRename={onRename} onFork={onFork} onDelete={onDelete} />
+                    </div>
+                  </div>
                 </div>
               ))
             )}
@@ -651,30 +613,82 @@ export function Sidebar({
           </div>
         )}
       </div>
-      <div className={'sidebottom ' + (collapsed ? 'flex flex-col items-center gap-2 px-2!' : '')}>
-        {collapsed ? (
+      <div
+        className={
+          'sidebottom ' +
+          (collapsed
+            ? 'flex flex-col items-center gap-1.5 px-2! py-2!'
+            : 'flex items-center justify-between px-2.5! py-2!')
+        }
+      >
+        <div className={'flex items-center ' + (collapsed ? 'flex-col gap-1.5' : 'gap-1')}>
           <button
-            className="profile justify-center px-0!"
+            type="button"
             aria-label="Open settings"
-            title={userName || 'Operator'}
+            title={userName ? `Settings (${userName})` : 'Settings'}
             onClick={onSettings}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--card)] hover:text-[var(--text)]"
           >
-            <span className="avatar overflow-hidden">
-              {userImage ? <img src={userImage} alt="" className="size-full object-cover" /> : initials}
+            <Settings size={15} />
+          </button>
+          {onScheduledTasks && (
+            <button
+              type="button"
+              aria-label="Scheduled Tasks"
+              aria-current={scheduledTasksActive ? 'page' : undefined}
+              title="Scheduled Tasks"
+              onClick={onScheduledTasks}
+              className={
+                'inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors ' +
+                (scheduledTasksActive
+                  ? 'bg-[var(--card)] text-[var(--text)]'
+                  : 'text-[var(--muted)] hover:bg-[var(--card)] hover:text-[var(--text)]')
+              }
+            >
+              <CalendarClock size={15} />
+            </button>
+          )}
+        </div>
+
+        <div className={'flex items-center ' + (collapsed ? 'flex-col gap-1.5' : 'gap-1.5')}>
+          <button
+            type="button"
+            aria-label="Search"
+            aria-keyshortcuts="Meta+K Control+K"
+            title="Search... (Ctrl+K)"
+            onClick={onSearch}
+            className="relative inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--card)] hover:text-[var(--text)]"
+          >
+            <Search size={15} />
+            <span className="pointer-events-none absolute -bottom-1 -right-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-1 py-[1px] font-mono text-[8px] font-medium leading-none text-[var(--muted)]">
+              ^K
             </span>
           </button>
-        ) : (
-          <button
-            className="profile"
-            aria-label="Open settings"
-            onClick={onSettings}
-          >
-            <span className="avatar overflow-hidden">
-              {userImage ? <img src={userImage} alt="" className="size-full object-cover" /> : initials}
-            </span>
-            <span>{userName || 'Operator'}</span>
-          </button>
-        )}
+          {onNotifications && (
+            <button
+              type="button"
+              aria-label="Notifications"
+              aria-current={notificationsActive ? 'page' : undefined}
+              title={
+                unreadNotifications > 0
+                  ? `Notifications (${unreadNotifications} unread)`
+                  : 'Notifications'
+              }
+              onClick={onNotifications}
+              className={
+                'relative inline-flex h-8 w-8 items-center justify-center rounded-full border transition-colors ' +
+                (notificationsActive
+                  ? 'border-[var(--accent)] bg-[var(--card)] text-[var(--text)]'
+                  : 'border-[var(--border)] bg-[var(--card)] text-[var(--text)] hover:border-[var(--accent)]/60')
+              }
+            >
+              <Bell size={14} />
+              {unreadNotifications > 0 && (
+                <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--accent)]" />
+              )}
+            </button>
+          )}
+        </div>
       </div>
     </aside>
   );
