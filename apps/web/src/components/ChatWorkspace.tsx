@@ -1,5 +1,6 @@
-import { Mic, Square } from 'lucide-react';
+import { Mic } from 'lucide-react';
 import { useDictation, voiceRequest, type VoiceStatus } from '../lib/voice';
+import { VoiceComposerStrip } from './VoiceComposerStrip';
 import { AssistantSpeech } from './AssistantSpeech';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Loader2, Paperclip, RotateCcw, Route, Zap } from 'lucide-react';
@@ -813,61 +814,70 @@ export function ChatWorkspace({
           )}
         </div>
       )}
-      <textarea
-        aria-label="Message"
-        ref={textarea}
-        rows={1}
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          setCursorPos(e.currentTarget.selectionStart ?? e.target.value.length);
-          setPopoverDismissed(false);
-          e.currentTarget.style.height = 'auto';
-          e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
-        }}
-        onSelect={(e) => {
-          setCursorPos(e.currentTarget.selectionStart ?? text.length);
-        }}
-        onKeyDown={(e) => {
-          if (pickerOpen) {
-            if (e.key === 'ArrowDown') {
-              e.preventDefault();
-              if (pickerItems.length > 0) {
-                setActivePickerIndex((i) => (i + 1) % pickerItems.length);
-              }
-              return;
-            }
-            if (e.key === 'ArrowUp') {
-              e.preventDefault();
-              if (pickerItems.length > 0) {
-                setActivePickerIndex((i) => (i - 1 + pickerItems.length) % pickerItems.length);
-              }
-              return;
-            }
-            if (e.key === 'Escape') {
-              e.preventDefault();
-              setPopoverDismissed(true);
-              return;
-            }
-            if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.nativeEvent.isComposing) {
-              if (pickerItems.length > 0) {
+      {dictation.state !== 'idle' ? (
+        <VoiceComposerStrip
+          state={dictation.state}
+          onDiscard={dictation.cancel}
+          onPauseAndTranscribe={() => void dictation.toggle()}
+          getAmplitude={dictation.getAmplitude}
+        />
+      ) : (
+        <textarea
+          aria-label="Message"
+          ref={textarea}
+          rows={1}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setCursorPos(e.currentTarget.selectionStart ?? e.target.value.length);
+            setPopoverDismissed(false);
+            e.currentTarget.style.height = 'auto';
+            e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
+          }}
+          onSelect={(e) => {
+            setCursorPos(e.currentTarget.selectionStart ?? text.length);
+          }}
+          onKeyDown={(e) => {
+            if (pickerOpen) {
+              if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                handleSelectPickerItem(pickerItems[activePickerIndex] ?? pickerItems[0]);
+                if (pickerItems.length > 0) {
+                  setActivePickerIndex((i) => (i + 1) % pickerItems.length);
+                }
                 return;
               }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (pickerItems.length > 0) {
+                  setActivePickerIndex((i) => (i - 1 + pickerItems.length) % pickerItems.length);
+                }
+                return;
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setPopoverDismissed(true);
+                return;
+              }
+              if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.nativeEvent.isComposing) {
+                if (pickerItems.length > 0) {
+                  e.preventDefault();
+                  handleSelectPickerItem(pickerItems[activePickerIndex] ?? pickerItems[0]);
+                  return;
+                }
+              }
             }
-          }
-          if (
-            e.key === 'Enter' &&
-            !e.shiftKey &&
-            !e.nativeEvent.isComposing
-          ) {
-            e.preventDefault();
-            void send();
-          }
-        }}
-        placeholder="How can I help you today? (Type / for commands or $ for skills)"
-      />
+            if (
+              e.key === 'Enter' &&
+              !e.shiftKey &&
+              !e.nativeEvent.isComposing
+            ) {
+              e.preventDefault();
+              void send();
+            }
+          }}
+          placeholder="How can I help you today? (Type / for commands or $ for skills)"
+        />
+      )}
       {compactNotice && (
         <div role="status" className="px-3 pb-1 text-xs text-[var(--muted-foreground)]">
           {compactNotice}
@@ -880,10 +890,11 @@ export function ChatWorkspace({
           ))}
         </div>
       )}
-      {showMic && <div role="status" className="px-3 text-xs">
-        {dictation.error || (dictation.state === 'recording' ? 'Recording…' :
-          dictation.state !== 'idle' ? micLabel : '')}
-      </div>}
+      {showMic && dictation.error && (
+        <div role="status" className="px-3 pb-1 text-xs text-red-400">
+          {dictation.error}
+        </div>
+      )}
       <div className="composer-toolbar">
         <div>
           <input
@@ -927,18 +938,18 @@ export function ChatWorkspace({
             </select>
           )}
           <ComposerPicker session={session} sandboxes={sandboxes} routers={routers} onChange={onChange} />
-          {showMic && (
+          {showMic && dictation.state === 'idle' && (
             <button type="button" aria-label={micLabel} aria-description="Finished recordings are sent to the configured transcription provider."
               title={dictation.supported ? micLabel + ' · Audio is sent to the configured provider' : 'Microphone recording requires a supported browser and secure connection'}
-              disabled={!dictation.supported || dictation.state === 'permission' || dictation.state === 'loading'}
+              disabled={!dictation.supported}
               onClick={() => void dictation.toggle()}>
-              {dictation.state === 'recording' ? <Square size={17} /> : <Mic size={17} />}
+              <Mic size={17} />
             </button>
           )}
           <button
             className="composer-send"
             aria-label="Send message"
-            disabled={busy || sending || !text.trim()}
+            disabled={busy || sending || dictation.state !== 'idle' || !text.trim()}
             onClick={() => void send()}
           >
             <ArrowUp size={18} />

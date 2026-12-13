@@ -4,6 +4,7 @@ import { ComposerPickerShowcase } from './components/ComposerPickerShowcase';
 import { SessionFiltersBarShowcase } from './components/SessionFiltersBarShowcase';
 import { NotificationsViewShowcase } from './components/NotificationsViewShowcase';
 import { TaskCardShowcase } from './components/TaskCardShowcase';
+import { VoiceComposerStripShowcase } from './components/VoiceComposerStripShowcase';
 
 export interface MetadesignComponentEntry {
   slug: string;
@@ -57,6 +58,13 @@ export const componentShowcases: MetadesignComponentEntry[] = [
     description: 'Single-column scheduled task overview with top-right icon actions, inline cadence/next run, and scrollable run history.',
     sourcePath: 'src/components/ScheduledTasksView.tsx',
     component: TaskCardShowcase,
+  },
+  {
+    slug: 'voice-composer-strip',
+    title: 'VoiceComposerStrip',
+    description: 'Transparent inline voice-to-text waveform strip replacing the chat composer textarea during recording and transcription.',
+    sourcePath: 'src/components/VoiceComposerStrip.tsx',
+    component: VoiceComposerStripShowcase,
   },
 ];
 
