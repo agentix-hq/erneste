@@ -302,4 +302,85 @@ describe('apps/server integration', () => {
     const auditBody = (await auditRes.json()) as { logs: Array<{ decision: string }> };
     expect(auditBody.logs.length).toBeGreaterThanOrEqual(1);
   });
+
+  test('export.md includes tool calls in the transcript', async () => {
+    const db = createDb(':memory:');
+    const app = createApp(db, { requireAuth: false });
+    const createSess = await app.request('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentProfileId: 'agent-research', title: 'Tool Export Test' }),
+    });
+    const { session } = (await createSess.json()) as { session: { id: string } };
+    db.insert(schema.messages).values([
+      {
+        id: 'm1',
+        sessionId: session.id,
+        role: 'user',
+        content: 'Search for erneste',
+        toolCallsJson: null,
+        createdAt: new Date().toISOString(),
+      },
+      {
+        id: 'm2',
+        sessionId: session.id,
+        role: 'assistant',
+        content: 'Found it.',
+        toolCallsJson: JSON.stringify([
+          { kind: 'thought', toolCallId: 'thought-1', text: 'internal thinking' },
+          {
+            toolCallId: 'call-1',
+            title: 'erneste_search_tools',
+            status: 'completed',
+            rawInput: { query: 'erneste' },
+            rawOutput: { output: '["ok"]' },
+          },
+        ]),
+        createdAt: new Date().toISOString(),
+      },
+    ]).run();
+
+    const exportRes = await app.request(`/api/sessions/${session.id}/export.md`);
+    expect(exportRes.status).toBe(200);
+    const md = await exportRes.text();
+    expect(md).toContain('## User');
+    expect(md).toContain('Search for erneste');
+    expect(md).toContain('### Tool Call: `erneste_search_tools` (completed)');
+    expect(md).toContain('"query": "erneste"');
+    expect(md).toContain('"output": "[\\"ok\\"]"');
+    expect(md).toContain('Found it.');
+    expect(md).not.toContain('internal thinking');
+  });
+
+  test('POST /api/sessions/:id/regenerate deletes target turn and returns preceding user prompt', async () => {
+    const db = createDb(':memory:');
+    const app = createApp(db, { requireAuth: false });
+    const createSess = await app.request('/api/sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentProfileId: 'agent-research', title: 'Regenerate Test' }),
+    });
+    const { session } = (await createSess.json()) as { session: { id: string } };
+    const now = new Date().toISOString();
+    db.insert(schema.messages).values([
+      { id: 'u1', sessionId: session.id, role: 'user', content: 'First question', toolCallsJson: null, createdAt: now },
+      { id: 'a1', sessionId: session.id, role: 'assistant', content: 'First answer', toolCallsJson: null, createdAt: now },
+      { id: 'u2', sessionId: session.id, role: 'user', content: 'Second question', toolCallsJson: null, createdAt: now },
+      { id: 'a2', sessionId: session.id, role: 'assistant', content: 'Second answer', toolCallsJson: null, createdAt: now },
+    ]).run();
+
+    const regenRes = await app.request(`/api/sessions/${session.id}/regenerate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messageId: 'a2' }),
+    });
+    expect(regenRes.status).toBe(200);
+    const body = (await regenRes.json()) as { prompt: string; deletedCount: number };
+    expect(body.prompt).toBe('Second question');
+    expect(body.deletedCount).toBe(2);
+
+    const detailRes = await app.request(`/api/sessions/${session.id}`);
+    const detail = (await detailRes.json()) as { messages: Array<{ id: string }> };
+    expect(detail.messages.map((m) => m.id)).toEqual(['u1', 'a1']);
+  });
 });

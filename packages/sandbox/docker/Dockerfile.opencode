@@ -1,3 +1,7 @@
 FROM erneste-base:latest
 RUN npm install -g opencode-ai
-ENTRYPOINT ["opencode", "acp"]
+ENV HOME=/home/agent \
+    XDG_CONFIG_HOME=/home/agent/.config \
+    XDG_DATA_HOME=/home/agent/.local/share
+RUN mkdir -p /home/agent/.config/opencode /home/agent/.local/share/opencode
+ENTRYPOINT ["sleep", "infinity"]

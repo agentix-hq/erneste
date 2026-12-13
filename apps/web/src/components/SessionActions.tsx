@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { ernesteApi, type Session } from '../lib/api';
 import { Popover, PopoverTrigger, PopoverPortal, PopoverContent } from './ui/popover';
@@ -9,6 +10,17 @@ export function SessionActions({ session, onRename, onFork, onDelete, header = f
   onDelete: (id: string) => void;
   header?: boolean;
 }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copyTranscript() {
+    const res = await fetch(ernesteApi.sessions.exportMarkdownUrl(session.id), { credentials: 'include' });
+    if (!res.ok) return;
+    const text = await res.text();
+    await navigator.clipboard.writeText(text);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  }
+
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -21,6 +33,11 @@ export function SessionActions({ session, onRename, onFork, onDelete, header = f
             if (title && title !== session.title) onRename(session.id, title);
           }}>Rename</button>
           <button type="button" onClick={() => onFork(session.id)}>Fork session</button>
+          {header && (
+            <button type="button" onClick={() => { void copyTranscript(); }}>
+              {copied ? 'Copied transcript!' : 'Copy transcript'}
+            </button>
+          )}
           <a href={ernesteApi.sessions.exportMarkdownUrl(session.id)} download={`${session.title.replace(/[^a-z0-9-_]+/gi, '_')}.md`}>Export Markdown</a>
           <button type="button" className="session-action-delete" onClick={() => onDelete(session.id)}>Delete</button>
         </PopoverContent>

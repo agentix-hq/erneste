@@ -261,6 +261,48 @@ export class HarnessAuth {
         usageLimits,
       };
     }
+    if (harness === "opencode") {
+      const res = await this.runner.run([
+        "docker",
+        "exec",
+        container,
+        "sh",
+        "-c",
+        `node -e '
+          const fs = require("fs");
+          const p = "/home/agent/.local/share/opencode/auth.json";
+          let providers = [];
+          try {
+            const data = JSON.parse(fs.readFileSync(p, "utf8"));
+            if (data && typeof data === "object") providers = Object.keys(data);
+          } catch {}
+          console.log(JSON.stringify({ ok: true, providers }));
+        '`,
+      ]);
+      if (res.exitCode !== 0) {
+        return {
+          authenticated: false,
+          authStatus:
+            (res.stderr || res.stdout || "").trim() || "OpenCode sandbox unavailable",
+        };
+      }
+      try {
+        const parsed = JSON.parse(res.stdout.trim()) as { providers?: string[] };
+        const providers = Array.isArray(parsed.providers) ? parsed.providers : [];
+        if (providers.length > 0) {
+          return {
+            authenticated: true,
+            authStatus: `Authenticated (${providers.join(", ")} + OpenCode free models)`,
+          };
+        }
+      } catch {
+        // Fall through to free models ready status
+      }
+      return {
+        authenticated: true,
+        authStatus: "Ready (OpenCode free models — no provider auth required)",
+      };
+    }
     if (harness === "pi") {
       const res = await this.runner.run([
         "docker",
@@ -465,7 +507,7 @@ export class HarnessAuth {
           container,
           "sh",
           "-c",
-          "(opencode auth status 2>&1 || true); test -s /home/agent/.local/share/opencode/auth.json && echo 'OPENCODE_CREDS_PRESENT'",
+          "(opencode auth list 2>&1 || true); test -s /home/agent/.local/share/opencode/auth.json && echo 'OPENCODE_CREDS_PRESENT'",
         ]);
         const output = (res.stdout || res.stderr || "").trim();
         if (res.exitCode !== 0 && !output) {

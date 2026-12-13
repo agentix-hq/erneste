@@ -640,7 +640,12 @@ type AgentInput = Partial<Omit<Agent, 'id'>>;
 type SessionInput = Partial<
   Pick<Session, 'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId'>
 >;
-type RemoteMcpInput = Partial<Pick<typeof Schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>>;
+export type RemoteMcpAuthMode = 'none' | 'bearer' | 'headers' | 'oauth';
+type RemoteMcpInput = Partial<Pick<typeof Schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>> & {
+  authMode?: RemoteMcpAuthMode;
+  bearerToken?: string;
+  headers?: Record<string, string>;
+};
 type ApprovalDecision = 'approved_once' | 'approved_session' | 'denied';
 
 const idParam = (id: string) => ({ id: encodeURIComponent(id) });
@@ -735,6 +740,8 @@ export const ernesteApi = {
       readSuccess(rpc.api.sessions[':id'].$delete({ param: idParam(id) })),
     fork: (id: string, upToMessageId?: string) =>
       readSuccess(rpc.api.sessions[':id'].fork.$post({ param: idParam(id), json: { upToMessageId } })),
+    regenerate: (id: string, messageId?: string) =>
+      readSuccess(rpc.api.sessions[':id'].regenerate.$post({ param: idParam(id), json: { messageId } })),
     exportMarkdownUrl: (id: string) =>
       `/api/sessions/${encodeURIComponent(id)}/export.md`,
     uploadAttachment: async (id: string, file: File) => {

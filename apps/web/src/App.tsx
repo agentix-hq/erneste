@@ -999,7 +999,7 @@ export default function App() {
                   }
                 }
                 agents={agents}
-                onSelectAgent={(profile) => createSession(profile)}
+                onSelectAgent={(profile) => createSession(profile, true, session?.projectId ?? null)}
                 session={session}
                 routers={routers}
                 routingState={routingStates[activeBot.mainSessionId]}
@@ -1084,7 +1084,7 @@ export default function App() {
         key={sessionId || `draft-${draftSession?.agentProfileId ?? ''}`}
         agent={agent}
         agents={agents}
-        onSelectAgent={(profile) => createSession(profile)}
+        onSelectAgent={(profile) => createSession(profile, true, session?.projectId ?? null)}
         session={session}
         routers={routers}
         routingState={routingStates[sessionId]}
@@ -1114,6 +1114,13 @@ export default function App() {
           void ernesteApi.sessions.fork(sessionId, messageId).then(({ session: forked }) => {
             selectSession(forked.id);
             void refresh();
+          }).catch((error) => setNotice(String(error)));
+        }}
+        onRegenerateMessage={(messageId) => {
+          if (!sessionId) return;
+          void ernesteApi.sessions.regenerate(sessionId, messageId).then(async ({ prompt }) => {
+            await loadSession();
+            await send(prompt);
           }).catch((error) => setNotice(String(error)));
         }}
       />}

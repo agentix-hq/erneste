@@ -15,6 +15,7 @@ export class RemoteMcpClient implements ConnectorToolTransport {
     private headers: Record<string, string> = {},
     private tokenProvider?: RemoteMcpTokenProvider,
     private fetcher: typeof fetch = fetch,
+    private namePrefix?: string,
   ) {}
   private async send(
     method: string,
@@ -107,10 +108,16 @@ export class RemoteMcpClient implements ConnectorToolTransport {
     return this.send(method, params);
   }
   async tools(): Promise<ToolDefinition[]> {
-    return (await this.call('tools/list')).tools;
+    const raw = (await this.call('tools/list')).tools as ToolDefinition[];
+    if (!this.namePrefix) return raw;
+    return raw.map((t) => ({ ...t, name: `${this.namePrefix}.${t.name}` }));
   }
   execute(name: string, args: Record<string, unknown>) {
-    return this.call('tools/call', { name, arguments: args });
+    const remoteName =
+      this.namePrefix && name.startsWith(`${this.namePrefix}.`)
+        ? name.slice(this.namePrefix.length + 1)
+        : name;
+    return this.call('tools/call', { name: remoteName, arguments: args });
   }
 }
 export class RemoteMcpRegistry {
