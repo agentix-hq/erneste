@@ -475,6 +475,36 @@ export const botSubagentThreads = sqliteTable('bot_subagent_threads', {
   updatedAt: text('updated_at').notNull(),
 });
 
+export const botTriggers = sqliteTable('bot_triggers', {
+  id: text('id').primaryKey(),
+  botId: text('bot_id')
+    .notNull()
+    .references(() => bots.id),
+  name: text('name').notNull(),
+  kind: text('kind').notNull().default('webhook'),
+  eventFilter: text('event_filter'),
+  secretHash: text('secret_hash').notNull(),
+  secretEnc: text('secret_enc'),
+  promptTemplate: text('prompt_template').notNull().default(''),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  lastTriggeredAt: text('last_triggered_at'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const botTriggerDeliveries = sqliteTable('bot_trigger_deliveries', {
+  id: text('id').primaryKey(),
+  triggerId: text('trigger_id').notNull(),
+  botId: text('bot_id').notNull(),
+  eventType: text('event_type'),
+  status: text('status').notNull(),
+  httpStatus: integer('http_status').notNull().default(200),
+  messageId: text('message_id'),
+  payloadPreview: text('payload_preview'),
+  errorMessage: text('error_message'),
+  createdAt: text('created_at').notNull(),
+});
+
 export const scheduledTasks = sqliteTable('scheduled_tasks', {
   id: text('id').primaryKey(),
   title: text('title').notNull(),

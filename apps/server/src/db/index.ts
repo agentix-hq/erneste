@@ -458,6 +458,32 @@ CREATE TABLE IF NOT EXISTS session_filter_presets (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bot_triggers (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id),
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'webhook',
+  event_filter TEXT,
+  secret_hash TEXT NOT NULL,
+  secret_enc TEXT,
+  prompt_template TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_triggered_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_trigger_deliveries (
+  id TEXT PRIMARY KEY,
+  trigger_id TEXT NOT NULL,
+  bot_id TEXT NOT NULL,
+  event_type TEXT,
+  status TEXT NOT NULL,
+  http_status INTEGER NOT NULL DEFAULT 200,
+  message_id TEXT,
+  payload_preview TEXT,
+  error_message TEXT,
+  created_at TEXT NOT NULL
+);
 `;
 
 export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite') {

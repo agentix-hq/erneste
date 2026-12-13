@@ -6,6 +6,18 @@ Canonical domain terminology for **Erneste**. Use these terms consistently acros
 
 - **Agent Profile**: A configured agent definition (name, Hat icon + custom center glyph, additive **Agent Instructions**, default **Harness Adapter** & model, **Context Tier**, and **Permission Layer** tool policy). *(Replaces earlier informal term "agent prototype".)*
 - **Session**: A single conversation/execution thread bound to an **Agent Profile**, with persisted message history, streaming tool-call events, approval records, and an associated **Harness Instance** lifecycle.
+- **Project**: A passive container with a persistent workspace, extra context, and forked or overridden **Agent Profiles** for grouping related **Sessions** and/or **Bots** around a shared repository, workspace, or initiative.
+- **Bot**: An active, long-lived orchestrator with a persistent main thread, proactive triggers (scheduled tasks and inbound event/webhook triggers), and interactive child subthreads. Acts as an interactive task manager for ongoing domains with an overarching goal, standard procedures, or proactive monitoring; can live inside a **Project** or stand alone.
+- **Subthread**: An interactive child execution thread spawned by a **Bot** (or directly by the user) to work on a bounded task in parallel. Subthreads inherit a strict subset of the parent **Bot**'s allowed tools, post concise summaries back to the **Bot**'s main thread, and cannot spawn further subthreads.
+- **Bot Trigger**: An event-driven inbound hook (such as a webhook or Git hook) bound to a **Bot** that verifies an external caller's signature or bearer secret, wraps the incoming payload in explicit untrusted-event framing, and injects it into the **Bot**'s main thread.
+
+### Agent Profile + Session vs. Project vs. Bot
+
+| Concept | Role | When to use |
+| :--- | :--- | :--- |
+| **Agent Profile + Session** | Stateless reusable config + independent conversation thread | Ad-hoc, independent threads with no shared overarching goal or where an external backend is the single source of truth (e.g., *Research agent*, *Productivity agent*). |
+| **Project** | Passive container with a persistent workspace, extra context, and forked/overridden Agent Profiles | Grouping related Sessions and/or Project Bots around a shared repository, workspace, or initiative. |
+| **Bot** | Active, long-lived orchestrator with a persistent main thread, proactive triggers, and interactive subthreads | Ongoing domains with an overarching goal, standard procedures, or proactive monitoring — acting as an interactive task manager (e.g., *Dashwise Bot*, *Knowledge Base*, *Self-healing Homelab*, *Omni*, *Homie*, *Content*). Can live inside a Project or stand alone. |
 - **Handoff**: Switching a **Session** to a different **Harness Instance (Sandbox)** mid-thread. Erneste compacts the conversation context from the origin harness/sandbox into a structured summary (sized to the target **Context Tier**) and injects it into the new harness/sandbox so the thread continues seamlessly.
 - **Harness**: An external or embedded AI agent runtime (e.g., OpenCode, Antigravity, Codex, `fx`) that runs the model loop. Treated as a zero-trust black box.
 - **Harness Adapter**: A pluggable driver that connects Erneste to a specific **Harness**. Uses the **ACP Bridge** by default, or an embedded/direct transport where appropriate (e.g., `fx`).
