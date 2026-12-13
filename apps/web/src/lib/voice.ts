@@ -175,9 +175,32 @@ export function useDictation(onText: (text: string) => void, seconds = 55) {
   const [activeLang, setActiveLang] = useState<string | undefined>(undefined);
   const current = useRef<AbortController | null>(null);
   const finish = useRef<(() => void) | null>(null);
+  const analyserRef = useRef<{ node: AnalyserNode; data: Uint8Array<ArrayBuffer> } | null>(null);
   const mediaSupported = Boolean(window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === 'function' &&
     typeof MediaRecorder !== 'undefined' && typeof OfflineAudioContext !== 'undefined');
   const supported = activeProvider === 'browser' ? speechRecognitionSupported : mediaSupported;
+
+  function cancel() {
+    if (!current.current) return;
+    current.current.abort();
+    current.current = null;
+    analyserRef.current = null;
+    setError('');
+    setState('idle');
+  }
+
+  function getAmplitude(): number | null {
+    const active = analyserRef.current;
+    if (!active) return null;
+    active.node.getByteTimeDomainData(active.data);
+    let sum = 0;
+    for (let i = 0; i < active.data.length; i++) {
+      const v = (active.data[i] - 128) / 128;
+      sum += v * v;
+    }
+    const rms = Math.sqrt(sum / active.data.length);
+    return Math.min(1, rms * 3.5);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -297,9 +320,23 @@ export function useDictation(onText: (text: string) => void, seconds = 55) {
 
     setState('permission');
     let stream: MediaStream | undefined;
+    let audioCtx: AudioContext | undefined;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       controller.signal.throwIfAborted();
+      try {
+        const AudioCtx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          audioCtx = new AudioCtx();
+          const source = audioCtx.createMediaStreamSource(stream);
+          const node = audioCtx.createAnalyser();
+          node.fftSize = 256;
+          source.connect(node);
+          analyserRef.current = { node, data: new Uint8Array(new ArrayBuffer(node.fftSize)) };
+        }
+      } catch {
+        analyserRef.current = null;
+      }
       const recorder = new MediaRecorder(stream);
       const recording = await new Promise<Blob>((resolve, reject) => {
         const chunks: Blob[] = [];
@@ -352,6 +389,8 @@ export function useDictation(onText: (text: string) => void, seconds = 55) {
           ? 'Microphone permission was denied.' : error instanceof Error ? error.message : 'Dictation failed.');
       }
     } finally {
+      analyserRef.current = null;
+      if (audioCtx) void audioCtx.close().catch(() => {});
       stream?.getTracks().forEach((track) => track.stop());
       current.current = null;
       if (activeDictation === controller) activeDictation = null;
@@ -359,7 +398,7 @@ export function useDictation(onText: (text: string) => void, seconds = 55) {
     }
   }
 
-  return { state, error, supported, toggle };
+  return { state, error, supported, toggle, cancel, getAmplitude };
 }
 
 export const speechSupported = typeof window !== 'undefined' &&
