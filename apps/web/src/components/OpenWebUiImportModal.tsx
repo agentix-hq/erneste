@@ -24,7 +24,10 @@ interface DiscoveredMcp {
   name: string;
   url: string;
   description: string;
+  authMode?: 'none' | 'bearer' | 'headers' | 'oauth';
   hasAuth?: boolean;
+  bearerToken?: string;
+  headers?: Record<string, string>;
   oauth?: {
     accessToken?: string;
     refreshToken?: string;
@@ -120,7 +123,14 @@ export function OpenWebUiImportModal({
             })),
           mcpServers: mcpServers
             .filter((m) => selectedMcps.has(m.id))
-            .map((m) => ({ name: m.name, url: m.url, ...(m.oauth ? { oauth: m.oauth } : {}) })),
+            .map((m) => ({
+              name: m.name,
+              url: m.url,
+              ...(m.authMode ? { authMode: m.authMode } : {}),
+              ...(m.bearerToken ? { bearerToken: m.bearerToken } : {}),
+              ...(m.headers ? { headers: m.headers } : {}),
+              ...(m.oauth ? { oauth: m.oauth } : {}),
+            })),
           replaceDefaults,
           copyTokens,
         }),
@@ -277,7 +287,7 @@ export function OpenWebUiImportModal({
                             <span className="truncate font-medium text-[var(--text)]">{m.name}</span>
                             {m.hasAuth && (
                               <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">
-                                OAuth / Token
+                                {m.authMode === 'headers' ? 'Headers' : m.authMode === 'bearer' ? 'Bearer' : 'OAuth'}
                               </span>
                             )}
                           </div>

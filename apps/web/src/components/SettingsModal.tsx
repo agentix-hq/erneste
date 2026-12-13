@@ -64,6 +64,9 @@ type Item = {
   toolName?: string;
   decision?: string;
   oauthStatus?: string;
+  authMode?: 'none' | 'bearer' | 'headers' | 'oauth';
+  hasAuthSecret?: boolean;
+  headerNames?: string[];
 };
 const date = (value?: string) =>
   value ? new Date(value).toLocaleString() : '—';
@@ -130,10 +133,16 @@ export function SettingsModal({
   const [editPluginProxyRef, setEditPluginProxyRef] = useState('');
   const [addingMcp, setAddingMcp] = useState(false);
   const [serverProxyRef, setServerProxyRef] = useState('');
+  const [serverAuthMode, setServerAuthMode] = useState<'none' | 'bearer' | 'headers' | 'oauth'>('none');
+  const [serverBearerToken, setServerBearerToken] = useState('');
+  const [serverHeaders, setServerHeaders] = useState<Array<{ key: string; value: string }>>([]);
   const [editingMcp, setEditingMcp] = useState<Item | null>(null);
   const [editMcpName, setEditMcpName] = useState('');
   const [editMcpUrl, setEditMcpUrl] = useState('');
   const [editMcpProxyRef, setEditMcpProxyRef] = useState('');
+  const [editMcpAuthMode, setEditMcpAuthMode] = useState<'none' | 'bearer' | 'headers' | 'oauth'>('none');
+  const [editMcpBearerToken, setEditMcpBearerToken] = useState('');
+  const [editMcpHeaders, setEditMcpHeaders] = useState<Array<{ key: string; value: string }>>([]);
   const [addingSearch, setAddingSearch] = useState(false);
   const [searchProxyRef, setSearchProxyRef] = useState('');
   const [searchProxyRefs, setSearchProxyRefs] = useState<Record<string, string>>({});
@@ -582,6 +591,108 @@ export function SettingsModal({
       </Tabs>
     );
   };
+
+  const toHeaderRecord = (rows: Array<{ key: string; value: string }>): Record<string, string> => {
+    const result: Record<string, string> = {};
+    for (const row of rows) {
+      const k = row.key.trim();
+      const v = row.value.trim();
+      if (k && v) result[k] = v;
+    }
+    return result;
+  };
+
+  const renderMcpAuthFields = (
+    authMode: 'none' | 'bearer' | 'headers' | 'oauth',
+    setAuthMode: (next: 'none' | 'bearer' | 'headers' | 'oauth') => void,
+    bearerToken: string,
+    setBearerToken: (next: string) => void,
+    headers: Array<{ key: string; value: string }>,
+    setHeaders: (next: Array<{ key: string; value: string }>) => void,
+    isEdit: boolean,
+    hasSecret?: boolean,
+  ) => (
+    <>
+      <label>
+        Authentication
+        <select
+          aria-label="MCP authentication mode"
+          value={authMode}
+          onChange={(e) => setAuthMode(e.target.value as 'none' | 'bearer' | 'headers' | 'oauth')}
+        >
+          <option value="none">None</option>
+          <option value="bearer">Bearer Token</option>
+          <option value="headers">Custom Headers</option>
+          <option value="oauth">OAuth 2.0</option>
+        </select>
+      </label>
+      {authMode === 'bearer' && (
+        <label>
+          Bearer Token
+          <Input
+            type="password"
+            value={bearerToken}
+            onChange={(e) => setBearerToken(e.target.value)}
+            placeholder={isEdit && hasSecret ? 'Leave blank to keep existing token' : 'sk-...'}
+          />
+        </label>
+      )}
+      {authMode === 'headers' && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span>Custom Headers</span>
+            <button
+              type="button"
+              className="underline"
+              onClick={() => setHeaders([...headers, { key: '', value: '' }])}
+            >
+              Add header
+            </button>
+          </div>
+          {headers.length === 0 && (
+            <p className="text-xs text-[var(--muted-foreground)]">
+              {isEdit && hasSecret ? 'Existing headers preserved unless replaced.' : 'No headers configured.'}
+            </p>
+          )}
+          {headers.map((row, idx) => (
+            <div key={idx} className="flex items-center gap-2">
+              <Input
+                placeholder="Header name (e.g. X-API-Key)"
+                value={row.key}
+                onChange={(e) => {
+                  const next = [...headers];
+                  next[idx] = { ...row, key: e.target.value };
+                  setHeaders(next);
+                }}
+              />
+              <Input
+                type="password"
+                placeholder="Value"
+                value={row.value}
+                onChange={(e) => {
+                  const next = [...headers];
+                  next[idx] = { ...row, value: e.target.value };
+                  setHeaders(next);
+                }}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setHeaders(headers.filter((_, i) => i !== idx))}
+              >
+                ×
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+      {authMode === 'oauth' && (
+        <p className="text-xs text-[var(--muted-foreground)]">
+          Save the server, then choose <strong>Connect OAuth</strong> from its actions menu.
+        </p>
+      )}
+    </>
+  );
 
   const renderProxySelect = (value: string, onChange: (next: string) => void, ariaLabel = 'Use proxy') => (
     <select aria-label={ariaLabel} value={value} onChange={(e) => onChange(e.target.value)}>
@@ -1499,7 +1610,9 @@ export function SettingsModal({
                         const authLabel = authed
                           ? /api/i.test(sb?.authStatus ?? '')
                             ? 'Logged in (API)'
-                            : 'Logged in (OAuth)'
+                            : /free models/i.test(sb?.authStatus ?? '') && !/^authenticated/i.test(sb?.authStatus ?? '')
+                              ? 'Ready (Free models)'
+                              : 'Logged in (OAuth)'
                           : sb?.status === 'running'
                             ? 'Not signed in'
                             : 'Sandbox stopped';
@@ -1998,14 +2111,24 @@ export function SettingsModal({
                         <span className="min-w-0">
                           <span className="flex items-center gap-2">
                             <span className="truncate">{m.name}</span>
-                            {(m.oauthStatus === 'pending' || m.oauthStatus === 'error') && (
+                            {m.authMode === 'bearer' && (
+                              <Badge className="shrink-0 border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-400">
+                                {m.hasAuthSecret ? 'Bearer' : 'Bearer (no token)'}
+                              </Badge>
+                            )}
+                            {m.authMode === 'headers' && (
+                              <Badge className="shrink-0 border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-400">
+                                {m.hasAuthSecret ? `Headers (${(m.headerNames ?? []).length})` : 'Headers'}
+                              </Badge>
+                            )}
+                            {m.authMode === 'oauth' && (m.oauthStatus === 'pending' || m.oauthStatus === 'error' || m.oauthStatus === 'none') && (
                               <Badge
                                 className="shrink-0 border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-300"
                               >
                                 • Pending authentication
                               </Badge>
                             )}
-                            {m.oauthStatus === 'connected' && (
+                            {m.authMode === 'oauth' && m.oauthStatus === 'connected' && (
                               <Badge
                                 className="shrink-0 border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-400"
                               >
@@ -2040,6 +2163,13 @@ export function SettingsModal({
                                   setEditMcpName(m.name ?? '');
                                   setEditMcpUrl(m.url ?? '');
                                   setEditMcpProxyRef(m.proxyRef ?? '');
+                                  setEditMcpAuthMode((m.authMode as 'none' | 'bearer' | 'headers' | 'oauth') ?? 'none');
+                                  setEditMcpBearerToken('');
+                                  setEditMcpHeaders(
+                                    Array.isArray(m.headerNames)
+                                      ? m.headerNames.map((key: string) => ({ key, value: '' }))
+                                      : [],
+                                  );
                                   setEditingMcp(m);
                                 }}
                               >
@@ -2057,7 +2187,7 @@ export function SettingsModal({
                               >
                                 {m.enabled ? 'Disable' : 'Enable'}
                               </button>
-                              {m.oauthStatus === 'connected' ? (
+                              {m.authMode === 'oauth' && (m.oauthStatus === 'connected' ? (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -2085,7 +2215,7 @@ export function SettingsModal({
                                 >
                                   Connect OAuth
                                 </button>
-                              )}
+                              ))}
                               <button
                                 type="button"
                                 className="session-action-delete"
@@ -3134,9 +3264,10 @@ export function SettingsModal({
             <DialogOverlay className="overlay nested-overlay" />
             <DialogContent className="modal nested-dialog" aria-describedby={undefined}>
               <div className="modalhead"><DialogTitle>Add MCP server</DialogTitle><DialogClose aria-label="Close">×</DialogClose></div>
-              <form className="nested-form" onSubmit={(event) => { event.preventDefault(); void run(async () => { await ernesteApi.remoteMcps.create({ name: serverName.trim(), url: url.trim(), proxyRef: serverProxyRef || null }); setServerName(''); setUrl(''); setServerProxyRef(''); setAddingMcp(false); }); }}>
+              <form className="nested-form" onSubmit={(event) => { event.preventDefault(); void run(async () => { await ernesteApi.remoteMcps.create({ name: serverName.trim(), url: url.trim(), proxyRef: serverProxyRef || null, authMode: serverAuthMode, ...(serverAuthMode === 'bearer' && serverBearerToken.trim() ? { bearerToken: serverBearerToken.trim() } : {}), ...(serverAuthMode === 'headers' ? { headers: toHeaderRecord(serverHeaders) } : {}) }); setServerName(''); setUrl(''); setServerProxyRef(''); setServerAuthMode('none'); setServerBearerToken(''); setServerHeaders([]); setAddingMcp(false); }); }}>
                 <label>Name<Input value={serverName} onChange={(event) => setServerName(event.target.value)} required /></label>
                 <label>Server URL<Input type="url" value={url} onChange={(event) => setUrl(event.target.value)} required /></label>
+                {renderMcpAuthFields(serverAuthMode, setServerAuthMode, serverBearerToken, setServerBearerToken, serverHeaders, setServerHeaders, false)}
                 <label>Use proxy{renderProxySelect(serverProxyRef, setServerProxyRef, 'MCP server proxy')}</label>
                 <Button type="submit">Add server</Button>
               </form>
@@ -3155,10 +3286,18 @@ export function SettingsModal({
                   if (!editingMcp) return;
                   const targetId = editingMcp.id;
                   void run(async () => {
+                    const headersRecord = toHeaderRecord(editMcpHeaders);
                     await ernesteApi.remoteMcps.update(targetId, {
                       name: editMcpName.trim(),
                       url: editMcpUrl.trim(),
                       proxyRef: editMcpProxyRef || null,
+                      authMode: editMcpAuthMode,
+                      ...(editMcpAuthMode === 'bearer' && editMcpBearerToken.trim()
+                        ? { bearerToken: editMcpBearerToken.trim() }
+                        : {}),
+                      ...(editMcpAuthMode === 'headers' && Object.keys(headersRecord).length > 0
+                        ? { headers: headersRecord }
+                        : {}),
                     });
                     setEditingMcp(null);
                   });
@@ -3166,6 +3305,7 @@ export function SettingsModal({
               >
                 <label>Name<Input value={editMcpName} onChange={(event) => setEditMcpName(event.target.value)} required /></label>
                 <label>Server URL<Input type="url" value={editMcpUrl} onChange={(event) => setEditMcpUrl(event.target.value)} required /></label>
+                {renderMcpAuthFields(editMcpAuthMode, setEditMcpAuthMode, editMcpBearerToken, setEditMcpBearerToken, editMcpHeaders, setEditMcpHeaders, true, Boolean(editingMcp?.hasAuthSecret))}
                 <label>Use proxy{renderProxySelect(editMcpProxyRef, setEditMcpProxyRef, 'Edit MCP server proxy')}</label>
                 <div className="flex justify-end gap-2">
                   <Button type="button" variant="secondary" onClick={() => setEditingMcp(null)}>Cancel</Button>

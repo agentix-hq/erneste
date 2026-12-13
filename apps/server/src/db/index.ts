@@ -110,6 +110,8 @@ CREATE TABLE IF NOT EXISTS remote_mcps (
   name TEXT NOT NULL,
   url TEXT NOT NULL,
   enabled INTEGER NOT NULL DEFAULT 1,
+  auth_mode TEXT NOT NULL DEFAULT 'none',
+  auth_config_enc TEXT,
   oauth_json TEXT NOT NULL DEFAULT '{}',
   proxy_ref TEXT,
   created_at TEXT NOT NULL
@@ -529,6 +531,12 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   const pluginCols = sqlite.query('PRAGMA table_info(plugins)').all() as Array<{ name: string }>;
   if (!searchCols.some((c) => c.name === 'token_enc')) sqlite.exec('ALTER TABLE web_search_providers ADD COLUMN token_enc TEXT');
   if (!searchCols.some((c) => c.name === 'proxy_ref')) sqlite.exec('ALTER TABLE web_search_providers ADD COLUMN proxy_ref TEXT');
+  if (!mcpCols.some((c) => c.name === 'auth_mode')) {
+    sqlite.exec("ALTER TABLE remote_mcps ADD COLUMN auth_mode TEXT NOT NULL DEFAULT 'none'");
+  }
+  if (!mcpCols.some((c) => c.name === 'auth_config_enc')) {
+    sqlite.exec('ALTER TABLE remote_mcps ADD COLUMN auth_config_enc TEXT');
+  }
   if (!mcpCols.some((c) => c.name === 'oauth_json')) {
     sqlite.exec("ALTER TABLE remote_mcps ADD COLUMN oauth_json TEXT NOT NULL DEFAULT '{}'");
   }
@@ -574,12 +582,17 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
       name TEXT NOT NULL,
       egress_domains_json TEXT NOT NULL DEFAULT '[]',
       usage_poll_minutes INTEGER NOT NULL DEFAULT 5,
+      last_auth_json TEXT,
       added INTEGER NOT NULL DEFAULT 0,
       is_default INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
   `);
+  const harnessConnCols = sqlite.query('PRAGMA table_info(harness_connections)').all() as Array<{ name: string }>;
+  if (!harnessConnCols.some((c) => c.name === 'last_auth_json')) {
+    sqlite.exec('ALTER TABLE harness_connections ADD COLUMN last_auth_json TEXT');
+  }
   const existingConnCount = (sqlite.query('SELECT COUNT(*) as c FROM harness_connections').get() as { c: number }).c;
   if (existingConnCount === 0) {
     const addedRow = sqlite.query("SELECT value FROM app_settings WHERE key = 'added_harnesses'").get() as { value?: string } | null;

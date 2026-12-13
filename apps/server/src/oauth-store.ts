@@ -9,7 +9,13 @@ import {
 import type { ErnesteDb } from './db/index';
 import * as schema from './db/schema';
 
+export type RemoteMcpAuthMode = 'none' | 'bearer' | 'headers' | 'oauth';
 export type RemoteMcpOAuthStatus = 'none' | 'pending' | 'connected' | 'error';
+
+export interface StoredRemoteMcpAuthConfig {
+  bearerToken?: string;
+  headers?: Record<string, string>;
+}
 
 export interface StoredRemoteMcpOAuth {
   status?: RemoteMcpOAuthStatus;
@@ -40,13 +46,73 @@ export function parseStoredOAuth(raw: string | null | undefined): StoredRemoteMc
   }
 }
 
+export function parseRemoteMcpAuthMode(
+  raw: string | null | undefined,
+  oauthJson?: string | null,
+): RemoteMcpAuthMode {
+  if (raw === 'bearer' || raw === 'headers' || raw === 'oauth') {
+    return raw;
+  }
+  if (raw === 'none' || !raw) {
+    const oauth = parseStoredOAuth(oauthJson);
+    if (oauth.status === 'connected' || oauth.status === 'pending' || oauth.status === 'error') {
+      return 'oauth';
+    }
+  }
+  return 'none';
+}
+
+export function encryptRemoteMcpAuthConfig(config: StoredRemoteMcpAuthConfig): string | null {
+  const cleaned: StoredRemoteMcpAuthConfig = {};
+  if (typeof config.bearerToken === 'string' && config.bearerToken.trim()) {
+    cleaned.bearerToken = config.bearerToken.trim();
+  }
+  if (config.headers && typeof config.headers === 'object') {
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(config.headers)) {
+      const key = k.trim();
+      const val = typeof v === 'string' ? v.trim() : '';
+      if (key && val) headers[key] = val;
+    }
+    if (Object.keys(headers).length > 0) {
+      cleaned.headers = headers;
+    }
+  }
+  if (!cleaned.bearerToken && !cleaned.headers) return null;
+  return encryptSecret(JSON.stringify(cleaned), getOAuthSecretKey());
+}
+
+export function decryptRemoteMcpAuthConfig(enc: string | null | undefined): StoredRemoteMcpAuthConfig {
+  if (!enc) return {};
+  try {
+    const parsed = JSON.parse(decryptSecret(enc, getOAuthSecretKey()));
+    return parsed && typeof parsed === 'object' ? (parsed as StoredRemoteMcpAuthConfig) : {};
+  } catch {
+    return {};
+  }
+}
+
 export function serializeRemoteMcp(row: typeof schema.remoteMcps.$inferSelect) {
   const oauth = parseStoredOAuth(row.oauthJson);
+  const authMode = parseRemoteMcpAuthMode(row.authMode, row.oauthJson);
+  const authConfig = decryptRemoteMcpAuthConfig(row.authConfigEnc);
+  const headerNames = authConfig.headers ? Object.keys(authConfig.headers) : [];
+  const hasAuthSecret =
+    authMode === 'bearer'
+      ? Boolean(authConfig.bearerToken)
+      : authMode === 'headers'
+        ? headerNames.length > 0
+        : authMode === 'oauth'
+          ? oauth.status === 'connected'
+          : false;
   return {
     id: row.id,
     name: row.name,
     url: row.url,
     enabled: row.enabled,
+    authMode,
+    hasAuthSecret,
+    headerNames,
     proxyRef: row.proxyRef ?? null,
     createdAt: row.createdAt,
     oauthStatus: (oauth.status ?? 'none') as RemoteMcpOAuthStatus,
