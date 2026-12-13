@@ -289,24 +289,30 @@ export function Sidebar({
                 )}
               </div>
             )}
-            {bots.map((b) => (
-              <button
-                key={b.id}
-                className={
-                  'sideitem ' +
-                  (activeBotId === b.id ? 'active ' : '') +
-                  (collapsed ? 'justify-center px-0!' : '')
-                }
-                aria-current={activeBotId === b.id ? 'page' : undefined}
-                title={b.projectId ? `${b.name} (Project: ${b.projectId})` : b.name}
-                onClick={() => onBot(b.id)}
-              >
-                <BotIcon size={16} style={{ color: b.hatColor || 'var(--accent)' }} />
-                {!collapsed && (
-                  <span className="flex-1 truncate text-left">{b.name}</span>
-                )}
-              </button>
-            ))}
+            {bots.length === 0 && !collapsed ? (
+              <div className="px-2 py-2 text-center text-[11px] text-[var(--muted)] opacity-70">
+                Add a bot to get started
+              </div>
+            ) : (
+              bots.map((b) => (
+                <button
+                  key={b.id}
+                  className={
+                    'sideitem ' +
+                    (activeBotId === b.id ? 'active ' : '') +
+                    (collapsed ? 'justify-center px-0!' : '')
+                  }
+                  aria-current={activeBotId === b.id ? 'page' : undefined}
+                  title={b.projectId ? `${b.name} (Project: ${b.projectId})` : b.name}
+                  onClick={() => onBot(b.id)}
+                >
+                  <BotIcon size={16} style={{ color: b.hatColor || 'var(--accent)' }} />
+                  {!collapsed && (
+                    <span className="flex-1 truncate text-left">{b.name}</span>
+                  )}
+                </button>
+              ))
+            )}
           </>
         )}
         {collapsed ? (
