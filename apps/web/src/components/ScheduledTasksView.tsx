@@ -1,22 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  Bell,
-  BellOff,
+  ArrowUpRight,
   Bot as BotIcon,
   CalendarClock,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Clock,
-  FlaskConical,
+  CirclePlay,
+  Minus,
+  MoreHorizontal,
   Pause,
-  Pencil,
   Play,
   Plus,
   RefreshCw,
-  Trash2,
-  User,
   X,
 } from 'lucide-react';
 
@@ -228,258 +223,192 @@ export function TaskCard({
     }
   }
 
-  const stateMeta = STATE_STYLES[task.state] ?? STATE_STYLES.upcoming;
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const statusDot =
+    task.state === 'needs_you'
+      ? 'bg-amber-400'
+      : !task.enabled || task.state === 'paused'
+        ? 'bg-[var(--muted)]'
+        : 'bg-emerald-400';
+
+  const statusLabel =
+    task.state === 'needs_you'
+      ? 'needs you'
+      : !task.enabled || task.state === 'paused'
+        ? 'paused'
+        : task.state.replaceAll('_', ' ');
+
+  const displayTarget =
+    targetName ?? `${task.targetType === 'bot' ? 'Bot' : 'Agent'}: ${task.targetId.slice(0, 8)}`;
+
+  void onChangeDeliveryRule;
+  void onResolve;
+  void showAnswerInput;
+  void answerText;
+  void resolving;
+  void handleResolve;
 
   return (
-    <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-4 transition-colors hover:border-white/15">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-[14px] font-medium text-[var(--text)]">{task.title}</h3>
-            <span
-              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${stateMeta.className}`}
-            >
-              {stateMeta.label}
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
-              {task.targetType === 'bot' ? <BotIcon size={11} /> : <User size={11} />}
-              {targetName ?? `${task.targetType === 'bot' ? 'Bot' : 'Agent'}: ${task.targetId.slice(0, 8)}`}
-            </span>
-            {task.goalLabel && (
-              <span className="inline-flex items-center rounded-full border border-[var(--accent)]/30 bg-[var(--accent)]/10 px-2 py-0.5 text-[11px] text-[var(--accent)]">
-                {task.goalLabel}
-              </span>
-            )}
-            <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--bg)] px-2 py-0.5 text-[11px] text-[var(--muted)]">
-              session: {task.sessionMode}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 text-[12px] text-[var(--muted)]">
-            <span className="inline-flex items-center gap-1 font-mono text-[11px]">
-              <Clock size={12} />
-              {task.scheduleKind}: {task.scheduleExpr} ({task.timezone})
-            </span>
-            {task.nextRunAt && <span>Next: {formatDateTime(task.nextRunAt)}</span>}
-            {task.lastRunAt && <span>Last: {formatDateTime(task.lastRunAt)}</span>}
-          </div>
-
+    <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--card)] p-3.5 text-xs">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-[var(--text)]">{task.title}</div>
           {task.instructions && (
-            <p className="line-clamp-2 text-[12px] text-[var(--muted)]">{task.instructions}</p>
+            <p className="mt-0.5 text-[11px] text-[var(--muted)]">{task.instructions}</p>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <select
-            aria-label="Delivery rule"
-            value={task.deliveryRule}
-            onChange={(e) => void onChangeDeliveryRule(task, e.target.value as DeliveryRule)}
-            className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
-          >
-            {(Object.keys(DELIVERY_LABELS) as DeliveryRule[]).map((rule) => (
-              <option key={rule} value={rule}>
-                {DELIVERY_LABELS[rule]}
-              </option>
-            ))}
-          </select>
-
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            onClick={() => void handleRunTestNow()}
             disabled={testing}
-            title="Run test now (dry run, no notifications)"
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] text-[var(--text)] hover:bg-white/5 disabled:opacity-50"
+            onClick={() => void handleRunTestNow()}
+            aria-label="Run task now"
+            title="Run now"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] hover:border-[var(--accent)] disabled:opacity-45"
           >
-            <FlaskConical size={12} />
-            {testing ? 'Testing…' : 'Run test now'}
+            <Play size={12} />
           </button>
-
           <button
             type="button"
             onClick={() => void onToggleEnabled(task)}
-            title={task.enabled ? 'Pause task' : 'Resume task'}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--text)] hover:bg-white/5"
+            aria-label={task.enabled ? 'Disable task' : 'Enable task'}
+            title={task.enabled ? 'Disable task' : 'Enable task'}
+            className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
+              task.enabled
+                ? 'border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--text)]'
+                : 'border-[var(--accent)]/60 bg-[var(--accent)]/10 text-[var(--accent)]'
+            }`}
           >
-            {task.enabled ? <Pause size={12} /> : <Play size={12} />}
-            {task.enabled ? 'Pause' : 'Resume'}
+            {task.enabled ? <Pause size={12} /> : <CirclePlay size={12} />}
           </button>
-
-          {onEdit && (
+          <div className="relative">
             <button
               type="button"
-              onClick={() => onEdit(task)}
-              title="Edit task"
-              className="inline-flex items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] p-1.5 text-[var(--muted)] hover:bg-white/5 hover:text-[var(--text)]"
+              aria-label="Task options"
+              aria-expanded={menuOpen}
+              title="More options"
+              onClick={() => setMenuOpen((v) => !v)}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--text)]"
             >
-              <Pencil size={12} />
+              <MoreHorizontal size={13} />
             </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => void onDelete(task)}
-            title="Delete task"
-            className="inline-flex items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] p-1.5 text-[var(--muted)] hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300"
-          >
-            <Trash2 size={12} />
-          </button>
+            {menuOpen && (
+              <div className="absolute right-0 top-full z-20 mt-1 w-36 overflow-hidden rounded-md border border-[var(--border)] bg-[var(--side)] p-1 shadow-lg">
+                {onEdit && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onEdit(task);
+                    }}
+                    className="flex w-full items-center rounded px-2 py-1.5 text-left text-[11px] text-[var(--text)] hover:bg-[var(--card)]"
+                  >
+                    Edit task…
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void onDelete(task);
+                  }}
+                  className="flex w-full items-center rounded px-2 py-1.5 text-left text-[11px] text-red-400 hover:bg-[var(--card)]"
+                >
+                  Delete task
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Blocker banner when needs_you */}
-      {task.state === 'needs_you' && (
-        <div className="mt-3 rounded-md border border-amber-500/35 bg-amber-500/10 p-3">
-          <div className="flex items-start gap-2">
-            <AlertTriangle size={15} className="mt-0.5 shrink-0 text-amber-300" />
-            <div className="min-w-0 flex-1 space-y-2">
-              <div className="text-[12px] font-medium text-amber-200">
-                Action required{task.blockerKind ? ` (${task.blockerKind.replace('_', ' ')})` : ''}
-              </div>
-              <p className="text-[12px] text-amber-100/90">
-                {task.blockerMessage || 'This task is paused waiting for your input or approval.'}
-              </p>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-[10px] text-[var(--muted)]">
+        <span>
+          {task.scheduleKind}: {task.scheduleExpr}
+        </span>
+        <span>next: {task.enabled ? formatDateTime(task.nextRunAt) : 'paused'}</span>
+        <span>target: {displayTarget}</span>
+        <span>notify: {task.deliveryRule}</span>
+      </div>
 
-              {onResolve && (
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    disabled={resolving}
-                    onClick={() => void handleResolve('approve_once')}
-                    className="rounded-md bg-[var(--accent)] px-2.5 py-1 text-[11px] font-medium text-white hover:brightness-110 disabled:opacity-50"
-                  >
-                    Approve once
-                  </button>
-                  <button
-                    type="button"
-                    disabled={resolving}
-                    onClick={() => setShowAnswerInput((v) => !v)}
-                    className="rounded-md border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/25 disabled:opacity-50"
-                  >
-                    Answer
-                  </button>
-                  <button
-                    type="button"
-                    disabled={resolving}
-                    onClick={() => void handleResolve('reconnect')}
-                    className="rounded-md border border-amber-400/40 bg-transparent px-2.5 py-1 text-[11px] font-medium text-amber-100 hover:bg-amber-500/15 disabled:opacity-50"
-                  >
-                    Reconnect
-                  </button>
-                </div>
-              )}
-
-              {showAnswerInput && onResolve && (
-                <div className="flex items-center gap-2 pt-1">
-                  <input
-                    type="text"
-                    value={answerText}
-                    onChange={(e) => setAnswerText(e.target.value)}
-                    placeholder="Type your answer to unblock this task…"
-                    className="flex-1 rounded-md border border-amber-400/35 bg-[var(--bg)] px-2.5 py-1.5 text-[12px] text-[var(--text)] focus:border-[var(--accent)] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    disabled={resolving || !answerText.trim()}
-                    onClick={() => void handleResolve('answer')}
-                    className="rounded-md bg-[var(--accent)] px-3 py-1.5 text-[11px] font-medium text-white disabled:opacity-50"
-                  >
-                    Send
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Inline dry-run preview */}
       {(testPreview || testError) && (
         <div
-          className={`mt-3 rounded-md border p-2.5 text-[12px] ${
+          className={`rounded border px-2.5 py-1.5 font-mono text-[11px] ${
             testError
-              ? 'border-red-500/35 bg-red-500/10 text-red-200'
-              : 'border-purple-500/30 bg-purple-500/10 text-purple-100'
+              ? 'border-red-500/30 bg-red-500/10 text-red-300'
+              : 'border-[var(--border)] bg-[var(--bg)] text-[var(--muted)]'
           }`}
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-medium">
-              {testError ? 'Dry run error' : 'Dry run preview (no notification sent)'}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setTestPreview(null);
-                setTestError(null);
-              }}
-              className="text-[var(--muted)] hover:text-[var(--text)]"
-              aria-label="Dismiss preview"
-            >
-              <X size={13} />
-            </button>
-          </div>
-          <p className="mt-1 whitespace-pre-wrap font-mono text-[11px] opacity-90">
-            {testError ?? testPreview}
-          </p>
+          {testError ?? testPreview}
         </div>
       )}
 
-      {/* Expandable Run History */}
-      <div className="mt-3 border-t border-[var(--border)] pt-2">
-        <button
-          type="button"
-          onClick={handleToggleHistory}
-          className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted)] hover:text-[var(--text)]"
-        >
-          {historyOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          Run history
-          {runs.length > 0 && <span className="text-[10px] opacity-75">({runs.length})</span>}
-        </button>
+      <div className="space-y-1 pt-0.5">
+        <div>
+          <a
+            href={task.reusedSessionId ? `#session-${task.reusedSessionId}` : '#latest-run'}
+            onClick={(e) => {
+              if (!task.reusedSessionId) e.preventDefault();
+            }}
+            className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text)] underline decoration-[var(--border)] underline-offset-2 hover:decoration-[var(--accent)]"
+          >
+            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot}`} />
+            <span>Latest run</span>
+            <span className="text-[var(--muted)]">
+              · {statusLabel}
+              {task.lastRunAt ? ` · ${formatDateTime(task.lastRunAt)}` : ''}
+            </span>
+            <ArrowUpRight size={11} className="text-[var(--muted)]" />
+          </a>
+        </div>
+
+        <div>
+          <button
+            type="button"
+            onClick={handleToggleHistory}
+            className="inline-flex items-center gap-1 text-[11px] text-[var(--muted)] hover:text-[var(--text)]"
+          >
+            {historyOpen ? <Minus size={11} /> : <Plus size={11} />}
+            <span>{historyOpen ? 'Hide runs' : 'More runs'}</span>
+          </button>
+        </div>
 
         {historyOpen && (
-          <div className="mt-2 space-y-1.5">
+          <div className="max-h-20 space-y-1 overflow-y-auto pr-1 pt-0.5">
             {loadingRuns && <div className="text-[11px] text-[var(--muted)]">Loading runs…</div>}
             {runsError && <div className="text-[11px] text-red-300">{runsError}</div>}
             {!loadingRuns && !runsError && runs.length === 0 && (
               <div className="text-[11px] text-[var(--muted)]">No runs recorded yet.</div>
             )}
-            {runs.map((run) => (
-              <div
-                key={run.id}
-                className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-[11px]"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium ${
-                        RUN_STATUS_STYLES[run.status] ?? RUN_STATUS_STYLES.succeeded
-                      }`}
-                    >
-                      {run.status}
-                    </span>
-                    {run.missedCount > 0 && (
-                      <span className="inline-flex items-center rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-200">
-                        missed: {run.missedCount}
-                      </span>
-                    )}
-                    <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] text-[var(--muted)]">
-                      {run.notified ? <Bell size={10} /> : <BellOff size={10} />}
-                      {run.notified ? 'notified' : 'silent'}
-                    </span>
-                    <span className="inline-flex items-center rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] text-[var(--muted)]">
-                      compacted: {run.compacted}
-                    </span>
-                  </div>
-                  <span className="text-[10px] text-[var(--muted)]">
+            {runs.map((run) => {
+              const dot =
+                run.status === 'failed'
+                  ? 'bg-red-400'
+                  : run.status === 'needs_you'
+                    ? 'bg-amber-400'
+                    : 'bg-emerald-400';
+              return (
+                <a
+                  key={run.id}
+                  href={run.sessionId ? `#session-${run.sessionId}` : '#run'}
+                  onClick={(e) => {
+                    if (!run.sessionId) e.preventDefault();
+                  }}
+                  className="flex items-center gap-1.5 text-[11px] text-[var(--muted)] hover:text-[var(--text)]"
+                >
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
+                  <span className="shrink-0 text-[var(--text)] underline decoration-[var(--border)] underline-offset-2">
                     {formatDateTime(run.startedAt)}
                   </span>
-                </div>
-                {(run.outputSummary || run.errorMessage) && (
-                  <p className="mt-1.5 whitespace-pre-wrap text-[11px] text-[var(--muted)]">
-                    {run.errorMessage ? `Error: ${run.errorMessage}` : run.outputSummary}
-                  </p>
-                )}
-              </div>
-            ))}
+                  <span className="min-w-0 truncate">
+                    · {run.errorMessage ? `Error: ${run.errorMessage}` : (run.outputSummary ?? run.status)}
+                  </span>
+                  <ArrowUpRight size={10} className="shrink-0 opacity-70" />
+                </a>
+              );
+            })}
           </div>
         )}
       </div>

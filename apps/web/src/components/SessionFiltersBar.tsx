@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { SlidersHorizontal, Star, Trash2, X, Check } from 'lucide-react';
+import { Plus, Star, Trash2, X, Check } from 'lucide-react';
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from './ui/popover';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -125,80 +125,102 @@ export function SessionFiltersBar({
 
   return (
     <div
-      className="flex flex-wrap items-center gap-1.5 px-2 py-1.5"
+      className="relative flex h-10 items-center border-b border-[var(--border)] bg-[var(--side)]"
       role="region"
       aria-label="Session filters"
     >
-      {presets.map((preset) => {
-        const isActive = activePresetId === preset.id;
-        return (
-          <div
-            key={preset.id}
-            className={
-              'group inline-flex items-center rounded-full border text-[11px] transition-colors ' +
-              (isActive
-                ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--text)]'
-                : 'border-[var(--border)] bg-[var(--card)] text-[var(--muted)] hover:text-[var(--text)]')
-            }
-          >
-            <button
-              type="button"
-              onClick={() => onSelectPreset(isActive ? null : preset)}
-              aria-pressed={isActive}
-              className="inline-flex items-center gap-1 px-2 py-0.5 text-left"
-              title={preset.isDefault ? `${preset.name} (Default filter)` : preset.name}
-            >
-              {preset.isDefault && (
-                <Star
-                  size={10}
-                  className="shrink-0 fill-[var(--accent)] text-[var(--accent)]"
-                  aria-label="Default preset"
-                />
-              )}
-              <span className="max-w-[120px] truncate">{preset.name}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void onToggleDefaultPreset(preset)}
-              aria-label={
-                preset.isDefault
-                  ? `Unset ${preset.name} as default`
-                  : `Set ${preset.name} as default`
-              }
-              title={preset.isDefault ? 'Unset default' : 'Set as default'}
-              className="hidden px-1 py-0.5 text-[var(--muted)] hover:text-[var(--accent)] group-hover:inline-flex"
-            >
-              <Star size={10} className={preset.isDefault ? 'fill-current text-[var(--accent)]' : ''} />
-            </button>
-            <button
-              type="button"
-              onClick={() => void onDeletePreset(preset.id)}
-              aria-label={`Delete preset ${preset.name}`}
-              title="Delete preset"
-              className="hidden pr-1.5 py-0.5 text-[var(--muted)] hover:text-red-400 group-hover:inline-flex"
-            >
-              <Trash2 size={10} />
-            </button>
-          </div>
-        );
-      })}
-
-      <Popover open={customOpen} onOpenChange={setCustomOpen}>
-        <PopoverTrigger asChild>
+      {/* Full-width scrollable preset rail, vertically & horizontally centered */}
+      <div className="absolute inset-0 flex items-center overflow-x-auto pl-2 pr-10 text-[11px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="mx-auto flex items-center gap-1">
           <button
             type="button"
-            aria-pressed={isCustomActive}
+            onClick={() => onClear()}
+            aria-pressed={!activePresetId && !isCustomActive}
             className={
-              'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors ' +
-              (isCustomActive
-                ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--text)]'
-                : 'border-[var(--border)] bg-[var(--card)] text-[var(--muted)] hover:text-[var(--text)]')
+              'shrink-0 rounded-full px-2.5 py-1 transition-colors ' +
+              (!activePresetId && !isCustomActive
+                ? 'border border-[var(--accent)]/60 bg-[var(--card)] font-medium text-[var(--text)]'
+                : 'border border-transparent text-[var(--muted)] hover:text-[var(--text)]')
             }
           >
-            <SlidersHorizontal size={10} />
-            <span>Custom</span>
+            All
           </button>
-        </PopoverTrigger>
+
+          {presets.map((preset) => {
+            const isActive = activePresetId === preset.id;
+            return (
+              <div
+                key={preset.id}
+                className={
+                  'group inline-flex shrink-0 items-center rounded-full transition-colors ' +
+                  (isActive
+                    ? 'border border-[var(--accent)]/60 bg-[var(--card)] font-medium text-[var(--text)]'
+                    : 'border border-transparent text-[var(--muted)] hover:text-[var(--text)]')
+                }
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectPreset(isActive ? null : preset)}
+                  aria-pressed={isActive}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-left"
+                  title={preset.isDefault ? `${preset.name} (Default filter)` : preset.name}
+                >
+                  {preset.isDefault && (
+                    <Star
+                      size={10}
+                      className="shrink-0 fill-[var(--accent)] text-[var(--accent)]"
+                      aria-label="Default preset"
+                    />
+                  )}
+                  <span className="max-w-[120px] truncate">{preset.name}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onToggleDefaultPreset(preset)}
+                  aria-label={
+                    preset.isDefault
+                      ? `Unset ${preset.name} as default`
+                      : `Set ${preset.name} as default`
+                  }
+                  title={preset.isDefault ? 'Unset default' : 'Set as default'}
+                  className="hidden px-1 py-0.5 text-[var(--muted)] hover:text-[var(--accent)] group-hover:inline-flex"
+                >
+                  <Star size={10} className={preset.isDefault ? 'fill-current text-[var(--accent)]' : ''} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onDeletePreset(preset.id)}
+                  aria-label={`Delete preset ${preset.name}`}
+                  title="Delete preset"
+                  className="hidden pr-1.5 py-0.5 text-[var(--muted)] hover:text-red-400 group-hover:inline-flex"
+                >
+                  <Trash2 size={10} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Right-pinned '+' button with gradient fade opening Edit Filter popover */}
+      <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center bg-gradient-to-l from-[var(--side)] via-[var(--side)] to-transparent pl-4 pr-2">
+        <Popover open={customOpen} onOpenChange={setCustomOpen}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              aria-label="Edit or add filter"
+              aria-pressed={isCustomActive}
+              title="Edit filter"
+              className={
+                'pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded-md border transition-colors ' +
+                (customOpen || isCustomActive
+                  ? 'border-[var(--accent)] bg-[var(--card)] text-[var(--text)]'
+                  : 'border-[var(--border)] bg-[var(--bg)] text-[var(--muted)] hover:text-[var(--text)]')
+              }
+            >
+              <Plus size={13} />
+            </button>
+          </PopoverTrigger>
         <PopoverPortal>
           <PopoverContent
             side="bottom"
@@ -405,21 +427,10 @@ export function SessionFiltersBar({
                 </div>
               </div>
             </div>
-          </PopoverContent>
-        </PopoverPortal>
-      </Popover>
-
-      {(activePresetId || isCustomActive) && (
-        <button
-          type="button"
-          onClick={onClear}
-          className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] text-[var(--muted)] hover:text-[var(--text)]"
-          title="Clear active filter"
-        >
-          <X size={10} />
-          <span>Clear</span>
-        </button>
-      )}
+            </PopoverContent>
+          </PopoverPortal>
+        </Popover>
+      </div>
     </div>
   );
 }
