@@ -2,7 +2,7 @@ import { Mic, Square } from 'lucide-react';
 import { useDictation, voiceRequest, type VoiceStatus } from '../lib/voice';
 import { AssistantSpeech } from './AssistantSpeech';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Loader2, Paperclip, Route, Zap } from 'lucide-react';
+import { ArrowUp, Brain, Check, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Copy, GitFork, Loader2, Paperclip, RotateCcw, Route, Zap } from 'lucide-react';
 import { ernesteApi, type Agent, type Approval, type Message, type RouterConfig, type RouterPresetConfig, type RunUsageRecord, type Sandbox, type Session, type SessionUsageResponse, type Skill } from '../lib/api';
 import {
   UnifiedCommandPopover,
@@ -436,6 +436,7 @@ export function ChatWorkspace({
   onRefresh,
   onError,
   onForkMessage,
+  onRegenerateMessage,
   onRenameSession,
   onForkSession,
   onDeleteSession,
@@ -456,6 +457,7 @@ export function ChatWorkspace({
   onRefresh: () => void;
   onError: (s: string) => void;
   onForkMessage: (id: string) => void;
+  onRegenerateMessage?: (id: string) => void;
   onRenameSession: (id: string, title: string) => void;
   onForkSession: (id: string) => void;
   onDeleteSession: (id: string) => void;
@@ -948,8 +950,19 @@ export function ChatWorkspace({
   return (
     <main className="flex min-h-0 flex-1 flex-col">
       {!isNewChat && !hideHeader && <header className="flex min-w-0 items-center gap-2 border-b border-[var(--border)] px-6 py-4 text-sm">
-        <div className="flex min-w-0 flex-1 items-center">
-          <span className="shrink-0">{agent?.name || 'Erneste'}</span>
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          {agent && onSelectAgent ? (
+            <button
+              type="button"
+              onClick={() => onSelectAgent(agent)}
+              title={`New session with ${agent.name}`}
+              className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-left transition-colors hover:bg-[var(--card)] hover:text-[var(--text)]"
+            >
+              {agent.name}
+            </button>
+          ) : (
+            <span className="shrink-0">{agent?.name || 'Erneste'}</span>
+          )}
           <span className="shrink-0 text-[#77746d]">/</span>
           <strong className="min-w-0 truncate" title={session?.title || 'Select a session'}>{session?.title || 'Select a session'}</strong>
         </div>
@@ -1175,6 +1188,9 @@ export function ChatWorkspace({
                   }
                 >
                   <button type="button" aria-label="Copy output" title="Copy output" onClick={() => void navigator.clipboard.writeText(m.content).catch((error) => onError(String(error)))}><Copy size={15} /></button>
+                  {onRegenerateMessage && (
+                    <button type="button" aria-label="Regenerate response" title="Regenerate response" disabled={busy || sending} onClick={() => onRegenerateMessage(m.id)}><RotateCcw size={15} /></button>
+                  )}
                   <button type="button" aria-label="Fork at this message" title="Fork at this message" disabled={busy} onClick={() => onForkMessage(m.id)}><GitFork size={15} /></button>
                   <time dateTime={m.createdAt}>{new Date(m.createdAt).toLocaleString()}</time>
                   {(() => {

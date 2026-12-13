@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
-import { createRemoteMcpTokenProvider, getOAuthSecretKey } from './oauth-store';
+import {
+  createRemoteMcpTokenProvider,
+  decryptRemoteMcpAuthConfig,
+  getOAuthSecretKey,
+  parseRemoteMcpAuthMode,
+} from './oauth-store';
 import { decryptSecret } from '@erneste/mcp-gateway';
 import {
   AntigravityAdapter,
@@ -9,6 +14,7 @@ import {
   CodexAdapter,
   createDefaultRegistry,
   DockerExecAcpTransport,
+  OpenCodeAdapter,
   PiAdapter,
   type HarnessAdapterRegistry,
 } from '@erneste/acp-bridge';
@@ -352,13 +358,25 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
 
     remoteMcpRegistry.servers.clear();
     for (const remote of remotes) {
+      const authMode = parseRemoteMcpAuthMode(remote.authMode, remote.oauthJson);
+      const authConfig = decryptRemoteMcpAuthConfig(remote.authConfigEnc);
+      let headers: Record<string, string> = {};
+      let tokenProvider: ReturnType<typeof createRemoteMcpTokenProvider> | undefined;
+      if (authMode === 'bearer' && authConfig.bearerToken) {
+        headers = { authorization: `Bearer ${authConfig.bearerToken}` };
+      } else if (authMode === 'headers' && authConfig.headers) {
+        headers = { ...authConfig.headers };
+      } else if (authMode === 'oauth') {
+        tokenProvider = createRemoteMcpTokenProvider(db, remote.id);
+      }
       remoteMcpRegistry.register(
         remote.id,
         new RemoteMcpClient(
           remote.url,
-          {},
-          createRemoteMcpTokenProvider(db, remote.id),
+          headers,
+          tokenProvider,
           getProxiedFetch(remote.proxyRef),
+          remote.name,
         ),
       );
     }
@@ -417,6 +435,10 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     'accounts.google.com',
     'antigravity.google',
     'openrouter.ai',
+    'opencode.ai',
+    'models.opencode.ai',
+    'api.opencode.ai',
+    'models.dev',
     'api.anthropic.com',
     'claude.ai',
     'console.anthropic.com',
@@ -458,6 +480,11 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   function createAdapterForConnection(kind: Harness, connectionId: string) {
     const container = `erneste-${connectionId}`;
     switch (kind) {
+      case 'opencode':
+        return new OpenCodeAdapter(
+          () => new DockerExecAcpTransport(container, ['opencode', 'acp', '--pure']),
+          '/home/agent',
+        );
       case 'antigravity':
         return new AntigravityAdapter(
           () =>
@@ -498,6 +525,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   const adapters =
     options.adapters ??
     createDefaultRegistry()
+      .register(createAdapterForConnection('opencode', 'opencode')!, 'opencode')
       .register(createAdapterForConnection('antigravity', 'antigravity')!, 'antigravity')
       .register(createAdapterForConnection('codex', 'codex')!, 'codex')
       .register(createAdapterForConnection('pi', 'pi')!, 'pi')

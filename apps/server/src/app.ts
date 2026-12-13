@@ -5,9 +5,9 @@ import { createBotHooksRoutes } from './bot-triggers';
 import { createNotificationsRoutes } from './routes/notifications';
 import { registerProviderLoginRoutes } from './provider-logins';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { serveStatic } from 'hono/bun';
 import { createMiddleware } from 'hono/factory';
@@ -15,7 +15,7 @@ import { cors } from 'hono/cors';
 import { streamSSE } from 'hono/streaming';
 import { compactSessionForHandoff } from '@erneste/acp-bridge';
 import { handleMcpHttpRequest, HOST_PROCESS_WARNING, verifyPluginArtifact, type ApprovalChoice, type PluginManifest } from '@erneste/mcp-gateway';
-import { buildTurnOnePreamble, generateIdentityLayer, startInteractiveLogin, type ContextTier, type Harness, type HarnessLoginSession } from '@erneste/sandbox';
+import { buildTurnOnePreamble, generateIdentityLayer, startInteractiveLogin, type ContextTier, type Harness, type HarnessAuthInfo, type HarnessLoginSession } from '@erneste/sandbox';
 import { createRuntime, type ErnesteRuntime } from './runtime';
 import { createAuth, createAuthHandler } from './auth';
 import { createDb, type ErnesteDb } from './db';
@@ -85,9 +85,12 @@ import {
   runOpenAiChatCompletion,
 } from './direct-api';
 import {
+  encryptRemoteMcpAuthConfig,
   getOAuthSecretKey,
+  parseRemoteMcpAuthMode,
   parseStoredOAuth,
   serializeRemoteMcp,
+  type RemoteMcpAuthMode,
   type StoredRemoteMcpOAuth,
 } from './oauth-store';
 type AgentInput = Partial<Pick<typeof schema.agentProfiles.$inferSelect,
@@ -172,7 +175,11 @@ function serializeRouterPreset(row: typeof schema.routerPresets.$inferSelect): R
 
 type SessionInput = Partial<Pick<typeof schema.chatSessions.$inferSelect,
   'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId' | 'presetId' | 'projectId' | 'archived'>>;
-type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>>;
+type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>> & {
+  authMode?: RemoteMcpAuthMode;
+  bearerToken?: string;
+  headers?: Record<string, string>;
+};
 type Credentials = { email: string; password: string };
 
 export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime; dataDir?: string } = {}) {
@@ -218,6 +225,22 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       if (Array.isArray(parsed)) egressDomains = parsed.filter((x): x is string => typeof x === 'string');
     } catch {}
     return { ...row, kind: row.kind as Harness, egressDomains };
+  }
+  function parseLastAuth(raw: string | null | undefined): HarnessAuthInfo | null {
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as HarnessAuthInfo;
+      if (parsed && typeof parsed.authenticated === 'boolean' && typeof parsed.authStatus === 'string') {
+        return parsed;
+      }
+    } catch {}
+    return null;
+  }
+  function saveLastAuth(id: string, authInfo: HarnessAuthInfo | null) {
+    db.update(schema.harnessConnections)
+      .set({ lastAuthJson: authInfo ? JSON.stringify(authInfo) : null })
+      .where(eq(schema.harnessConnections.id, id))
+      .run();
   }
   function addedHarnesses(): string[] {
     return listConnections().filter((c) => c.added).map((c) => c.id);
@@ -895,6 +918,41 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       return c.json({ session: forkedSession, messages: copied }, 201);
     })
 
+    .post('/api/sessions/:id/regenerate', rpcInput<{ json: { messageId?: string } }>(), async (c) => {
+      const id = c.req.param('id');
+      const body = await c.req.json().catch(() => ({}));
+      const sess = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
+      if (!sess) return c.json({ error: 'Session not found' }, 404);
+      const allMsgs = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
+      let targetIdx = -1;
+      if (body?.messageId) {
+        targetIdx = allMsgs.findIndex((m) => m.id === body.messageId && m.role === 'assistant');
+      } else {
+        for (let i = allMsgs.length - 1; i >= 0; i--) {
+          if (allMsgs[i]?.role === 'assistant') {
+            targetIdx = i;
+            break;
+          }
+        }
+      }
+      if (targetIdx < 0) return c.json({ error: 'Assistant message not found' }, 404);
+      let userIdx = -1;
+      for (let i = targetIdx - 1; i >= 0; i--) {
+        if (allMsgs[i]?.role === 'user') {
+          userIdx = i;
+          break;
+        }
+      }
+      if (userIdx < 0) return c.json({ error: 'No preceding user message to regenerate from' }, 400);
+      const prompt = allMsgs[userIdx]!.content;
+      const idsToDelete = allMsgs.slice(userIdx).map((m) => m.id);
+      if (idsToDelete.length > 0) {
+        db.delete(schema.messages).where(inArray(schema.messages.id, idsToDelete)).run();
+      }
+      runtime.harnessSessions.delete(id);
+      return c.json({ prompt, deletedCount: idsToDelete.length });
+    })
+
     .get('/api/sessions/:id/export.md', (c) => {
       const id = c.req.param('id');
       const sess = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
@@ -912,7 +970,33 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         '',
       ];
       for (const m of msgs) {
-        lines.push(`## ${m.role === 'user' ? 'User' : 'Assistant'}`, '', m.content, '');
+        lines.push(`## ${m.role === 'user' ? 'User' : 'Assistant'}`, '');
+        if (m.toolCallsJson) {
+          try {
+            const parsed: unknown = JSON.parse(m.toolCallsJson);
+            const entries = Array.isArray(parsed) ? parsed : [parsed];
+            const toolEntries = entries.filter(
+              (entry): entry is Record<string, unknown> =>
+                Boolean(entry && typeof entry === 'object' && (entry as Record<string, unknown>).kind !== 'thought'),
+            );
+            for (const tool of toolEntries) {
+              const label = String(tool.title ?? tool.name ?? tool.toolName ?? tool.toolCallId ?? 'Tool call');
+              const status = tool.status ? ` (${String(tool.status)})` : '';
+              lines.push(`### Tool Call: \`${label}\`${status}`, '');
+              const input = tool.rawInput ?? tool.input ?? tool.args;
+              if (input !== undefined && input !== null && (typeof input !== 'object' || Object.keys(input as object).length > 0)) {
+                lines.push('**Input:**', '```json', typeof input === 'string' ? input : JSON.stringify(input, null, 2), '```', '');
+              }
+              const output = tool.rawOutput ?? tool.output ?? tool.content;
+              if (output !== undefined && output !== null) {
+                lines.push('**Output:**', '```json', typeof output === 'string' ? output : JSON.stringify(output, null, 2), '```', '');
+              }
+            }
+          } catch {
+            // Ignore malformed toolCallsJson
+          }
+        }
+        if (m.content) lines.push(m.content, '');
       }
       return c.text(lines.join('\n'), 200, {
         'Content-Type': 'text/markdown; charset=utf-8',
@@ -1697,11 +1781,20 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     )
     .post('/api/tools/remote-mcps', rpcInput<{ json: RemoteMcpInput }>(), async (c) => {
       const body = await c.req.json();
+      const authMode = parseRemoteMcpAuthMode(body.authMode);
+      const authConfigEnc =
+        authMode === 'bearer'
+          ? encryptRemoteMcpAuthConfig({ bearerToken: body.bearerToken })
+          : authMode === 'headers'
+            ? encryptRemoteMcpAuthConfig({ headers: body.headers })
+            : null;
       const record = {
         id: `mcp-${crypto.randomUUID().slice(0, 8)}`,
         name: String(body.name ?? 'Remote MCP'),
         url: String(body.url ?? ''),
         enabled: Boolean(body.enabled ?? true),
+        authMode,
+        authConfigEnc,
         oauthJson: '{}',
         proxyRef: body.proxyRef ? String(body.proxyRef) : null,
         createdAt: new Date().toISOString(),
@@ -1715,12 +1808,42 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const body = await c.req.json();
       const existing = db.select().from(schema.remoteMcps).where(eq(schema.remoteMcps.id, id)).get();
       if (!existing) return c.json({ error: 'Remote MCP not found' }, 404);
+      const prevAuthMode = parseRemoteMcpAuthMode(existing.authMode, existing.oauthJson);
+      const nextAuthMode =
+        body.authMode !== undefined ? parseRemoteMcpAuthMode(body.authMode) : prevAuthMode;
+      let nextAuthConfigEnc = existing.authConfigEnc;
+      let nextOauthJson = existing.oauthJson;
+
+      if (nextAuthMode === 'none') {
+        nextAuthConfigEnc = null;
+        nextOauthJson = '{}';
+      } else if (nextAuthMode === 'bearer') {
+        nextOauthJson = '{}';
+        if (typeof body.bearerToken === 'string' && body.bearerToken.trim()) {
+          nextAuthConfigEnc = encryptRemoteMcpAuthConfig({ bearerToken: body.bearerToken });
+        } else if (prevAuthMode !== 'bearer') {
+          nextAuthConfigEnc = null;
+        }
+      } else if (nextAuthMode === 'headers') {
+        nextOauthJson = '{}';
+        if (body.headers !== undefined) {
+          nextAuthConfigEnc = encryptRemoteMcpAuthConfig({ headers: body.headers });
+        } else if (prevAuthMode !== 'headers') {
+          nextAuthConfigEnc = null;
+        }
+      } else if (nextAuthMode === 'oauth') {
+        nextAuthConfigEnc = null;
+      }
+
       const updated = {
         ...existing,
         ...(body.name !== undefined ? { name: String(body.name) } : {}),
         ...(body.url !== undefined ? { url: String(body.url) } : {}),
         ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
         ...(body.proxyRef !== undefined ? { proxyRef: body.proxyRef ? String(body.proxyRef) : null } : {}),
+        authMode: nextAuthMode,
+        authConfigEnc: nextAuthConfigEnc,
+        oauthJson: nextOauthJson,
       };
       db.update(schema.remoteMcps).set(updated).where(eq(schema.remoteMcps.id, id)).run();
       runtime.syncToolsFromDb();
@@ -1774,7 +1897,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           error: undefined,
         };
         db.update(schema.remoteMcps)
-          .set({ oauthJson: JSON.stringify(next) })
+          .set({ authMode: 'oauth', authConfigEnc: null, oauthJson: JSON.stringify(next) })
           .where(eq(schema.remoteMcps.id, id))
           .run();
         const authorizeUrl = buildAuthorizationUrl({
@@ -2757,7 +2880,16 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       if (refresh === '1' || refresh === 'true') {
         runtime.harnessAuth.clearAntigravityUsageCache(connectionId);
       }
-      const authInfo = await runtime.harnessAuth.checkStatus('antigravity', connectionId).catch(() => null);
+      const conn = resolveConnection(connectionId);
+      const liveAuth = await runtime.harnessAuth.checkStatus('antigravity', connectionId).catch(() => null);
+      const isContainerStopped =
+        !liveAuth ||
+        (!liveAuth.authenticated &&
+          /cannot connect to the docker daemon|no such container|is not running|docker: command not found|ENOENT/i.test(
+            liveAuth.authStatus,
+          ));
+      if (!isContainerStopped && liveAuth) saveLastAuth(connectionId, liveAuth);
+      const authInfo = !isContainerStopped ? liveAuth : parseLastAuth(conn?.lastAuthJson) ?? liveAuth;
       return c.json({
         harness: 'antigravity',
         connectionId,
@@ -2815,9 +2947,11 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           const models = status === 'running' && adapter
             ? await adapter.listModels().catch(() => [])
             : [];
-          const authInfo = status === 'running'
+          const liveAuth = status === 'running'
             ? await runtime.harnessAuth.checkStatus(conn.kind, conn.id).catch(() => null)
             : null;
+          if (liveAuth) saveLastAuth(conn.id, liveAuth);
+          const authInfo = liveAuth ?? parseLastAuth(conn.lastAuthJson);
           return {
             harness: conn.id,
             kind: conn.kind,
@@ -2929,7 +3063,10 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         if (!proj) return c.json({ error: 'Project not found' }, 404);
         workspaceDir = runtime.workspaceManager.ensureWorkspace('project', projId);
       }
-      const name = await runtime.dockerManager.startInstance(conn.kind, String(body.agentId ?? 'default'), runtime.workspace, conn.id, workspaceDir);
+      const agentId = String(body.agentId ?? 'default');
+      const identityDir = runtime.getAgentWorkspaceDir(agentId);
+      mkdirSync(identityDir, { recursive: true });
+      const name = await runtime.dockerManager.startInstance(conn.kind, agentId, identityDir, conn.id, workspaceDir);
       addHarness(conn.id);
       broadcast('sandbox:status', { harness: conn.id, status: 'running' }); return c.json({ sandbox: { harness: conn.id, status: 'running' as const, name } });
     })
@@ -3000,6 +3137,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const conn = resolveConnection(c.req.param('harness')); if (!conn) return c.json({ error: 'Unknown harness' }, 400);
       const result = await runtime.harnessAuth.logout(conn.kind, conn.id);
       if (conn.kind === 'antigravity') runtime.harnessAuth.clearAntigravityUsageCache(conn.id);
+      saveLastAuth(conn.id, null);
       return c.json({ harness: conn.id, ...result });
     })
     .get('/api/sandboxes/:harness/logs', rpcInput<{ query: { tail?: string } }>(), async (c) => {
@@ -3023,7 +3161,9 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const conn = resolveConnection(c.req.param('harness'));
       if (!conn) return c.json({ error: 'Unknown harness' }, 400);
       if (conn.kind === 'antigravity') runtime.harnessAuth.clearAntigravityUsageCache(conn.id);
-      const authInfo = await runtime.harnessAuth.checkStatus(conn.kind, conn.id).catch(() => null);
+      const liveAuth = await runtime.harnessAuth.checkStatus(conn.kind, conn.id).catch(() => null);
+      if (liveAuth) saveLastAuth(conn.id, liveAuth);
+      const authInfo = liveAuth ?? parseLastAuth(conn.lastAuthJson);
       return c.json({ harness: conn.id, usageLimits: authInfo?.usageLimits ?? null });
     })
     .get('/api/sandboxes/antigravity/usage-settings', (c) => {
@@ -3102,7 +3242,10 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         name: string;
         url: string;
         description: string;
+        authMode: RemoteMcpAuthMode;
         hasAuth: boolean;
+        bearerToken?: string;
+        headers?: Record<string, string>;
         oauth?: {
           accessToken?: string;
           refreshToken?: string;
@@ -3128,8 +3271,18 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           const name = String(info.name ?? item.name ?? new URL(url).hostname).trim();
           const rawOauth = (item.oauth && typeof item.oauth === 'object' ? item.oauth : {}) as Record<string, unknown>;
           const rawHeaders = (item.headers && typeof item.headers === 'object' ? item.headers : {}) as Record<string, unknown>;
-          const authHeader = String(rawHeaders.Authorization ?? rawHeaders.authorization ?? '');
-          const bearerFromHeader = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+          const customHeaders: Record<string, string> = {};
+          let bearerFromHeader = '';
+          for (const [k, v] of Object.entries(rawHeaders)) {
+            const key = k.trim();
+            const val = typeof v === 'string' ? v.trim() : '';
+            if (!key || !val) continue;
+            if (key.toLowerCase() === 'authorization' && val.toLowerCase().startsWith('bearer ')) {
+              bearerFromHeader = val.slice(7).trim();
+            } else {
+              customHeaders[key] = val;
+            }
+          }
           const accessToken = String(
             rawOauth.access_token ??
               rawOauth.accessToken ??
@@ -3144,13 +3297,29 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           const clientId = String(rawOauth.client_id ?? rawOauth.clientId ?? item.client_id ?? '').trim();
           const clientSecret = String(rawOauth.client_secret ?? rawOauth.clientSecret ?? item.client_secret ?? '').trim();
           const rawExpires = Number(rawOauth.expires_at ?? rawOauth.expiresAt ?? item.expires_at ?? 0);
+          const rawAuthType = String(item.auth_type ?? '').toLowerCase();
+          const hasCustomHeaders = Object.keys(customHeaders).length > 0;
+          const isOAuth =
+            rawAuthType.startsWith('oauth') ||
+            Boolean(refreshToken || tokenEndpoint || clientId || rawOauth.access_token || rawOauth.accessToken);
+          const authMode: RemoteMcpAuthMode = isOAuth
+            ? 'oauth'
+            : hasCustomHeaders
+              ? 'headers'
+              : accessToken
+                ? 'bearer'
+                : 'none';
+
           mcpServers.push({
             id: String(info.id ?? item.id ?? `owui-mcp-${i}`),
             name,
             url,
             description: String(info.description ?? item.description ?? '').trim(),
-            hasAuth: Boolean(accessToken),
-            ...(accessToken
+            authMode,
+            hasAuth: authMode !== 'none' && (Boolean(accessToken) || hasCustomHeaders),
+            ...(authMode === 'bearer' && accessToken ? { bearerToken: accessToken } : {}),
+            ...(authMode === 'headers' && hasCustomHeaders ? { headers: customHeaders } : {}),
+            ...(authMode === 'oauth' && accessToken
               ? {
                   oauth: {
                     accessToken,
@@ -3178,6 +3347,9 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           mcpServers?: Array<{
             name: string;
             url: string;
+            authMode?: RemoteMcpAuthMode;
+            bearerToken?: string;
+            headers?: Record<string, string>;
             oauth?: {
               accessToken?: string;
               refreshToken?: string;
@@ -3232,27 +3404,48 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             const url = String(mcp.url ?? '').trim();
             if (!name || !url) continue;
             const accessToken = copyTokens ? String(mcp.oauth?.accessToken ?? '').trim() : '';
-            const oauthPayload: StoredRemoteMcpOAuth = accessToken
-              ? {
-                  status: 'connected',
-                  resource: url,
-                  accessTokenEnc: encryptSecret(accessToken, secretKey),
-                  ...(mcp.oauth?.refreshToken
-                    ? { refreshTokenEnc: encryptSecret(mcp.oauth.refreshToken, secretKey) }
-                    : {}),
-                  ...(mcp.oauth?.tokenEndpoint ? { tokenEndpoint: mcp.oauth.tokenEndpoint } : {}),
-                  ...(mcp.oauth?.clientId ? { clientId: mcp.oauth.clientId } : {}),
-                  ...(mcp.oauth?.clientSecret
-                    ? { clientSecretEnc: encryptSecret(mcp.oauth.clientSecret, secretKey) }
-                    : {}),
-                  ...(mcp.oauth?.expiresAt ? { expiresAt: mcp.oauth.expiresAt } : {}),
-                }
-              : {};
+            const bearerToken = copyTokens ? String(mcp.bearerToken ?? '').trim() : '';
+            const hasHeaders = copyTokens && mcp.headers && Object.keys(mcp.headers).length > 0;
+            const inferredMode: RemoteMcpAuthMode = mcp.authMode
+              ? parseRemoteMcpAuthMode(mcp.authMode)
+              : mcp.oauth?.refreshToken || mcp.oauth?.tokenEndpoint || mcp.oauth?.clientId
+                ? 'oauth'
+                : hasHeaders
+                  ? 'headers'
+                  : bearerToken || accessToken
+                    ? 'bearer'
+                    : 'none';
+
+            let authConfigEnc: string | null = null;
+            let oauthPayload: StoredRemoteMcpOAuth = {};
+            if (inferredMode === 'bearer') {
+              const token = bearerToken || accessToken;
+              if (token) authConfigEnc = encryptRemoteMcpAuthConfig({ bearerToken: token });
+            } else if (inferredMode === 'headers' && hasHeaders) {
+              authConfigEnc = encryptRemoteMcpAuthConfig({ headers: mcp.headers });
+            } else if (inferredMode === 'oauth' && accessToken) {
+              oauthPayload = {
+                status: 'connected',
+                resource: url,
+                accessTokenEnc: encryptSecret(accessToken, secretKey),
+                ...(mcp.oauth?.refreshToken
+                  ? { refreshTokenEnc: encryptSecret(mcp.oauth.refreshToken, secretKey) }
+                  : {}),
+                ...(mcp.oauth?.tokenEndpoint ? { tokenEndpoint: mcp.oauth.tokenEndpoint } : {}),
+                ...(mcp.oauth?.clientId ? { clientId: mcp.oauth.clientId } : {}),
+                ...(mcp.oauth?.clientSecret
+                  ? { clientSecretEnc: encryptSecret(mcp.oauth.clientSecret, secretKey) }
+                  : {}),
+                ...(mcp.oauth?.expiresAt ? { expiresAt: mcp.oauth.expiresAt } : {}),
+              };
+            }
             tx.insert(schema.remoteMcps).values({
               id: `rmcp-${crypto.randomUUID().slice(0, 8)}`,
               name,
               url,
               enabled: true,
+              authMode: inferredMode,
+              authConfigEnc,
               oauthJson: JSON.stringify(oauthPayload),
               createdAt: now,
             }).run();
