@@ -241,10 +241,16 @@ export function Sidebar({
       }
     >
       <div className={'brand ' + (collapsed ? 'flex-col justify-center gap-2 px-0!' : 'justify-between')}>
-        <div className="flex items-center gap-2.5 overflow-hidden">
+        <button
+          type="button"
+          onClick={onNew}
+          aria-label="New session"
+          title="New session"
+          className="flex items-center gap-2.5 overflow-hidden text-left hover:opacity-90"
+        >
           <HatIcon />
           {!collapsed && <span className="truncate">Erneste</span>}
-        </div>
+        </button>
         <button
           type="button"
           onClick={toggleCollapsed}
@@ -256,31 +262,6 @@ export function Sidebar({
         </button>
       </div>
       <div className={'sidecontent ' + (collapsed ? 'items-center px-2!' : '')}>
-        <button
-          className={'sideitem ' + (collapsed ? 'justify-center px-0!' : '')}
-          aria-label="New session"
-          title="New session"
-          onClick={onNew}
-        >
-          <Plus size={16} /> {!collapsed && 'New session'}
-        </button>
-        {onLibrary && (
-          <button
-            type="button"
-            className={
-              'sideitem ' +
-              (activeView === 'library' ? 'active ' : '') +
-              (collapsed ? 'justify-center px-0!' : '')
-            }
-            aria-current={activeView === 'library' ? 'page' : undefined}
-            aria-label="Library"
-            title="Library"
-            onClick={onLibrary}
-          >
-            <FolderOpen size={16} />
-            {!collapsed && <span className="flex-1 text-left">Library</span>}
-          </button>
-        )}
         {onBot && (
           <>
             {collapsed ? (
@@ -646,6 +627,23 @@ export function Sidebar({
               }
             >
               <CalendarClock size={15} />
+            </button>
+          )}
+          {onLibrary && (
+            <button
+              type="button"
+              aria-label="Library"
+              aria-current={activeView === 'library' ? 'page' : undefined}
+              title="Library"
+              onClick={onLibrary}
+              className={
+                'inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors ' +
+                (activeView === 'library'
+                  ? 'bg-[var(--card)] text-[var(--text)]'
+                  : 'text-[var(--muted)] hover:bg-[var(--card)] hover:text-[var(--text)]')
+              }
+            >
+              <FolderOpen size={15} />
             </button>
           )}
         </div>
