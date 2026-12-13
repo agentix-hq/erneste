@@ -439,6 +439,7 @@ export function ChatWorkspace({
   onRenameSession,
   onForkSession,
   onDeleteSession,
+  hideHeader = false,
 }: {
   agent?: Agent;
   agents?: Agent[];
@@ -458,6 +459,7 @@ export function ChatWorkspace({
   onRenameSession: (id: string, title: string) => void;
   onForkSession: (id: string) => void;
   onDeleteSession: (id: string) => void;
+  hideHeader?: boolean;
 }) {
   const [text, setText] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
@@ -945,7 +947,7 @@ export function ChatWorkspace({
   );
   return (
     <main className="flex min-h-0 flex-1 flex-col">
-      {!isNewChat && <header className="flex min-w-0 items-center gap-2 border-b border-[var(--border)] px-6 py-4 text-sm">
+      {!isNewChat && !hideHeader && <header className="flex min-w-0 items-center gap-2 border-b border-[var(--border)] px-6 py-4 text-sm">
         <div className="flex min-w-0 flex-1 items-center">
           <span className="shrink-0">{agent?.name || 'Erneste'}</span>
           <span className="shrink-0 text-[#77746d]">/</span>

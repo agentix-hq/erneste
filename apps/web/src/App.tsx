@@ -983,6 +983,7 @@ export default function App() {
             sessionView={
               <ChatWorkspace
                 key={activeBot.mainSessionId}
+                hideHeader
                 agent={
                   agents.find((a) => a.id === activeBot.agentProfileId) ?? {
                     id: activeBot.id,
