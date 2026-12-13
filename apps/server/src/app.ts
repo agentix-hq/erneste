@@ -670,7 +670,22 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const agentProfileIds = parseMultiParam('agentProfileId');
       const statuses = parseMultiParam('status');
 
-      const allSessions = db.select().from(schema.chatSessions).orderBy(desc(schema.chatSessions.updatedAt)).all();
+      const botMainSessionIds = new Set(
+        db.select({ id: schema.bots.mainSessionId }).from(schema.bots).all().map((b) => b.id),
+      );
+      const botSubagentSessionIds = new Set(
+        db
+          .select({ id: schema.botSubagentThreads.sessionId })
+          .from(schema.botSubagentThreads)
+          .all()
+          .map((s) => s.id),
+      );
+      const allSessions = db
+        .select()
+        .from(schema.chatSessions)
+        .orderBy(desc(schema.chatSessions.updatedAt))
+        .all()
+        .filter((s) => !botMainSessionIds.has(s.id) && !botSubagentSessionIds.has(s.id));
       const pendingApprovals = db
         .select({ sessionId: schema.approvalRequests.sessionId })
         .from(schema.approvalRequests)
