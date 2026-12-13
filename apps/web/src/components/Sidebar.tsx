@@ -657,12 +657,9 @@ export function Sidebar({
             aria-keyshortcuts="Meta+K Control+K"
             title="Search... (Ctrl+K)"
             onClick={onSearch}
-            className="relative inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--card)] hover:text-[var(--text)]"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[var(--muted)] transition-colors hover:bg-[var(--card)] hover:text-[var(--text)]"
           >
             <Search size={15} />
-            <span className="pointer-events-none absolute -bottom-1 -right-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-1 py-[1px] font-mono text-[8px] font-medium leading-none text-[var(--muted)]">
-              ^K
-            </span>
           </button>
           {onNotifications && (
             <button
