@@ -681,18 +681,6 @@ export function ProjectView({
                 </label>
               </div>
               <label className="block space-y-1">
-                <span className="text-[var(--muted)]">Context Tier</span>
-                <select
-                  value={overrideTier}
-                  onChange={(e) => setOverrideTier(e.target.value)}
-                  className="w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs text-[var(--text)]"
-                >
-                  <option value="compact">compact</option>
-                  <option value="standard">standard</option>
-                  <option value="full">full</option>
-                </select>
-              </label>
-              <label className="block space-y-1">
                 <span className="text-[var(--muted)]">Instructions</span>
                 <Textarea
                   rows={5}
