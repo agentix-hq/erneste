@@ -54,6 +54,7 @@ import * as schema from './db/schema';
 import { TaskScheduler } from './scheduler';
 import { createSkillsService } from './skills';
 import { createBotMetaToolProvider } from './bot-orchestration';
+import { WorkspaceFileService } from './workspace-file-service';
 
 interface RuntimeOptions {
   vaultDir?: string;
@@ -216,8 +217,27 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   const sources: ConnectorToolTransport[] = [...localSources];
   const searchProviders: WebSearchProvider[] = [];
   const webSearchRouter = new WebSearchRouter(searchProviders);
+  const activeTurnMessages = new Map<string, string>();
+  const setActiveTurnMessageId = (sessionId: string, messageId: string | null) => {
+    if (messageId) activeTurnMessages.set(sessionId, messageId);
+    else activeTurnMessages.delete(sessionId);
+  };
+  const getActiveTurnMessageId = (sessionId: string) => activeTurnMessages.get(sessionId) ?? null;
+
   const botMetaProvider = createBotMetaToolProvider(db, broadcast);
-  const gateway = new McpGateway(sources, approvalManager, webSearchRouter, botMetaProvider);
+  const workspaceFileService = new WorkspaceFileService({
+    db,
+    workspaceManager,
+    getActiveTurnMessageId,
+    broadcast,
+  });
+  const gateway = new McpGateway(
+    sources,
+    approvalManager,
+    webSearchRouter,
+    botMetaProvider,
+    workspaceFileService,
+  );
   const proxyRouter = new ProxyRouter();
 
   function toResolvedProxy(row: typeof schema.toolProxies.$inferSelect): ResolvedProxy {
@@ -597,6 +617,9 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     dataDir,
     workspaceManager,
     resolveSessionWorkspaceDir,
+    workspaceFileService,
+    setActiveTurnMessageId,
+    getActiveTurnMessageId,
     agentWorkspaceRoot,
     getAgentWorkspaceDir,
     harnessSessions: new Map<string, { harness: string; id: string; model?: string }>(),

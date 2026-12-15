@@ -1,4 +1,5 @@
 import type { GatewayContext, McpGateway } from './gateway';
+import { WORKSPACE_FILE_TOOL_SCHEMA } from './workspace-file-tools';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -120,6 +121,7 @@ export async function handleMcpHttpRequest(
               required: ['query'],
             },
           },
+          WORKSPACE_FILE_TOOL_SCHEMA,
         ],
       });
     if (body.method === 'tools/call') {
@@ -151,6 +153,9 @@ export async function handleMcpHttpRequest(
             return error(body.id, -32602, 'Invalid params');
           }
           result = await gateway.web_search(ctx, args.query);
+          break;
+        case 'workspace_file':
+          result = await gateway.workspace_file(ctx, args);
           break;
         default:
           return error(body.id, -32602, 'Unknown tool');

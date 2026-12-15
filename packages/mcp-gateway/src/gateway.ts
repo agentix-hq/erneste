@@ -13,6 +13,11 @@ import {
   isBotMetaTool,
   type BotMetaToolProvider,
 } from './bot-meta-tools';
+import {
+  isWorkspaceFileOperation,
+  resolveWorkspaceToolAuth,
+  type WorkspaceFileProvider,
+} from './workspace-file-tools';
 export type ContextTier = 'compact' | 'standard' | 'full';
 export const OUTPUT_TIER_LIMITS: Record<ContextTier, number> = {
   compact: 4_096,
@@ -47,9 +52,13 @@ export class McpGateway {
     private approvals: ApprovalManager,
     private search: WebSearchProvider,
     private botMetaProvider?: BotMetaToolProvider,
+    private workspaceFileProvider?: WorkspaceFileProvider,
   ) {}
   setBotMetaProvider(provider: BotMetaToolProvider | undefined) {
     this.botMetaProvider = provider;
+  }
+  setWorkspaceFileProvider(provider: WorkspaceFileProvider | undefined) {
+    this.workspaceFileProvider = provider;
   }
   private capOutput(value: unknown, tier: ContextTier): unknown {
     const limit = OUTPUT_TIER_LIMITS[tier];
@@ -200,5 +209,28 @@ export class McpGateway {
     )
       throw new Error('Permission denied');
     return this.capOutput(await this.search.search(query), ctx.tier);
+  }
+  async workspace_file(ctx: GatewayContext, args: Record<string, unknown>) {
+    if (!this.workspaceFileProvider) {
+      throw new Error('Workspace file provider is not configured');
+    }
+    const op = args.operationType;
+    if (!isWorkspaceFileOperation(op)) {
+      throw new Error(
+        'Invalid operationType: must be one of read, edit, new, delete, searchFilename, searchFileContents',
+      );
+    }
+    const auth = resolveWorkspaceToolAuth(ctx.policy, op);
+    if (
+      !(await this.approvals.authorize(auth.policy, {
+        profileId: ctx.profileId,
+        sessionId: ctx.sessionId,
+        tool: auth.tool,
+        metadata: { args },
+      }))
+    ) {
+      throw new Error('Permission denied');
+    }
+    return this.capOutput(await this.workspaceFileProvider.execute(ctx.sessionId, args), ctx.tier);
   }
 }

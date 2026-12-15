@@ -290,7 +290,7 @@ describe('apps/server integration', () => {
     });
     expect(goodMcpRes.status).toBe(200);
     const mcpJson = (await goodMcpRes.json()) as { result: { tools: Array<{ name: string }> } };
-    expect(mcpJson.result.tools.map((t) => t.name)).toEqual(['search_tools', 'execute', 'web_search']);
+    expect(mcpJson.result.tools.map((t) => t.name)).toEqual(['search_tools', 'execute', 'web_search', 'workspace_file']);
 
     // Tools & Sandboxes & Audit logs
     const pluginsRes = await app.request('/api/tools/plugins');

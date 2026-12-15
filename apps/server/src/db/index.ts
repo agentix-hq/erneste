@@ -571,6 +571,29 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   if (!tokenCols.some((c) => c.name === 'scope')) {
     sqlite.exec("ALTER TABLE bearer_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'full'");
   }
+  if (!tokenCols.some((c) => c.name === 'session_id')) {
+    sqlite.exec('ALTER TABLE bearer_tokens ADD COLUMN session_id TEXT');
+  }
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS workspace_file_versions (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      message_id TEXT,
+      path TEXT NOT NULL,
+      version_number INTEGER NOT NULL,
+      operation TEXT NOT NULL,
+      before_content TEXT,
+      after_content TEXT,
+      diff_hunks_json TEXT NOT NULL,
+      added_lines INTEGER NOT NULL DEFAULT 0,
+      removed_lines INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_workspace_file_versions_session_path
+      ON workspace_file_versions(session_id, path, version_number);
+    CREATE INDEX IF NOT EXISTS idx_workspace_file_versions_message
+      ON workspace_file_versions(message_id);
+  `);
   const dpCols = sqlite.query('PRAGMA table_info(direct_api_providers)').all() as { name: string }[];
   if (!dpCols.some((c) => c.name === 'warmup_config_json')) {
     sqlite.exec("ALTER TABLE direct_api_providers ADD COLUMN warmup_config_json TEXT NOT NULL DEFAULT '{}'");

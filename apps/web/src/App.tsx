@@ -12,6 +12,7 @@ import {
   type Agent,
   type Approval,
   type DirectApiProvider,
+  type EditedFileSummary,
   type Message,
   type Project,
   type RouterConfig,
@@ -48,6 +49,7 @@ type SessionDetail = {
   session: Session;
   messages: Message[];
   approvals: Approval[];
+  editedFilesByMessage?: Record<string, EditedFileSummary[]>;
 };
 type PendingTurn = { user: Message; assistant: Message };
 
@@ -94,6 +96,7 @@ export default function App() {
   const [showNotifications, setShowNotifications] = useState(false);
   const [notifications, setNotifications] = useState<ErnesteNotification[]>([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [workspaceRefreshKey, setWorkspaceRefreshKey] = useState(0);
   const [browserNotificationsEnabled, setBrowserNotificationsEnabled] = useState(
     () => localStorage.getItem('erneste:browser-notifications') === '1',
   );
@@ -284,6 +287,14 @@ export default function App() {
     source.addEventListener('sandbox:status', () => void refresh());
     source.addEventListener('approval:created', loadSession);
     source.addEventListener('approval:resolved', loadSession);
+    source.addEventListener('workspace:file_edited', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as { sessionId?: string };
+        if (data.sessionId && data.sessionId === selectedSession.current) {
+          setWorkspaceRefreshKey((k) => k + 1);
+        }
+      } catch {}
+    });
     source.addEventListener('notification:created', (event) => {
       try {
         const data = JSON.parse((event as MessageEvent).data) as {
@@ -1012,6 +1023,8 @@ export default function App() {
                 session={session}
                 routers={routers}
                 routingState={routingStates[activeBot.mainSessionId]}
+                editedFilesByMessage={currentDetail?.editedFilesByMessage}
+                workspaceRefreshKey={workspaceRefreshKey}
                 messages={messages}
                 approvals={currentDetail?.approvals ?? []}
                 sandboxes={sandboxes}
@@ -1097,6 +1110,8 @@ export default function App() {
         session={session}
         routers={routers}
         routingState={routingStates[sessionId]}
+        editedFilesByMessage={currentDetail?.editedFilesByMessage}
+        workspaceRefreshKey={workspaceRefreshKey}
         messages={messages}
         approvals={currentDetail?.approvals ?? []}
         sandboxes={sandboxes}

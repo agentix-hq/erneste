@@ -166,6 +166,46 @@ export interface RunUsageRecord {
   rawUsageJson: string;
   createdAt: string;
 }
+export interface EditedFileSummary {
+  path: string;
+  operation: 'new' | 'edit' | 'delete';
+  addedLines: number;
+  removedLines: number;
+  versionNumber: number;
+  messageId: string | null;
+}
+
+export interface WorkspaceFileVersionEntry {
+  id: string;
+  sessionId: string;
+  messageId: string | null;
+  path: string;
+  versionNumber: number;
+  operation: 'new' | 'edit' | 'delete';
+  beforeContent: string | null;
+  afterContent: string | null;
+  hunks: Array<{
+    header: string;
+    lines: Array<{
+      type: 'context' | 'add' | 'remove';
+      text: string;
+      oldLine?: number;
+      newLine?: number;
+    }>;
+  }>;
+  patch: string;
+  addedLines: number;
+  removedLines: number;
+  createdAt: string;
+}
+
+export interface WorkspaceFileHistoryResponse {
+  path: string;
+  currentContent: string | null;
+  exists: boolean;
+  versions: WorkspaceFileVersionEntry[];
+}
+
 export interface SessionUsageResponse {
   sessionId: string;
   totals: {
@@ -772,6 +812,13 @@ export const ernesteApi = {
       fetchJson<CompactSessionResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/compact`, {
         method: 'POST',
       }),
+    fileHistory: (sessionId: string, path: string, signal?: AbortSignal) =>
+      readJson<WorkspaceFileHistoryResponse>(
+        fetch(
+          `/api/sessions/${encodeURIComponent(sessionId)}/file-history?path=${encodeURIComponent(path)}`,
+          { credentials: 'include', signal },
+        ),
+      ),
   },
   harnesses: {
     antigravityQuota: (

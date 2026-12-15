@@ -1,0 +1,336 @@
+import { useEffect, useMemo, useState } from 'react';
+import { File as PierreFile, PatchDiff } from '@pierre/diffs/react';
+import {
+  ChevronDown,
+  FileCode2,
+  FileMinus2,
+  FilePlus2,
+  History,
+  Loader2,
+  X,
+} from 'lucide-react';
+import {
+  ernesteApi,
+  type EditedFileSummary,
+  type WorkspaceFileHistoryResponse,
+} from '../lib/api';
+
+type VersionViewMode = 'current' | 'history' | `v:${number}`;
+
+function opIcon(op: EditedFileSummary['operation'] | undefined) {
+  if (op === 'new') return <FilePlus2 size={12} className="shrink-0 text-emerald-400" />;
+  if (op === 'delete') return <FileMinus2 size={12} className="shrink-0 text-rose-400" />;
+  return <FileCode2 size={12} className="shrink-0 text-amber-400" />;
+}
+
+function opLabel(op: EditedFileSummary['operation'] | undefined) {
+  if (op === 'new') return 'Created';
+  if (op === 'delete') return 'Deleted';
+  return 'Edited';
+}
+
+function basename(path: string): string {
+  const idx = path.lastIndexOf('/');
+  return idx >= 0 ? path.slice(idx + 1) : path;
+}
+
+function resolvePierreThemeType(): 'dark' | 'light' | 'system' {
+  if (typeof document === 'undefined') return 'dark';
+  const t = document.documentElement.dataset.theme;
+  if (t === 'light') return 'light';
+  if (t === 'system') return 'system';
+  return 'dark';
+}
+
+export function WorkspaceFilePanel({
+  sessionId,
+  openTabs,
+  activePath,
+  fileOpsByPath,
+  refreshVersion = 0,
+  onSelectTab,
+  onCloseTab,
+  onCloseAll,
+}: {
+  sessionId: string;
+  openTabs: string[];
+  activePath: string;
+  fileOpsByPath?: Map<string, EditedFileSummary['operation']>;
+  refreshVersion?: number;
+  onSelectTab: (path: string) => void;
+  onCloseTab: (path: string) => void;
+  onCloseAll: () => void;
+}) {
+  const [history, setHistory] = useState<WorkspaceFileHistoryResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<VersionViewMode>('current');
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    setViewMode('current');
+    setMenuOpen(false);
+  }, [activePath]);
+
+  useEffect(() => {
+    if (!sessionId || !activePath) return;
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    void ernesteApi.sessions
+      .fileHistory(sessionId, activePath, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setHistory(res);
+          setLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : String(err));
+          setLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [sessionId, activePath, refreshVersion]);
+
+  const themeType = useMemo(() => resolvePierreThemeType(), [activePath, viewMode]);
+  const versions = history?.versions ?? [];
+  const latestVersion = versions[0]?.versionNumber ?? 1;
+
+  const versionButtonLabel =
+    viewMode === 'current'
+      ? `v${latestVersion} (Latest)`
+      : viewMode === 'history'
+        ? `Version history (${versions.length})`
+        : `v${viewMode.slice(2)} diff`;
+
+  const selectedVersions = useMemo(() => {
+    if (viewMode === 'history') return versions;
+    if (viewMode.startsWith('v:')) {
+      const num = Number(viewMode.slice(2));
+      return versions.filter((v) => v.versionNumber === num);
+    }
+    return [];
+  }, [versions, viewMode]);
+
+  return (
+    <aside
+      aria-label="Workspace file viewer"
+      className="flex h-full w-[420px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--side)] xl:w-[480px]"
+    >
+      {/* Option B compact pill tab bar */}
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-2 py-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {openTabs.map((tabPath) => {
+            const isAct = tabPath === activePath;
+            const op = fileOpsByPath?.get(tabPath);
+            return (
+              <div
+                key={tabPath}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-[11px] transition-colors ${
+                  isAct
+                    ? 'bg-[var(--card)] font-medium text-[var(--text)]'
+                    : 'text-[var(--muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                {opIcon(op)}
+                <button
+                  type="button"
+                  onClick={() => onSelectTab(tabPath)}
+                  title={tabPath}
+                  className="max-w-[140px] truncate font-mono"
+                >
+                  {basename(tabPath)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCloseTab(tabPath)}
+                  className="text-[var(--muted)] hover:text-[var(--text)]"
+                  aria-label={`Close ${basename(tabPath)}`}
+                >
+                  <X size={10} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          onClick={onCloseAll}
+          title="Close file panel"
+          aria-label="Close file panel"
+          className="shrink-0 rounded p-1 text-[var(--muted)] hover:bg-[var(--card)] hover:text-[var(--text)]"
+        >
+          <X size={13} />
+        </button>
+      </div>
+
+      {/* File path + top Version Select */}
+      <div className="relative flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2">
+        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--muted)]" title={activePath}>
+          {activePath}
+        </span>
+
+        <div className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((o) => !o)}
+            aria-haspopup="listbox"
+            aria-expanded={menuOpen}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)] hover:border-[var(--text)]/30"
+          >
+            <History size={12} className="text-[var(--muted)]" />
+            <span>{versionButtonLabel}</span>
+            <ChevronDown size={12} className="text-[var(--muted)]" />
+          </button>
+
+          {menuOpen && (
+            <div
+              role="listbox"
+              className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 shadow-lg"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('current');
+                  setMenuOpen(false);
+                }}
+                className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[11px] ${
+                  viewMode === 'current'
+                    ? 'bg-[var(--side)] font-medium text-[var(--text)]'
+                    : 'text-[var(--muted)] hover:bg-[var(--side)] hover:text-[var(--text)]'
+                }`}
+              >
+                <span>Current file (v{latestVersion})</span>
+                <span className="font-mono text-[10px]">Full</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('history');
+                  setMenuOpen(false);
+                }}
+                className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[11px] ${
+                  viewMode === 'history'
+                    ? 'bg-[var(--side)] font-medium text-[var(--text)]'
+                    : 'text-[var(--muted)] hover:bg-[var(--side)] hover:text-[var(--text)]'
+                }`}
+              >
+                <span>Version history (all diffs)</span>
+                <span className="font-mono text-[10px]">{versions.length} updates</span>
+              </button>
+              {versions.length > 0 && <div className="my-1 border-t border-[var(--border)]" />}
+              {versions.map((ver) => (
+                <button
+                  key={ver.id}
+                  type="button"
+                  onClick={() => {
+                    setViewMode(`v:${ver.versionNumber}`);
+                    setMenuOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[11px] ${
+                    viewMode === `v:${ver.versionNumber}`
+                      ? 'bg-[var(--side)] font-medium text-[var(--text)]'
+                      : 'text-[var(--muted)] hover:bg-[var(--side)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <span>
+                    v{ver.versionNumber} · {opLabel(ver.operation)}
+                  </span>
+                  <span className="font-mono text-[10px]">
+                    <span className="text-emerald-400">+{ver.addedLines}</span>{' '}
+                    <span className="text-rose-400">-{ver.removedLines}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Body */}
+      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        {loading && !history ? (
+          <div className="flex items-center gap-2 py-8 text-xs text-[var(--muted)]">
+            <Loader2 size={14} className="animate-spin" />
+            <span>Loading file...</span>
+          </div>
+        ) : error ? (
+          <div className="rounded-md border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+            {error}
+          </div>
+        ) : viewMode === 'current' ? (
+          history?.exists && history.currentContent !== null ? (
+            <div className="overflow-hidden rounded-md border border-[var(--border)] bg-[var(--bg)]">
+              <PierreFile
+                file={{
+                  name: activePath,
+                  contents: history.currentContent,
+                }}
+                options={{
+                  disableFileHeader: true,
+                  themeType,
+                  overflow: 'scroll',
+                }}
+              />
+            </div>
+          ) : (
+            <div className="rounded-md border border-rose-500/30 bg-rose-500/5 p-3 text-xs text-rose-300">
+              This file was deleted in v{latestVersion}. Open{' '}
+              <button
+                type="button"
+                onClick={() => setViewMode('history')}
+                className="underline hover:text-rose-200"
+              >
+                Version history
+              </button>{' '}
+              to inspect its diff.
+            </div>
+          )
+        ) : selectedVersions.length === 0 ? (
+          <div className="rounded-md border border-dashed border-[var(--border)] p-4 text-center text-xs text-[var(--muted)]">
+            No version history recorded for this file in this thread yet.
+          </div>
+        ) : (
+          /* Option B diff cards powered by @pierre/diffs PatchDiff */
+          <div className="space-y-2.5">
+            {selectedVersions.map((ver) => (
+              <div
+                key={ver.id}
+                className="overflow-hidden rounded-md border border-[var(--border)] bg-[var(--bg)]"
+              >
+                <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[11px]">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-medium text-[var(--text)]">
+                      v{ver.versionNumber}
+                    </span>
+                    <span className="text-[var(--muted)]">{opLabel(ver.operation)}</span>
+                    <span className="font-mono text-[10px]">
+                      <span className="text-emerald-400">+{ver.addedLines}</span>{' '}
+                      <span className="text-rose-400">-{ver.removedLines}</span>
+                    </span>
+                  </div>
+                  <span className="font-mono text-[10px] text-[var(--muted)]">
+                    {new Date(ver.createdAt).toLocaleTimeString()}
+                  </span>
+                </div>
+                <PatchDiff
+                  patch={ver.patch}
+                  options={{
+                    diffStyle: 'unified',
+                    disableFileHeader: true,
+                    expandUnchanged: false,
+                    hunkSeparators: 'line-info-basic',
+                    themeType,
+                    overflow: 'scroll',
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}

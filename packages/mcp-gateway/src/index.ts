@@ -9,6 +9,7 @@ export * from './mcp-oauth';
 export * from './web-search';
 export * from './gateway';
 export * from './bot-meta-tools';
+export * from './workspace-file-tools';
 export * from './code-mode';
 export * from './http-mcp';
 export * from './starter-plugins/obsidian';
