@@ -101,7 +101,7 @@ if [ -z "$VERSION" ]; then
   VERSION="$(prompt_var "Image tag (ERNESTE_VERSION)" "latest")"
 fi
 
-mkdir -p "$DATA_DIR"
+mkdir -p "$DATA_DIR" 2>/dev/null || echo "Note: could not pre-create ${DATA_DIR} (Docker daemon will create it on startup)."
 
 ENV_FILE="${INSTALL_DIR}/.env"
 BETTER_AUTH_SECRET="$(read_existing_env "$ENV_FILE" "BETTER_AUTH_SECRET")"
