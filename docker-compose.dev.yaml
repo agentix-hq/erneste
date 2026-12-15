@@ -1,0 +1,85 @@
+services:
+  erneste:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: erneste:dev
+    container_name: erneste-dev
+    restart: unless-stopped
+    ports:
+      - "${ERNESTE_PORT:-3001}:3001"
+      - "${ERNESTE_PROXY_PORT:-8080}:8080"
+    environment:
+      NODE_ENV: development
+      PORT: "3001"
+      ERNESTE_DB_PATH: /data/erneste.sqlite
+      ERNESTE_WORKSPACE: /data/workspaces
+      ERNESTE_AGENT_WORKSPACE_ROOT: /data/agents
+      ERNESTE_WEB_ORIGIN: ${ERNESTE_WEB_ORIGIN:-http://localhost:3001}
+      ERNESTE_PROXY_BIND_HOST: "0.0.0.0"
+      ERNESTE_PROXY_URL: ${ERNESTE_PROXY_URL:-http://host.docker.internal:8080}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-erneste-dev-secret-change-in-production-32chars}
+      ERNESTE_SECRET_KEY: ${ERNESTE_SECRET_KEY:-erneste-local-dev-oauth-key}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - erneste-dev-data:/data
+
+  sandbox-base:
+    profiles: ["sandboxes"]
+    build:
+      context: ./packages/sandbox/docker
+      dockerfile: Dockerfile.base
+    image: erneste-base:latest
+
+  sandbox-claude:
+    profiles: ["sandboxes"]
+    depends_on: [sandbox-base]
+    build:
+      context: ./packages/sandbox/docker
+      dockerfile: Dockerfile.claude
+    image: erneste-claude:latest
+
+  sandbox-codex:
+    profiles: ["sandboxes"]
+    depends_on: [sandbox-base]
+    build:
+      context: ./packages/sandbox/docker
+      dockerfile: Dockerfile.codex
+    image: erneste-codex:latest
+
+  sandbox-opencode:
+    profiles: ["sandboxes"]
+    depends_on: [sandbox-base]
+    build:
+      context: ./packages/sandbox/docker
+      dockerfile: Dockerfile.opencode
+    image: erneste-opencode:latest
+
+  sandbox-antigravity:
+    profiles: ["sandboxes"]
+    depends_on: [sandbox-base]
+    build:
+      context: ./packages/sandbox/docker
+      dockerfile: Dockerfile.antigravity
+    image: erneste-antigravity:latest
+
+  sandbox-pi:
+    profiles: ["sandboxes"]
+    depends_on: [sandbox-base]
+    build:
+      context: ./packages/sandbox/docker
+      dockerfile: Dockerfile.pi
+    image: erneste-pi:latest
+
+  sandbox-fx:
+    profiles: ["sandboxes"]
+    depends_on: [sandbox-base]
+    build:
+      context: ./packages/sandbox/docker
+      dockerfile: Dockerfile.fx
+    image: erneste-fx:latest
+
+volumes:
+  erneste-dev-data:

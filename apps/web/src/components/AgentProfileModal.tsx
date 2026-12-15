@@ -392,28 +392,13 @@ export function AgentProfileModal({
                 <span className="text-sm">Default harness and model</span>
                 <ComposerPicker
                   profileMode
-                  session={{ harness: defaultHarness, model: defaultModel, thinkingLevel: 'Low', contextTier }}
+                  session={{ harness: defaultHarness, model: defaultModel, thinkingLevel: 'Low', contextTier: 'standard' }}
                   sandboxes={sandboxes}
                   onChange={(changes) => {
                     if (changes.harness !== undefined) setHarness(changes.harness);
                     if (changes.model !== undefined) setModel(changes.model);
                   }}
                 />
-              </div>
-              <div className="my-4 flex items-center justify-between gap-4 text-[var(--muted)]">
-                <label htmlFor="agent-context-tier" className="m-0! text-sm">
-                  Context Tier
-                </label>
-                <select
-                  id="agent-context-tier"
-                  className="mt-0! w-auto!"
-                  value={contextTier}
-                  onChange={(e) => setTier(e.target.value)}
-                >
-                  {['compact', 'standard', 'full'].map((x) => (
-                    <option key={x}>{x}</option>
-                  ))}
-                </select>
               </div>
               <div className="my-4 flex items-center justify-between gap-4 text-[var(--muted)]">
                 <label htmlFor="agent-guardian-review" className="m-0! text-sm">

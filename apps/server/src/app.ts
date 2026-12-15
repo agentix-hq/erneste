@@ -16,6 +16,12 @@ import { streamSSE } from 'hono/streaming';
 import { compactSessionForHandoff } from '@erneste/acp-bridge';
 import { handleMcpHttpRequest, HOST_PROCESS_WARNING, verifyPluginArtifact, type ApprovalChoice, type PluginManifest } from '@erneste/mcp-gateway';
 import { buildTurnOnePreamble, generateIdentityLayer, startInteractiveLogin, type ContextTier, type Harness, type HarnessAuthInfo, type HarnessLoginSession } from '@erneste/sandbox';
+import {
+  buildAvailableToolsBlock,
+  isContextTierDrop,
+  resolveEffectiveContextTier,
+  type AdvertisedToolDef,
+} from './context-tier';
 import { createRuntime, type ErnesteRuntime } from './runtime';
 import { createAuth, createAuthHandler } from './auth';
 import { createDb, type ErnesteDb } from './db';
@@ -174,7 +180,7 @@ function serializeRouterPreset(row: typeof schema.routerPresets.$inferSelect): R
 }
 
 type SessionInput = Partial<Pick<typeof schema.chatSessions.$inferSelect,
-  'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId' | 'presetId' | 'projectId' | 'archived'>>;
+  'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'contextTierOverride' | 'guardianReview' | 'routerId' | 'presetId' | 'projectId' | 'archived'>>;
 type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>> & {
   authMode?: RemoteMcpAuthMode;
   bearerToken?: string;
@@ -212,8 +218,37 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       return {
         ...row,
         kind: row.kind as Harness,
+        defaultContextTier: validTier(row.defaultContextTier) ? row.defaultContextTier : ('standard' as ContextTier),
         egressDomains,
       };
+    });
+  }
+  function resolveSessionContextTier(
+    harnessId: string,
+    modelId: string,
+    sessionOverride: ContextTier | null | undefined,
+  ) {
+    const conn = db
+      .select({ defaultContextTier: schema.harnessConnections.defaultContextTier })
+      .from(schema.harnessConnections)
+      .where(eq(schema.harnessConnections.id, harnessId))
+      .get();
+    const modelPref = modelId
+      ? db
+          .select({ contextTier: schema.harnessModelPreferences.contextTier })
+          .from(schema.harnessModelPreferences)
+          .where(
+            and(
+              eq(schema.harnessModelPreferences.connectionId, harnessId),
+              eq(schema.harnessModelPreferences.modelId, modelId),
+            ),
+          )
+          .get()
+      : undefined;
+    return resolveEffectiveContextTier({
+      sessionOverride: validTier(sessionOverride) ? sessionOverride : null,
+      modelPreference: validTier(modelPref?.contextTier) ? modelPref.contextTier : null,
+      harnessDefault: validTier(conn?.defaultContextTier) ? conn.defaultContextTier : null,
     });
   }
   function resolveConnection(id: string) {
@@ -375,6 +410,13 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       if (body.contextTier !== undefined && !validTier(body.contextTier)) {
         return c.json({ error: 'Invalid contextTier' }, 400);
       }
+      if (
+        body.contextTierOverride !== undefined &&
+        body.contextTierOverride !== null &&
+        !validTier(body.contextTierOverride)
+      ) {
+        return c.json({ error: 'Invalid contextTierOverride' }, 400);
+      }
       let metaCapabilities: MetaCapability[] = [];
       if (body.metaCapabilities !== undefined) {
         const parsed = MetaCapabilitySchema.array().safeParse(body.metaCapabilities);
@@ -415,6 +457,13 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       }
       if (body.contextTier !== undefined && !validTier(body.contextTier)) {
         return c.json({ error: 'Invalid contextTier' }, 400);
+      }
+      if (
+        body.contextTierOverride !== undefined &&
+        body.contextTierOverride !== null &&
+        !validTier(body.contextTierOverride)
+      ) {
+        return c.json({ error: 'Invalid contextTierOverride' }, 400);
       }
       let metaCapabilitiesJson: string | undefined;
       if (body.metaCapabilities !== undefined) {
@@ -759,6 +808,13 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       if (body.contextTier !== undefined && !validTier(body.contextTier)) {
         return c.json({ error: 'Invalid contextTier' }, 400);
       }
+      if (
+        body.contextTierOverride !== undefined &&
+        body.contextTierOverride !== null &&
+        !validTier(body.contextTierOverride)
+      ) {
+        return c.json({ error: 'Invalid contextTierOverride' }, 400);
+      }
       const agentProfileId = String(body.agentProfileId ?? 'agent-research');
       const rawProfile = db.select().from(schema.agentProfiles).where(eq(schema.agentProfiles.id, agentProfileId)).get();
       if (!rawProfile) return c.json({ error: 'Agent profile not found' }, 404);
@@ -796,6 +852,17 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           : profile.defaultModel === 'default'
             ? ''
             : profile.defaultModel;
+      const explicitOverride: ContextTier | null =
+        body.contextTierOverride !== undefined
+          ? (body.contextTierOverride as ContextTier | null)
+          : body.contextTier !== undefined
+            ? (body.contextTier as ContextTier)
+            : null;
+      const resolvedTier = resolveSessionContextTier(
+        resolvedHarness,
+        resolvedModel,
+        explicitOverride,
+      );
       const session = {
         id: `session-${crypto.randomUUID().slice(0, 8)}`,
         agentProfileId,
@@ -805,7 +872,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         harness: resolvedHarness,
         model: resolvedModel,
         thinkingLevel: String(body.thinkingLevel ?? 'Low'),
-        contextTier: body.contextTier ?? profile.contextTier,
+        contextTier: resolvedTier.tier,
+        contextTierOverride: explicitOverride,
         guardianReview:
           body.guardianReview !== undefined
             ? Boolean(body.guardianReview)
@@ -858,45 +926,75 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       if (body.contextTier !== undefined && !validTier(body.contextTier)) {
         return c.json({ error: 'Invalid contextTier' }, 400);
       }
+      if (
+        body.contextTierOverride !== undefined &&
+        body.contextTierOverride !== null &&
+        !validTier(body.contextTierOverride)
+      ) {
+        return c.json({ error: 'Invalid contextTierOverride' }, 400);
+      }
       const existing = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
       if (!existing) return c.json({ error: 'Session not found' }, 404);
 
       const nextHarness = body.harness !== undefined ? String(body.harness) : existing.harness;
-      const nextTier = (body.contextTier !== undefined ? String(body.contextTier) : existing.contextTier) as
-        | 'compact'
-        | 'standard'
-        | 'full';
+      const nextModel = body.model !== undefined ? String(body.model) : existing.model;
+      const nextOverride: ContextTier | null =
+        body.contextTierOverride !== undefined
+          ? (body.contextTierOverride as ContextTier | null)
+          : body.contextTier !== undefined
+            ? (body.contextTier as ContextTier)
+            : (validTier(existing.contextTierOverride) ? existing.contextTierOverride : null);
+      const nextTier = resolveSessionContextTier(nextHarness, nextModel, nextOverride).tier;
+      const prevTier = (validTier(existing.contextTier) ? existing.contextTier : 'standard') as ContextTier;
+      const tierDropped = isContextTierDrop(prevTier, nextTier);
+      const harnessChanged = nextHarness !== existing.harness;
+
+      let handoffSummary: string | null = null;
+      let compactedSummary = existing.compactedSummary ?? null;
+      let compactedAtMessageId = existing.compactedAtMessageId ?? null;
+      if (harnessChanged || tierDropped) {
+        const history = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
+        if (harnessChanged) {
+          handoffSummary = compactSessionForHandoff(
+            history.map((m) => ({ role: m.role as 'user' | 'assistant' | 'system', content: m.content })),
+            nextTier,
+          );
+          const handoffMsg = {
+            id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+            sessionId: id,
+            role: 'system',
+            content: `Handoff from ${existing.harness} -> ${nextHarness} (${nextTier} tier)\n${handoffSummary}`,
+            createdAt: new Date().toISOString(),
+          };
+          db.insert(schema.messages).values(handoffMsg).run();
+          broadcast('handoff', { sessionId: id, from: existing.harness, to: nextHarness, tier: nextTier });
+        } else if (tierDropped && history.length > 0) {
+          handoffSummary = compactSessionForHandoff(
+            history.map((m) => ({ role: m.role as 'user' | 'assistant' | 'system', content: m.content })),
+            nextTier,
+          );
+          compactedSummary = handoffSummary;
+          compactedAtMessageId = history[history.length - 1]?.id ?? null;
+          runtime.harnessSessions.delete(id);
+        }
+      }
+
       const updated = {
         ...existing,
         ...(body.title !== undefined ? { title: String(body.title) } : {}),
         harness: nextHarness,
-        ...(body.model !== undefined ? { model: String(body.model) } : {}),
+        model: nextModel,
         ...(body.thinkingLevel !== undefined ? { thinkingLevel: String(body.thinkingLevel) } : {}),
         contextTier: nextTier,
+        contextTierOverride: nextOverride,
+        compactedSummary,
+        compactedAtMessageId,
         ...(body.guardianReview !== undefined ? { guardianReview: Boolean(body.guardianReview) } : {}),
         ...(body.routerId !== undefined ? { routerId: body.routerId ? String(body.routerId) : null } : {}),
         ...(body.presetId !== undefined ? { presetId: body.presetId ? String(body.presetId) : null } : {}),
         updatedAt: new Date().toISOString(),
       };
       db.update(schema.chatSessions).set(updated).where(eq(schema.chatSessions.id, id)).run();
-
-      let handoffSummary: string | null = null;
-      if (nextHarness !== existing.harness) {
-        const history = db.select().from(schema.messages).where(eq(schema.messages.sessionId, id)).all();
-        handoffSummary = compactSessionForHandoff(
-          history.map((m) => ({ role: m.role as 'user' | 'assistant' | 'system', content: m.content })),
-          nextTier,
-        );
-        const handoffMsg = {
-          id: `msg-${crypto.randomUUID().slice(0, 8)}`,
-          sessionId: id,
-          role: 'system',
-          content: `Handoff from ${existing.harness} -> ${nextHarness} (${nextTier} tier)\n${handoffSummary}`,
-          createdAt: new Date().toISOString(),
-        };
-        db.insert(schema.messages).values(handoffMsg).run();
-        broadcast('handoff', { sessionId: id, from: existing.harness, to: nextHarness, tier: nextTier });
-      }
 
       return c.json({ session: updated, handoffSummary });
     })
@@ -1347,6 +1445,13 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                   }
                   const nextHarness = resolution.resolved.harness;
                   const nextModel = resolution.resolved.model;
+                  const nextTier = resolveSessionContextTier(
+                    nextHarness,
+                    nextModel,
+                    validTier(currentSession.contextTierOverride)
+                      ? currentSession.contextTierOverride
+                      : null,
+                  ).tier;
                   currentSession = {
                     ...currentSession,
                     agentProfileId: targetAgent.id,
@@ -1354,6 +1459,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                     routedToAgentId: targetAgent.id,
                     harness: nextHarness,
                     model: nextModel,
+                    contextTier: nextTier,
                     updatedAt: new Date().toISOString(),
                   };
                   currentProfile = targetAgent;
@@ -1364,6 +1470,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                       routedToAgentId: targetAgent.id,
                       harness: nextHarness,
                       model: nextModel,
+                      contextTier: nextTier,
                       updatedAt: currentSession.updatedAt,
                     })
                     .where(eq(schema.chatSessions.id, id))
@@ -1447,7 +1554,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             const rules = db
               .select()
               .from(schema.permissionRules)
-              .where(eq(schema.permissionRules.agentProfileId, session.agentProfileId))
+              .where(eq(schema.permissionRules.agentProfileId, currentSession.agentProfileId))
               .all();
             const policy: ProfilePolicy = {
               rules: rules.map((r) => ({
@@ -1455,7 +1562,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                 decision: r.action as 'allow' | 'ask' | 'deny',
               })),
             };
-            const byProvider: Record<string, string[]> = {};
+            const byProvider: Record<string, AdvertisedToolDef[]> = {};
             const remotes = db
               .select()
               .from(schema.remoteMcps)
@@ -1467,11 +1574,15 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                 if (!client) return;
                 const listed = await Promise.race([
                   Promise.resolve(client.tools()).catch(() => []),
-                  new Promise<Array<{ name: string }>>((resolve) => setTimeout(() => resolve([]), 1500)),
+                  new Promise<AdvertisedToolDef[]>((resolve) => setTimeout(() => resolve([]), 1500)),
                 ]);
                 const allowed = listed
-                  .map((t) => t.name)
-                  .filter((name) => evaluatePolicy(policy, name) !== 'deny');
+                  .filter((t) => evaluatePolicy(policy, t.name) !== 'deny')
+                  .map((t) => ({
+                    name: t.name,
+                    description: t.description,
+                    inputSchema: t.inputSchema,
+                  }));
                 if (allowed.length > 0) byProvider[m.name] = allowed;
               }),
             );
@@ -1480,7 +1591,11 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               if (evaluatePolicy(policy, t.name) === 'deny') continue;
               const dot = t.name.indexOf('.');
               const provider = dot > 0 ? t.name.slice(0, dot) : 'plugins';
-              (byProvider[provider] ??= []).push(t.name);
+              (byProvider[provider] ??= []).push({
+                name: t.name,
+                description: t.description,
+                inputSchema: t.inputSchema,
+              });
             }
             const activeSearch = db
               .select()
@@ -1488,12 +1603,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               .where(eq(schema.webSearchProviders.active, true))
               .all();
             if (activeSearch.length > 0 && evaluatePolicy(policy, 'web_search') !== 'deny') {
-              byProvider.web_search = ['web_search'];
+              byProvider.web_search = [{ name: 'web_search', description: 'Search the web using the active Erneste search provider.' }];
             }
-            if (Object.keys(byProvider).length > 0) {
-              availableToolsBlock =
-                `Available tools (via Erneste MCP — use \`search_tools\` with a specific tool name to inspect its schema, then \`execute\` to run it):\n\`\`\`json\n${JSON.stringify(byProvider, null, 2)}\n\`\`\``;
-            }
+            availableToolsBlock = buildAvailableToolsBlock({
+              tier: currentSession.contextTier as ContextTier,
+              byProvider,
+            });
           }
           const preamble = starting || handoff ? buildTurnOnePreamble(effectiveIdentity) : '';
           const compactedContextBlock =
@@ -2981,11 +3096,22 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             : null;
           if (liveAuth) saveLastAuth(conn.id, liveAuth);
           const authInfo = liveAuth ?? parseLastAuth(conn.lastAuthJson);
+          const modelPrefsRows = db
+            .select()
+            .from(schema.harnessModelPreferences)
+            .where(eq(schema.harnessModelPreferences.connectionId, conn.id))
+            .all();
+          const modelContextTiers: Record<string, ContextTier> = {};
+          for (const row of modelPrefsRows) {
+            if (validTier(row.contextTier)) modelContextTiers[row.modelId] = row.contextTier;
+          }
           return {
             harness: conn.id,
             kind: conn.kind,
             name: conn.name,
             isDefault: conn.isDefault,
+            defaultContextTier: conn.defaultContextTier,
+            modelContextTiers,
             egressDomains: conn.egressDomains,
             usagePollMinutes: conn.usagePollMinutes,
             status,
@@ -3031,7 +3157,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       runtime.syncConnectionsFromDb();
       return c.json({ connection: resolveConnection(id) }, 201);
     })
-    .patch('/api/sandboxes/:harness', rpcInput<{ json: { name?: string; egressDomains?: string[]; usagePollMinutes?: number } }>(), async (c) => {
+    .patch('/api/sandboxes/:harness', rpcInput<{ json: { name?: string; egressDomains?: string[]; usagePollMinutes?: number; defaultContextTier?: ContextTier } }>(), async (c) => {
       const conn = resolveConnection(c.req.param('harness'));
       if (!conn) return c.json({ error: 'Unknown harness connection' }, 404);
       const body = await c.req.json().catch(() => ({}));
@@ -3051,9 +3177,50 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         }
         updates.usagePollMinutes = mins;
       }
+      if (body.defaultContextTier !== undefined) {
+        if (!validTier(body.defaultContextTier)) {
+          return c.json({ error: 'Invalid defaultContextTier' }, 400);
+        }
+        updates.defaultContextTier = body.defaultContextTier;
+      }
       db.update(schema.harnessConnections).set(updates).where(eq(schema.harnessConnections.id, conn.id)).run();
       runtime.syncConnectionsFromDb();
       return c.json({ connection: resolveConnection(conn.id) });
+    })
+    .put('/api/sandboxes/:harness/model-context-tier', rpcInput<{ json: { modelId: string; contextTier: ContextTier | null } }>(), async (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness connection' }, 404);
+      const body = await c.req.json().catch(() => ({}));
+      const modelId = typeof body.modelId === 'string' ? body.modelId.trim() : '';
+      if (!modelId) return c.json({ error: 'modelId is required' }, 400);
+      if (body.contextTier === null) {
+        db.delete(schema.harnessModelPreferences)
+          .where(
+            and(
+              eq(schema.harnessModelPreferences.connectionId, conn.id),
+              eq(schema.harnessModelPreferences.modelId, modelId),
+            ),
+          )
+          .run();
+        return c.json({ connectionId: conn.id, modelId, contextTier: null });
+      }
+      if (!validTier(body.contextTier)) {
+        return c.json({ error: 'Invalid contextTier' }, 400);
+      }
+      const now = new Date().toISOString();
+      db.insert(schema.harnessModelPreferences)
+        .values({
+          connectionId: conn.id,
+          modelId,
+          contextTier: body.contextTier,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [schema.harnessModelPreferences.connectionId, schema.harnessModelPreferences.modelId],
+          set: { contextTier: body.contextTier, updatedAt: now },
+        })
+        .run();
+      return c.json({ connectionId: conn.id, modelId, contextTier: body.contextTier });
     })
     .delete('/api/sandboxes/:harness', async (c) => {
       const conn = resolveConnection(c.req.param('harness'));

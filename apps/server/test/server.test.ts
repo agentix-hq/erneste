@@ -197,7 +197,7 @@ describe('apps/server integration', () => {
     expect(session).toMatchObject({
       harness: profile.defaultHarness,
       model: profile.defaultModel,
-      contextTier: profile.contextTier,
+      contextTier: 'standard',
     });
 
     db.update(schema.chatSessions).set({ updatedAt: '2000-01-01T00:00:00.000Z' })

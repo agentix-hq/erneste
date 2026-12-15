@@ -6,7 +6,9 @@ import { SessionFiltersBarShowcase } from './components/SessionFiltersBarShowcas
 import { NotificationsViewShowcase } from './components/NotificationsViewShowcase';
 import { TaskCardShowcase } from './components/TaskCardShowcase';
 import { VoiceComposerStripShowcase } from './components/VoiceComposerStripShowcase';
+import { HarnessCardShowcase } from './components/HarnessCardShowcase';
 import { EditedFilesGridProposalPage } from './proposals/edited-files-grid/page';
+import { ModelContextTierProposalPage } from './proposals/model-context-tier/page';
 import { WorkspaceFileTabProposalPage } from './proposals/workspace-file-tab/page';
 
 export interface MetadesignComponentEntry {
@@ -76,6 +78,13 @@ export const componentShowcases: MetadesignComponentEntry[] = [
     sourcePath: 'src/components/VoiceComposerStrip.tsx',
     component: VoiceComposerStripShowcase,
   },
+  {
+    slug: 'harness-detail-card',
+    title: 'HarnessDetailCard',
+    description: 'Settings → Harnesses detail panel with sandbox controls and draggable Models list.',
+    sourcePath: 'src/components/SettingsModal.tsx',
+    component: HarnessCardShowcase,
+  },
 ];
 
 export const activeProposals: MetadesignProposalEntry[] = [
@@ -96,5 +105,14 @@ export const activeProposals: MetadesignProposalEntry[] = [
     targetComponent: 'src/components/WorkspaceFilePanel.tsx',
     variantCount: 3,
     component: WorkspaceFileTabProposalPage,
+  },
+  {
+    slug: 'model-context-tier',
+    title: 'Model & Harness Context Tier',
+    description:
+      'Per-harness default and per-model preferred Context Tier in Settings → Harnesses → Models, removing Context Tier from Agent Profiles.',
+    targetComponent: 'SettingsModal · AgentProfileModal',
+    variantCount: 2,
+    component: ModelContextTierProposalPage,
   },
 ];

@@ -3,7 +3,7 @@ import { TestPipelinesSettings } from './TestPipelinesSettings';
 import { SkillsSettings } from './SkillsSettings';
 import { Mic, FlaskConical, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff } from 'lucide-react';
+import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff, Braces, Check, X } from 'lucide-react';
 import { isModelFavorite, isModelHidden, sortModelsForHarness, useModelPrefs } from '../lib/model-prefs';
 import {
   ernesteApi,
@@ -87,12 +87,14 @@ export function SettingsModal({
   onClose,
   onRefresh,
   onError,
+  onReopenOnboarding,
 }: {
   agents: Agent[];
   sandboxes: Sandbox[];
   onClose: () => void;
   onRefresh: () => void;
   onError: (s: string) => void;
+  onReopenOnboarding?: () => void;
 }) {
   const [defaultAgentId, setDefaultAgentId] = useState(
     () => localStorage.getItem('erneste:default-agent') || '',
@@ -203,6 +205,14 @@ export function SettingsModal({
   const [agyPollMinutes, setAgyPollMinutes] = useState<number>(5);
   const { prefs: modelPrefs, toggleFavorite: toggleModelFav, toggleHidden: toggleModelHidden, setOrder: setHarnessModelOrder } = useModelPrefs();
   const [draggedModelId, setDraggedModelId] = useState<string | null>(null);
+  const [modelTierModal, setModelTierModal] = useState<{
+    harness: string;
+    harnessName: string;
+    defaultTier: 'compact' | 'standard' | 'full';
+    modelId: string;
+    modelName: string;
+  } | null>(null);
+  const [modelTierDraft, setModelTierDraft] = useState<'compact' | 'standard' | 'full' | null>(null);
   const [sandboxActionState, setSandboxActionState] = useState<Record<string, 'starting' | 'failed'>>({});
   const [creatingToken, setCreatingToken] = useState(false);
   const [tokenType, setTokenType] = useState<'api' | 'mcp'>('api');
@@ -1894,6 +1904,42 @@ export function SettingsModal({
                       <HarnessProviderLogins harness={selectedKind} onError={onError} />
                     )}
                     <div className="harness-detail-section">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h4 className="!m-0">Default Context Tier</h4>
+                          <p className="!m-0 mt-0.5 text-xs text-[var(--muted-foreground)]">
+                            Used when a model has no specific preference.
+                          </p>
+                        </div>
+                        <div className="flex rounded-md border border-[var(--border)] bg-[var(--side)] p-0.5">
+                          {(['compact', 'standard', 'full'] as const).map((tier) => {
+                            const active = (selectedSb.defaultContextTier ?? 'standard') === tier;
+                            return (
+                              <button
+                                key={tier}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() =>
+                                  void run(() =>
+                                    ernesteApi.sandboxes.updateConnection(selectedHarness, {
+                                      defaultContextTier: tier,
+                                    }),
+                                  )
+                                }
+                                className={`!m-0 !border-0 rounded px-2.5 py-1 text-[11px] capitalize transition-colors ${
+                                  active
+                                    ? 'bg-[#d9622b] font-medium text-white'
+                                    : 'bg-transparent text-[var(--muted-foreground)] hover:text-[var(--text)]'
+                                }`}
+                              >
+                                {tier}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="harness-detail-section">
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <h4 className="!m-0">Models</h4>
                         <button
@@ -1957,6 +2003,30 @@ export function SettingsModal({
                                   </div>
                                   <button
                                     type="button"
+                                    aria-label={`Set preferred context tier for ${model.name}`}
+                                    title={`Context tier: ${selectedSb.modelContextTiers?.[model.id] ?? `${selectedSb.defaultContextTier ?? 'standard'} (harness default)`}`}
+                                    onClick={() => {
+                                      const existingPref = selectedSb.modelContextTiers?.[model.id] ?? null;
+                                      setModelTierModal({
+                                        harness: selectedHarness,
+                                        harnessName: selectedSb.name || selectedHarness,
+                                        defaultTier: selectedSb.defaultContextTier ?? 'standard',
+                                        modelId: model.id,
+                                        modelName: model.name || model.id,
+                                      });
+                                      setModelTierDraft(existingPref);
+                                    }}
+                                    className={
+                                      '!m-0 !border-0 !bg-transparent !p-1 inline-flex shrink-0 cursor-pointer items-center justify-center transition-colors ' +
+                                      (selectedSb.modelContextTiers?.[model.id]
+                                        ? 'text-[var(--accent)]'
+                                        : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
+                                    }
+                                  >
+                                    <Braces size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
                                     aria-label={hidden ? 'Show model in picker' : 'Hide model from picker'}
                                     title={hidden ? 'Show in model picker' : 'Hide from model picker'}
                                     onClick={() => toggleModelHidden(selectedHarness, model.id)}
@@ -1985,6 +2055,111 @@ export function SettingsModal({
                           </div>
                         );
                       })()}
+                      {modelTierModal && (
+                        <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/60 p-4">
+                          <div className="w-full max-w-md rounded-lg border border-[var(--border)] bg-[var(--card)] p-5 shadow-2xl space-y-4">
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <h3 className="!m-0 text-sm font-semibold text-[var(--text)]">
+                                  Set preferred context tier
+                                </h3>
+                                <p className="!m-0 mt-0.5 text-xs text-[var(--muted-foreground)]">
+                                  {modelTierModal.harnessName} ·{' '}
+                                  <span className="font-mono">{modelTierModal.modelId}</span>
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                aria-label="Close"
+                                onClick={() => setModelTierModal(null)}
+                                className="!m-0 !border-0 !bg-transparent rounded p-1 text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]"
+                              >
+                                <X size={15} />
+                              </button>
+                            </div>
+                            <div className="space-y-1.5">
+                              {(
+                                [
+                                  {
+                                    value: null,
+                                    label: `Use harness default (${modelTierModal.defaultTier})`,
+                                    desc: `Inherits ${modelTierModal.harnessName}'s default context tier.`,
+                                  },
+                                  {
+                                    value: 'compact' as const,
+                                    label: 'Compact',
+                                    desc: 'Core instructions, invoked skills, minimal tool names (on-demand search_tools).',
+                                  },
+                                  {
+                                    value: 'standard' as const,
+                                    label: 'Standard',
+                                    desc: 'Core instructions, standard skills, and allowed tool definitions.',
+                                  },
+                                  {
+                                    value: 'full' as const,
+                                    label: 'Full',
+                                    desc: 'All assigned skills, full tool definitions, and maximum handoff history.',
+                                  },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.value ?? 'inherit'}
+                                  type="button"
+                                  onClick={() => setModelTierDraft(opt.value)}
+                                  className={`!m-0 flex w-full items-start gap-2.5 rounded-md border px-3 py-2.5 text-left transition-colors ${
+                                    modelTierDraft === opt.value
+                                      ? 'border-[#d9622b] bg-[#d9622b]/10'
+                                      : 'border-[var(--border)] bg-[var(--bg)] hover:border-[var(--muted-foreground)]'
+                                  }`}
+                                >
+                                  <span
+                                    className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border ${
+                                      modelTierDraft === opt.value
+                                        ? 'border-[#d9622b] bg-[#d9622b] text-white'
+                                        : 'border-[var(--muted-foreground)]'
+                                    }`}
+                                  >
+                                    {modelTierDraft === opt.value && <Check size={10} />}
+                                  </span>
+                                  <span>
+                                    <span className="block text-xs font-medium text-[var(--text)]">
+                                      {opt.label}
+                                    </span>
+                                    <span className="block text-[11px] text-[var(--muted-foreground)]">
+                                      {opt.desc}
+                                    </span>
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                            <div className="flex justify-end gap-2 pt-1">
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                onClick={() => setModelTierModal(null)}
+                              >
+                                Cancel
+                              </Button>
+                              <Button
+                                type="button"
+                                onClick={() => {
+                                  const target = modelTierModal;
+                                  const tier = modelTierDraft;
+                                  setModelTierModal(null);
+                                  void run(() =>
+                                    ernesteApi.sandboxes.setModelContextTier(target.harness, {
+                                      modelId: target.modelId,
+                                      contextTier: tier,
+                                    }),
+                                  );
+                                }}
+                              >
+                                Save preference
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
                       </>
                     ) : null;
@@ -3091,6 +3266,28 @@ export function SettingsModal({
                 )}
               </TabsContent>
               <TabsContent value="Developer" className="space-y-4">
+                <section className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="m-0 text-sm font-semibold text-[var(--text)]">
+                        First-Visit Onboarding
+                      </h3>
+                      <p className="mt-1 text-xs text-[var(--muted-foreground)]">
+                        Walk through the first-visit setup again.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => {
+                        onClose();
+                        onReopenOnboarding?.();
+                      }}
+                    >
+                      Reopen First Onboarding Modal
+                    </Button>
+                  </div>
+                </section>
                 <TestPipelinesSettings />
               </TabsContent>
               <TabsContent value="More">

@@ -1,3 +1,4 @@
-FROM erneste-base:latest
+ARG BASE_IMAGE=erneste-base:latest
+FROM ${BASE_IMAGE}
 RUN npm install -g @openai/codex @agentclientprotocol/codex-acp
 ENTRYPOINT ["codex-acp"]

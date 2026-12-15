@@ -102,6 +102,7 @@ export interface Session {
   model: string;
   thinkingLevel: string;
   contextTier: string;
+  contextTierOverride?: string | null;
   guardianReview?: boolean;
   routerId?: string | null;
   routedToAgentId?: string | null;
@@ -234,6 +235,8 @@ export interface Sandbox {
   kind?: HarnessType;
   name?: string;
   isDefault?: boolean;
+  defaultContextTier?: 'compact' | 'standard' | 'full';
+  modelContextTiers?: Record<string, 'compact' | 'standard' | 'full'>;
   egressDomains?: string[];
   usagePollMinutes?: number;
   status: string;
@@ -974,8 +977,26 @@ export const ernesteApi = {
     list: () => readSuccess(rpc.api.sandboxes.$get()),
     createConnection: (json: { kind: HarnessType; name: string; egressDomains?: string[] }) =>
       readSuccess(rpc.api.sandboxes.connections.$post({ json })),
-    updateConnection: (harness: string, json: { name?: string; egressDomains?: string[]; usagePollMinutes?: number }) =>
+    updateConnection: (
+      harness: string,
+      json: {
+        name?: string;
+        egressDomains?: string[];
+        usagePollMinutes?: number;
+        defaultContextTier?: 'compact' | 'standard' | 'full';
+      },
+    ) =>
       readSuccess(rpc.api.sandboxes[':harness'].$patch({ param: { harness }, json })),
+    setModelContextTier: (
+      harness: string,
+      json: { modelId: string; contextTier: 'compact' | 'standard' | 'full' | null },
+    ) =>
+      readSuccess(
+        rpc.api.sandboxes[':harness']['model-context-tier'].$put({
+          param: { harness },
+          json,
+        }),
+      ),
     deleteConnection: (harness: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].$delete({ param: { harness } })),
     add: (harness: string) => readSuccess(rpc.api.sandboxes[':harness'].add.$post({ param: { harness } })),

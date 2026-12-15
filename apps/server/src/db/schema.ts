@@ -74,7 +74,8 @@ export const chatSessions = sqliteTable('chat_sessions', {
   harness: text('harness').notNull().default('antigravity'),
   model: text('model').notNull().default('gemini-4-neon'),
   thinkingLevel: text('thinking_level').notNull().default('Low'),
-  contextTier: text('context_tier').notNull().default('full'),
+  contextTier: text('context_tier').notNull().default('standard'),
+  contextTierOverride: text('context_tier_override'),
   guardianReview: integer('guardian_review', { mode: 'boolean' }).notNull().default(true),
   routerId: text('router_id'),
   presetId: text('preset_id'),
@@ -307,11 +308,23 @@ export const harnessConnections = sqliteTable('harness_connections', {
   egressDomainsJson: text('egress_domains_json').notNull().default('[]'),
   usagePollMinutes: integer('usage_poll_minutes').notNull().default(5),
   lastAuthJson: text('last_auth_json'),
+  defaultContextTier: text('default_context_tier').notNull().default('standard'),
   added: integer('added', { mode: 'boolean' }).notNull().default(false),
   isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
+
+export const harnessModelPreferences = sqliteTable(
+  'harness_model_preferences',
+  {
+    connectionId: text('connection_id').notNull(),
+    modelId: text('model_id').notNull(),
+    contextTier: text('context_tier').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [uniqueIndex('harness_model_prefs_conn_model_idx').on(table.connectionId, table.modelId)],
+);
 
 export const directApiProviders = sqliteTable('direct_api_providers', {
   id: text('id').primaryKey(),

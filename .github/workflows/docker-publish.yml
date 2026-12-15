@@ -1,9 +1,9 @@
-name: Build & Publish Docker Image
+name: Build & Publish Docker Images
 
 on:
   push:
     branches:
-      - stable
+      - main
   workflow_dispatch:
 
 permissions:
@@ -11,8 +11,13 @@ permissions:
   packages: write
 
 jobs:
-  docker:
+  metadata:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      app_image: ${{ steps.version.outputs.app_image }}
+      registry_prefix: ${{ steps.version.outputs.registry_prefix }}
+      sha_tag: ${{ steps.version.outputs.sha_tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -29,8 +34,20 @@ jobs:
             echo "::error::Invalid VERSION '$VERSION' (expected semver like 0.1.0)"
             exit 1
           fi
+          OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          REPO=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
+          SHORT_SHA=$(echo "${GITHUB_SHA}" | cut -c1-7)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "image=ghcr.io/$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+          echo "app_image=ghcr.io/${REPO}" >> "$GITHUB_OUTPUT"
+          echo "registry_prefix=ghcr.io/${OWNER}" >> "$GITHUB_OUTPUT"
+          echo "sha_tag=sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+  control-ui:
+    needs: metadata
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -45,7 +62,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push Docker image
+      - name: Build and push Erneste Control UI image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -53,8 +70,91 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ${{ steps.version.outputs.image }}:v${{ steps.version.outputs.version }}
-            ${{ steps.version.outputs.image }}:${{ steps.version.outputs.version }}
-            ${{ steps.version.outputs.image }}:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            ${{ needs.metadata.outputs.app_image }}:v${{ needs.metadata.outputs.version }}
+            ${{ needs.metadata.outputs.app_image }}:${{ needs.metadata.outputs.version }}
+            ${{ needs.metadata.outputs.app_image }}:${{ needs.metadata.outputs.sha_tag }}
+            ${{ needs.metadata.outputs.app_image }}:latest
+          cache-from: type=gha,scope=control-ui
+          cache-to: type=gha,mode=max,scope=control-ui
+
+  sandbox-base:
+    needs: metadata
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push erneste-base sandbox image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./packages/sandbox/docker
+          file: ./packages/sandbox/docker/Dockerfile.base
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ needs.metadata.outputs.registry_prefix }}/erneste-base:v${{ needs.metadata.outputs.version }}
+            ${{ needs.metadata.outputs.registry_prefix }}/erneste-base:${{ needs.metadata.outputs.version }}
+            ${{ needs.metadata.outputs.registry_prefix }}/erneste-base:${{ needs.metadata.outputs.sha_tag }}
+            ${{ needs.metadata.outputs.registry_prefix }}/erneste-base:latest
+          cache-from: type=gha,scope=sandbox-base
+          cache-to: type=gha,mode=max,scope=sandbox-base
+
+  sandbox-harnesses:
+    needs: [metadata, sandbox-base]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        harness:
+          - claude
+          - codex
+          - opencode
+          - antigravity
+          - pi
+          - fx
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push erneste-${{ matrix.harness }} sandbox image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./packages/sandbox/docker
+          file: ./packages/sandbox/docker/Dockerfile.${{ matrix.harness }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            BASE_IMAGE=${{ needs.metadata.outputs.registry_prefix }}/erneste-base:${{ needs.metadata.outputs.sha_tag }}
+          tags: |
+            ${{ needs.metadata.outputs.registry_prefix }}/erneste-${{ matrix.harness }}:v${{ needs.metadata.outputs.version }}
+            ${{ needs.metadata.outputs.registry_prefix }}/erneste-${{ matrix.harness }}:${{ needs.metadata.outputs.version }}
+            ${{ needs.metadata.outputs.registry_prefix }}/erneste-${{ matrix.harness }}:${{ needs.metadata.outputs.sha_tag }}
+            ${{ needs.metadata.outputs.registry_prefix }}/erneste-${{ matrix.harness }}:latest
+          cache-from: type=gha,scope=sandbox-${{ matrix.harness }}
+          cache-to: type=gha,mode=max,scope=sandbox-${{ matrix.harness }}

@@ -1,4 +1,5 @@
-FROM erneste-base:latest
+ARG BASE_IMAGE=erneste-base:latest
+FROM ${BASE_IMAGE}
 RUN npm install -g @mariozechner/pi-coding-agent pi-durable pi-acp
 ENV PI_DURABLE_DB=/home/agent/.pi/durable.sqlite
 ENV PI_NO_BUILTIN_TOOLS=1

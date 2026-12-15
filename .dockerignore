@@ -15,5 +15,14 @@ apps/server/data
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+auth.json
+.codex
+.claude
+.opencode
+.pi
+.config
+apps/mobile
 .DS_Store
 *.log
