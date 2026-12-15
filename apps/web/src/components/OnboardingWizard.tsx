@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import { ernesteApi } from '../lib/api';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -6,42 +7,67 @@ import { Textarea } from './ui/textarea';
 import { HatIcon } from './HatIcon';
 import type { HarnessType } from '../../../../packages/acp-bridge/src/types';
 
+const setupSteps = ['Account', 'Password', 'Harness', 'Tools'] as const;
+type Step = 1 | 2 | 3 | 4;
+
 export function OnboardingWizard({
   hasOwner,
   signedIn,
   onComplete,
+  initialStep,
+  onClose,
 }: {
   hasOwner: boolean;
   signedIn: boolean;
   onComplete: () => void;
+  initialStep?: Step;
+  onClose?: () => void;
 }) {
-  const [step, setStep] = useState<1 | 2 | 3>(signedIn ? 2 : 1);
+  const [step, setStep] = useState<Step>(initialStep ?? (signedIn ? 3 : 1));
+  const signIn = hasOwner && !onClose;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  // Step 1: Owner Account
+  // Owner account
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [repeatPassword, setRepeatPassword] = useState('');
 
-  // Step 2: Harness & fx provider
+  // Harness & fx provider
   const [harness, setHarness] = useState<HarnessType>('antigravity');
   const [apiKey, setApiKey] = useState('');
   const [fxProviderName, setFxProviderName] = useState('LM Studio (Local)');
   const [fxBaseUrl, setFxBaseUrl] = useState('http://brique-de-gaming:1234/v1');
   const [loginStatus, setLoginStatus] = useState('');
 
-  // Step 3: Search & Migration
+  // Search & Migration
   const [registrySource, setRegistrySource] = useState('');
   const [openWebUiJson, setOpenWebUiJson] = useState('');
   const [replaceDefaults, setReplaceDefaults] = useState(true);
-  const [step3Notice, setStep3Notice] = useState('');
+  const [importNotice, setImportNotice] = useState('');
 
-  async function submitStep1() {
+  useEffect(() => {
+    if (!onClose) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') onClose?.();
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  async function submitAccount() {
     setError('');
-    if (!hasOwner && password !== repeatPassword) {
+    if (step === 1 && !signIn) {
+      setStep(2);
+      return;
+    }
+    if (!signIn && password !== repeatPassword) {
       setError('Passwords do not match.');
+      return;
+    }
+    if (onClose) {
+      setStep(3);
       return;
     }
     setBusy(true);
@@ -52,14 +78,14 @@ export function OnboardingWizard({
           email: email.trim(),
           password,
         });
-        setStep(2);
+        setStep(3);
       } else {
         await ernesteApi.auth.signIn({ email: email.trim(), password });
         const status = await ernesteApi.onboarding.status();
         if (status.completed) {
           onComplete();
         } else {
-          setStep(2);
+          setStep(3);
         }
       }
     } catch (err) {
@@ -79,12 +105,12 @@ export function OnboardingWizard({
       };
       if (!hasOwner) {
         await ernesteApi.auth.signUp({ ...credentials, name: 'Default User' });
-        setStep(2);
+        setStep(3);
       } else {
         await ernesteApi.auth.signIn(credentials);
         const status = await ernesteApi.onboarding.status();
         if (status.completed) onComplete();
-        else setStep(2);
+        else setStep(3);
       }
     } catch (err) {
       setError(String(err));
@@ -138,7 +164,7 @@ export function OnboardingWizard({
           models,
           replaceDefaults,
         );
-        setStep3Notice(
+        setImportNotice(
           `Imported ${res.imported.length} agents (skipped ${res.skipped.length}).`,
         );
       }
@@ -153,282 +179,338 @@ export function OnboardingWizard({
 
   return (
     <main className="onboarding-page">
-      <section className="onboarding-card">
-        <div className="onboarding-header">
+      <svg className="onboarding-waves" aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none">
+        {Array.from({ length: 28 }, (_, i) => (
+          <path
+            key={i}
+            d={`M -50 ${220 + i * 18} C 270 ${40 + i * 22}, 170 ${780 + i * 7}, 720 680 S 1150 ${100 + i * 22}, 1490 ${260 + i * 12}`}
+          />
+        ))}
+      </svg>
+      <section className="onboarding-content">
+        <header className="onboarding-header">
           <div className="onboarding-logo">
-            <HatIcon color="#c85a32" glyph="mustache" size={34} />
-            <span className="font-serif text-2xl font-bold">Erneste</span>
+            <HatIcon color="#e1784a" glyph="mustache" size={34} />
+            <span>Erneste</span>
           </div>
-          {step > 1 && (
-            <div className="onboarding-progress" aria-label={`Setup step ${step} of 3`}>
-              {[1, 2, 3].map((n) => (
-                <span
-                  key={n}
-                className="onboarding-progress-step"
-                  style={{
-                    background:
-                      n < step ? '#2e9e6b' : n === step ? '#c85a32' : '#302e2b',
+          <div className="onboarding-progress" aria-label={`Setup step ${signIn && step > 1 ? step - 1 : step} of ${signIn ? 3 : 4}`}>
+            {setupSteps.map((label, index) => {
+              const n = (index + 1) as Step;
+              if (signIn && n === 2) return null;
+              const current = step === n ? 'step' : undefined;
+              return onClose ? (
+                <button
+                  key={label}
+                  type="button"
+                  disabled={busy}
+                  aria-current={current}
+                  onClick={() => {
+                    setError('');
+                    setStep(n);
                   }}
+                >
+                  {label}
+                </button>
+              ) : (
+                <span key={label} aria-current={current}>{label}</span>
+              );
+            })}
+          </div>
+          {onClose && (
+            <button type="button" onClick={onClose} aria-label="Close onboarding">
+              <X size={18} />
+            </button>
+          )}
+        </header>
+        <div key={step} className="onboarding-stage">
+          {error && (
+            <div role="alert" className="onboarding-error">
+              {error}
+            </div>
+          )}
+
+          {(step === 1 || step === 2) && (
+            <form
+              className="onboarding-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitAccount();
+              }}
+            >
+              <div>
+                <h1 className="onboarding-title">
+                  {signIn ? 'Sign in to Erneste' : step === 1 ? 'Create account' : 'Choose password'}
+                </h1>
+                <p className="onboarding-description">
+                  {signIn
+                    ? 'Sign in with your owner account to continue.'
+                    : onClose
+                      ? 'Preview only. Your account will stay unchanged.'
+                      : step === 1
+                        ? 'Welcome to Erneste. Start with your name and email.'
+                        : `Set a password for ${email}.`}
+                </p>
+              </div>
+              {step === 1 && !signIn && (
+                <label className="onboarding-field">
+                  Name
+                  <Input
+                    autoComplete="name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Your name"
+                    className="onboarding-input"
+                    required={!onClose}
+                  />
+                </label>
+              )}
+              {step === 1 && (
+                <label className="onboarding-field">
+                  Email
+                  <Input
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@home.lab"
+                    className="onboarding-input"
+                    required={!onClose}
+                  />
+                </label>
+              )}
+              {(signIn || step === 2) && (
+                <label className="onboarding-field">
+                  Password
+                  <Input
+                    type="password"
+                    autoComplete={signIn ? 'current-password' : 'new-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="onboarding-input"
+                    required={!onClose}
+                  />
+                </label>
+              )}
+              {step === 2 && (
+                <label className="onboarding-field">
+                  Confirm password
+                  <Input
+                    type="password"
+                    autoComplete="new-password"
+                    value={repeatPassword}
+                    onChange={(e) => setRepeatPassword(e.target.value)}
+                    className="onboarding-input"
+                    required={!onClose}
+                  />
+                </label>
+              )}
+              <Button type="submit" className="onboarding-submit" disabled={busy}>
+                {busy ? 'Working…' : signIn ? 'Sign in →' : step === 1 || onClose ? 'Continue →' : 'Create account →'}
+              </Button>
+              {step === 2 && (
+                <button type="button" disabled={busy} onClick={() => {
+                  setError('');
+                  setStep(1);
+                }}>
+                  ← Back
+                </button>
+              )}
+              {import.meta.env?.DEV && step === 1 && !onClose && (
+                <div className="onboarding-dev-login">
+                  <div className="onboarding-dev-divider">
+                    <span />
+                    local development
+                    <span />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="onboarding-submit"
+                    disabled={busy}
+                    onClick={() => void submitTestLogin()}
+                  >
+                    {busy ? 'Working…' : 'Continue as Default User'}
+                  </Button>
+                </div>
+              )}
+            </form>
+          )}
+
+          {step === 3 && (
+            <div className="onboarding-form">
+              <div>
+                <h1 className="onboarding-title">
+                  Connect First Harness
+                </h1>
+                <p className="onboarding-description">
+                  Choose a Harness to sign in, or select fx for a custom OpenAI-compatible API.
+                </p>
+              </div>
+              <div className="onboarding-harnesses">
+                {(
+                  [
+                    { id: 'antigravity', label: 'agy', subtitle: 'Antigravity' },
+                    { id: 'opencode', label: 'opencode', subtitle: 'OpenCode' },
+                    { id: 'codex', label: 'codex', subtitle: 'OpenAI Codex' },
+                    { id: 'claude', label: 'claude', subtitle: 'Claude Code' },
+                    { id: 'pi', label: 'pi', subtitle: 'Pi' },
+                    { id: 'fx', label: 'fx', subtitle: 'Custom API' },
+                  ] as const satisfies ReadonlyArray<{
+                    id: HarnessType;
+                    label: string;
+                    subtitle: string;
+                  }>
+                ).map(({ id, label, subtitle }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    disabled={busy}
+                    aria-pressed={harness === id}
+                    onClick={() => {
+                      if (harness === id) return;
+                      setHarness(id);
+                      setApiKey('');
+                      setLoginStatus('');
+                      setError('');
+                    }}
+                  >
+                    <strong>{label}</strong>
+                    <span>{subtitle}</span>
+                  </button>
+                ))}
+              </div>
+
+              {harness === 'fx' && (
+                <div className="space-y-2.5 onboarding-stage">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-[#c85a32]">
+                    fx Provider + Login
+                  </div>
+                  <Input
+                    aria-label="fx provider name"
+                    placeholder="Provider name (e.g. LM Studio)"
+                    value={fxProviderName}
+                    onChange={(e) => setFxProviderName(e.target.value)}
+                  />
+                  <Input
+                    aria-label="fx provider base URL"
+                    placeholder="Base URL (e.g. http://brique-de-gaming:1234/v1)"
+                    value={fxBaseUrl}
+                    onChange={(e) => setFxBaseUrl(e.target.value)}
+                  />
+                </div>
+              )}
+
+              <Input
+                type="password"
+                aria-label="API Key (optional)"
+                placeholder="API key (optional for no-browser / local login)"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+              />
+
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full"
+                disabled={busy}
+                onClick={() => void runHarnessLogin()}
+              >
+                {harness === 'fx'
+                  ? 'Add fx Provider & Run Login'
+                  : `Run ${harness} Login`}
+              </Button>
+
+              {loginStatus && (
+                <p className="text-xs text-emerald-400">
+                  {loginStatus}
+                </p>
+              )}
+
+              <div className="flex items-center justify-between pt-2">
+                <button
+                  type="button"
+                  className="text-xs text-[#bcb5ac] hover:text-[#faf8f5]"
+                  disabled={busy} onClick={() => { setError(''); setStep(4); }}
+                >
+                  Skip for now
+                </button>
+                <Button type="button" disabled={busy} onClick={() => { setError(''); setStep(4); }}>
+                  Continue →
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {step === 4 && (
+            <div className="onboarding-form">
+              <div>
+                <h1 className="onboarding-title">
+                  Tools &amp; Migration
+                </h1>
+                <p className="onboarding-description">
+                  Optionally sync a Subpolar plugin registry or import your Open
+                  WebUI agents.
+                </p>
+              </div>
+
+              <label className="onboarding-field">
+                Subpolar Plugin Registry (optional)
+                <Input
+                  placeholder="Local path or https://.../catalog.json"
+                  value={registrySource}
+                  onChange={(e) => setRegistrySource(e.target.value)}
                 />
-              ))}
+              </label>
+
+              <label className="onboarding-field">
+                Import Open WebUI Agents JSON (optional)
+                <Textarea
+                  rows={4}
+                  placeholder="Paste Open WebUI models export JSON..."
+                  value={openWebUiJson}
+                  onChange={(e) => setOpenWebUiJson(e.target.value)}
+                />
+              </label>
+
+              <label className="flex items-center gap-2 text-xs text-[#a8a29e]">
+                <input
+                  type="checkbox"
+                  checked={replaceDefaults}
+                  onChange={(e) => setReplaceDefaults(e.target.checked)}
+                />
+                Replace default seeded agents on import
+              </label>
+
+              {importNotice && (
+                <p className="text-xs text-emerald-400">{importNotice}</p>
+              )}
+
+              <div className="flex items-center justify-between pt-2">
+                <button
+                  type="button"
+                  className="text-xs text-[#bcb5ac] hover:text-[#faf8f5]"
+                  disabled={busy}
+                  onClick={() => {
+                    if (onClose) {
+                      onClose();
+                      return;
+                    }
+                    void ernesteApi.onboarding.complete().then(onComplete);
+                  }}
+                >
+                  Skip for now
+                </button>
+                <Button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void finishOnboarding()}
+                >
+                  {busy ? 'Finishing…' : 'Finish & Open Erneste'}
+                </Button>
+              </div>
             </div>
           )}
         </div>
-
-        {error && (
-          <div className="onboarding-error">
-            {error}
-          </div>
-        )}
-
-        {step === 1 && (
-          <form
-            className="onboarding-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submitStep1();
-            }}
-          >
-            <div>
-              <h1 className="onboarding-title">
-                {hasOwner ? 'Sign in to Erneste' : 'Welcome to Erneste'}
-              </h1>
-              <p className="onboarding-description">
-                {hasOwner
-                  ? 'Sign in with your owner account to continue.'
-                  : 'Create your single-operator owner account to secure your harnesses and MCP Gateway.'}
-              </p>
-            </div>
-            {!hasOwner && (
-              <label className="onboarding-field">
-                Name
-                <Input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Andrew"
-                  className="onboarding-input"
-                  required
-                />
-              </label>
-            )}
-            <label className="onboarding-field">
-              Email
-              <Input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@home.lab"
-                  className="onboarding-input"
-                required
-              />
-            </label>
-            <label className="onboarding-field">
-              Password
-              <Input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                  className="onboarding-input"
-                required
-              />
-            </label>
-            {!hasOwner && (
-              <label className="onboarding-field">
-                Repeat password
-                <Input
-                  type="password"
-                  value={repeatPassword}
-                  onChange={(e) => setRepeatPassword(e.target.value)}
-                  className="onboarding-input"
-                  required
-                />
-              </label>
-            )}
-            <Button type="submit" className="onboarding-submit" disabled={busy}>
-              {busy
-                ? 'Working…'
-                : hasOwner
-                  ? 'Sign In →'
-                  : 'Create Owner Account →'}
-            </Button>
-            {import.meta.env.DEV && (
-              <div className="onboarding-dev-login">
-                <div className="onboarding-dev-divider">
-                  <span />
-                  local development
-                  <span />
-                </div>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="onboarding-submit"
-                  disabled={busy}
-                  onClick={() => void submitTestLogin()}
-                >
-                  {busy ? 'Working…' : 'Continue as Default User'}
-                </Button>
-              </div>
-            )}
-          </form>
-        )}
-
-        {step === 2 && (
-          <div className="space-y-4">
-            <div>
-              <h1 className="font-serif text-2xl font-bold">
-                Connect First Harness
-              </h1>
-              <p className="mt-1 text-sm text-[#a8a29e]">
-                Authenticate a sandboxed harness natively (ToS-compliant). Select{' '}
-                <code>fx</code> to add a custom OpenAI-compatible provider &amp;
-                login.
-              </p>
-            </div>
-            <div className="grid grid-cols-4 gap-2">
-              {(['antigravity', 'opencode', 'codex', 'fx'] as HarnessType[]).map(
-                (h) => (
-                  <button
-                    key={h}
-                    type="button"
-                    onClick={() => setHarness(h)}
-                    className="rounded-lg border px-2 py-2 text-xs font-medium transition-colors"
-                    style={{
-                      borderColor: harness === h ? '#c85a32' : '#302e2b',
-                      background: harness === h ? '#2b231f' : '#171615',
-                    }}
-                  >
-                    {h === 'antigravity' ? 'agy' : h}
-                  </button>
-                ),
-              )}
-            </div>
-
-            {harness === 'fx' && (
-              <div className="space-y-2.5 rounded-xl border border-[#35322e] bg-[#171615] p-3.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-[#c85a32]">
-                  fx Provider + Login
-                </div>
-                <Input
-                  aria-label="fx provider name"
-                  placeholder="Provider name (e.g. LM Studio)"
-                  value={fxProviderName}
-                  onChange={(e) => setFxProviderName(e.target.value)}
-                />
-                <Input
-                  aria-label="fx provider base URL"
-                  placeholder="Base URL (e.g. http://brique-de-gaming:1234/v1)"
-                  value={fxBaseUrl}
-                  onChange={(e) => setFxBaseUrl(e.target.value)}
-                />
-              </div>
-            )}
-
-            <Input
-              type="password"
-              aria-label="API Key (optional)"
-              placeholder="API key (optional for no-browser / local login)"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-            />
-
-            <Button
-              type="button"
-              variant="secondary"
-              className="w-full"
-              disabled={busy}
-              onClick={() => void runHarnessLogin()}
-            >
-              {harness === 'fx'
-                ? 'Add fx Provider & Run Login'
-                : `Run ${harness} Login`}
-            </Button>
-
-            {loginStatus && (
-              <p className="rounded-lg bg-[#171615] p-2.5 text-xs text-emerald-400">
-                {loginStatus}
-              </p>
-            )}
-
-            <div className="flex items-center justify-between pt-2">
-              <button
-                type="button"
-                className="text-xs text-[#78716c] hover:text-[#faf8f5]"
-                onClick={() => setStep(3)}
-              >
-                Skip for now
-              </button>
-              <Button type="button" onClick={() => setStep(3)}>
-                Continue →
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {step === 3 && (
-          <div className="space-y-4">
-            <div>
-              <h1 className="font-serif text-2xl font-bold">
-                Tools &amp; Migration
-              </h1>
-              <p className="mt-1 text-sm text-[#a8a29e]">
-                Optionally sync a Subpolar plugin registry or import your Open
-                WebUI agents.
-              </p>
-            </div>
-
-            <label className="block space-y-1 text-xs text-[#a8a29e]">
-              Subpolar Plugin Registry (optional)
-              <Input
-                placeholder="Local path or https://.../catalog.json"
-                value={registrySource}
-                onChange={(e) => setRegistrySource(e.target.value)}
-              />
-            </label>
-
-            <label className="block space-y-1 text-xs text-[#a8a29e]">
-              Import Open WebUI Agents JSON (optional)
-              <Textarea
-                rows={4}
-                placeholder="Paste Open WebUI models export JSON..."
-                value={openWebUiJson}
-                onChange={(e) => setOpenWebUiJson(e.target.value)}
-              />
-            </label>
-
-            <label className="flex items-center gap-2 text-xs text-[#a8a29e]">
-              <input
-                type="checkbox"
-                checked={replaceDefaults}
-                onChange={(e) => setReplaceDefaults(e.target.checked)}
-              />
-              Replace default seeded agents on import
-            </label>
-
-            {step3Notice && (
-              <p className="text-xs text-emerald-400">{step3Notice}</p>
-            )}
-
-            <div className="flex items-center justify-between pt-2">
-              <button
-                type="button"
-                className="text-xs text-[#78716c] hover:text-[#faf8f5]"
-                disabled={busy}
-                onClick={() =>
-                  void ernesteApi.onboarding.complete().then(onComplete)
-                }
-              >
-                Skip for now
-              </button>
-              <Button
-                type="button"
-                disabled={busy}
-                onClick={() => void finishOnboarding()}
-              >
-                {busy ? 'Finishing…' : 'Finish & Open Erneste'}
-              </Button>
-            </div>
-          </div>
-        )}
       </section>
     </main>
   );

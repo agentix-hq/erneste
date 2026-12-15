@@ -144,6 +144,7 @@ export default function App() {
     Record<string, string>
   >({});
   const [modal, setModal] = useState<Modal>(null);
+  const [reopenOnboarding, setReopenOnboarding] = useState(false);
   const [notice, setNotice] = useState('');
   const [offline, setOffline] = useState(false);
   const [onboarding, setOnboarding] = useState<{
@@ -335,6 +336,11 @@ export default function App() {
       .catch(() => {});
     const media = window.matchMedia('(prefers-color-scheme: light)');
     media.addEventListener('change', applyAppearance);
+    return () => media.removeEventListener('change', applyAppearance);
+  }, []);
+
+  useEffect(() => {
+    if (reopenOnboarding || !onboarding.completed || !onboarding.signedIn) return;
     function openSearch(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
@@ -342,8 +348,8 @@ export default function App() {
       }
     }
     window.addEventListener('keydown', openSearch);
-    return () => { window.removeEventListener('keydown', openSearch); media.removeEventListener('change', applyAppearance); };
-  }, []);
+    return () => window.removeEventListener('keydown', openSearch);
+  }, [reopenOnboarding, onboarding.completed, onboarding.signedIn]);
 
   function selectSession(id: string) {
     request.current?.abort();
@@ -741,13 +747,16 @@ export default function App() {
 
   if (
     onboarding.checked &&
-    (!onboarding.hasOwner || !onboarding.signedIn || !onboarding.completed)
+    (reopenOnboarding || !onboarding.hasOwner || !onboarding.signedIn || !onboarding.completed)
   ) {
     return (
       <OnboardingWizard
         hasOwner={onboarding.hasOwner}
         signedIn={onboarding.signedIn}
+        initialStep={reopenOnboarding ? 1 : undefined}
+        onClose={reopenOnboarding ? () => setReopenOnboarding(false) : undefined}
         onComplete={() => {
+          setReopenOnboarding(false);
           setOnboarding({
             checked: true,
             hasOwner: true,
@@ -1165,6 +1174,7 @@ export default function App() {
           onClose={closeModal}
           onRefresh={() => void refresh()}
           onError={setNotice}
+          onReopenOnboarding={() => setReopenOnboarding(true)}
         />
       )}
       {(modal === 'agent' || modal === 'edit-agent') && (

@@ -87,12 +87,14 @@ export function SettingsModal({
   onClose,
   onRefresh,
   onError,
+  onReopenOnboarding,
 }: {
   agents: Agent[];
   sandboxes: Sandbox[];
   onClose: () => void;
   onRefresh: () => void;
   onError: (s: string) => void;
+  onReopenOnboarding?: () => void;
 }) {
   const [defaultAgentId, setDefaultAgentId] = useState(
     () => localStorage.getItem('erneste:default-agent') || '',
@@ -3091,6 +3093,28 @@ export function SettingsModal({
                 )}
               </TabsContent>
               <TabsContent value="Developer" className="space-y-4">
+                <section className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="m-0 text-sm font-semibold text-[var(--text)]">
+                        First-Visit Onboarding
+                      </h3>
+                      <p className="mt-1 text-xs text-[var(--muted-foreground)]">
+                        Walk through the first-visit setup again.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => {
+                        onClose();
+                        onReopenOnboarding?.();
+                      }}
+                    >
+                      Reopen First Onboarding Modal
+                    </Button>
+                  </div>
+                </section>
                 <TestPipelinesSettings />
               </TabsContent>
               <TabsContent value="More">
