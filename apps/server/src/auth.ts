@@ -14,8 +14,17 @@ export function createAuth(db: ErnesteDb) {
     },
     user: { deleteUser: { enabled: true } },
     trustedOrigins: [
-      process.env.ERNESTE_WEB_ORIGIN ?? 'http://localhost:5173',
-      'http://127.0.0.1:5173',
+      ...new Set([
+        ...(process.env.ERNESTE_WEB_ORIGIN ?? '')
+          .split(',')
+          .map((origin) => origin.trim())
+          .filter(Boolean),
+        'http://localhost:5173',
+        'http://127.0.0.1:5173',
+        'http://localhost:5174',
+        'http://127.0.0.1:5174',
+        'http://192.168.179.39:5174',
+      ]),
     ],
     secret: process.env.BETTER_AUTH_SECRET ?? 'erneste-dev-secret-change-in-production-32chars',
     baseURL: process.env.ERNESTE_BASE_URL ?? 'http://localhost:3001',

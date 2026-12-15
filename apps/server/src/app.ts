@@ -3250,9 +3250,18 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const agentId = String(body.agentId ?? 'default');
       const identityDir = runtime.getAgentWorkspaceDir(agentId);
       mkdirSync(identityDir, { recursive: true });
-      const name = await runtime.dockerManager.startInstance(conn.kind, agentId, identityDir, conn.id);
-      addHarness(conn.id);
-      broadcast('sandbox:status', { harness: conn.id, status: 'running' }); return c.json({ sandbox: { harness: conn.id, status: 'running' as const, name } });
+      try {
+        const name = await runtime.dockerManager.startInstance(conn.kind, agentId, identityDir, conn.id);
+        addHarness(conn.id);
+        broadcast('sandbox:status', { harness: conn.id, status: 'running' }); return c.json({ sandbox: { harness: conn.id, status: 'running' as const, name } });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        if (/Unable to find image/i.test(message)) {
+          const image = `erneste-${conn.kind}:latest`;
+          return c.json({ error: `Sandbox image '${image}' is not built locally. Build erneste-base and ${image} from packages/sandbox/docker/.` }, 400);
+        }
+        return c.json({ error: message }, 500);
+      }
     })
     .post('/api/sandboxes/:harness/stop', async (c) => {
       const conn = resolveConnection(c.req.param('harness')); if (!conn) return c.json({ error: 'Unknown harness' }, 400);
