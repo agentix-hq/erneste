@@ -5,6 +5,8 @@ import { SessionFiltersBarShowcase } from './components/SessionFiltersBarShowcas
 import { NotificationsViewShowcase } from './components/NotificationsViewShowcase';
 import { TaskCardShowcase } from './components/TaskCardShowcase';
 import { VoiceComposerStripShowcase } from './components/VoiceComposerStripShowcase';
+import { HarnessCardShowcase } from './components/HarnessCardShowcase';
+import { ModelContextTierProposalPage } from './proposals/model-context-tier/page';
 
 export interface MetadesignComponentEntry {
   slug: string;
@@ -66,6 +68,23 @@ export const componentShowcases: MetadesignComponentEntry[] = [
     sourcePath: 'src/components/VoiceComposerStrip.tsx',
     component: VoiceComposerStripShowcase,
   },
+  {
+    slug: 'harness-detail-card',
+    title: 'HarnessDetailCard',
+    description: 'Settings → Harnesses detail panel with sandbox controls and draggable Models list.',
+    sourcePath: 'src/components/SettingsModal.tsx',
+    component: HarnessCardShowcase,
+  },
 ];
 
-export const activeProposals: MetadesignProposalEntry[] = [];
+export const activeProposals: MetadesignProposalEntry[] = [
+  {
+    slug: 'model-context-tier',
+    title: 'Model & Harness Context Tier',
+    description:
+      'Per-harness default and per-model preferred Context Tier in Settings → Harnesses → Models, removing Context Tier from Agent Profiles.',
+    targetComponent: 'SettingsModal · AgentProfileModal',
+    variantCount: 2,
+    component: ModelContextTierProposalPage,
+  },
+];

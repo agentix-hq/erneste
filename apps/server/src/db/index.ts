@@ -593,6 +593,22 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   if (!harnessConnCols.some((c) => c.name === 'last_auth_json')) {
     sqlite.exec('ALTER TABLE harness_connections ADD COLUMN last_auth_json TEXT');
   }
+  if (!harnessConnCols.some((c) => c.name === 'default_context_tier')) {
+    sqlite.exec("ALTER TABLE harness_connections ADD COLUMN default_context_tier TEXT NOT NULL DEFAULT 'standard'");
+  }
+  const chatSessionCols = sqlite.query('PRAGMA table_info(chat_sessions)').all() as Array<{ name: string }>;
+  if (!chatSessionCols.some((c) => c.name === 'context_tier_override')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN context_tier_override TEXT');
+  }
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS harness_model_preferences (
+      connection_id TEXT NOT NULL,
+      model_id TEXT NOT NULL,
+      context_tier TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (connection_id, model_id)
+    );
+  `);
   const existingConnCount = (sqlite.query('SELECT COUNT(*) as c FROM harness_connections').get() as { c: number }).c;
   if (existingConnCount === 0) {
     const addedRow = sqlite.query("SELECT value FROM app_settings WHERE key = 'added_harnesses'").get() as { value?: string } | null;
