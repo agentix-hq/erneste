@@ -1,4 +1,5 @@
-FROM erneste-base:latest
+ARG BASE_IMAGE=erneste-base:latest
+FROM ${BASE_IMAGE}
 ARG AGY_INSTALL_URL="https://antigravity.google/install.sh"
 ENV HOME=/home/agent \
     XDG_CONFIG_HOME=/home/agent/.config \
