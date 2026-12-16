@@ -1928,8 +1928,8 @@ export function SettingsModal({
                                 }
                                 className={`!m-0 !border-0 rounded px-2.5 py-1 text-[11px] capitalize transition-colors ${
                                   active
-                                    ? 'bg-[#d9622b] font-medium text-white'
-                                    : 'bg-transparent text-[var(--muted-foreground)] hover:text-[var(--text)]'
+                                    ? '!bg-[#d9622b] font-medium !text-white'
+                                    : '!bg-transparent !text-[var(--muted-foreground)] hover:!text-[var(--text)]'
                                 }`}
                               >
                                 {tier}
@@ -2108,8 +2108,8 @@ export function SettingsModal({
                                   onClick={() => setModelTierDraft(opt.value)}
                                   className={`!m-0 flex w-full items-start gap-2.5 rounded-md border px-3 py-2.5 text-left transition-colors ${
                                     modelTierDraft === opt.value
-                                      ? 'border-[#d9622b] bg-[#d9622b]/10'
-                                      : 'border-[var(--border)] bg-[var(--bg)] hover:border-[var(--muted-foreground)]'
+                                      ? '!border-[#d9622b] !bg-[#d9622b]/10'
+                                      : '!border-[var(--border)] !bg-[var(--bg)] hover:!border-[var(--muted-foreground)]'
                                   }`}
                                 >
                                   <span

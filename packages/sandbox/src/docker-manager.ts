@@ -37,6 +37,7 @@ export interface BuildDockerRunArgsParams {
   proxyUrl: string;
   addHostGateway?: boolean;
   connectionId: string;
+  authDir?: string;
   agentId: string;
   identityDir: string;
   mcpUrl: string;
@@ -51,6 +52,7 @@ export function buildDockerRunArgs(params: BuildDockerRunArgsParams): string[] {
     proxyUrl,
     addHostGateway = true,
     connectionId,
+    authDir,
     agentId,
     identityDir,
     mcpUrl,
@@ -69,7 +71,7 @@ export function buildDockerRunArgs(params: BuildDockerRunArgsParams): string[] {
     netName,
     ...(addHostGateway ? [`--add-host=${proxyHost}:host-gateway`] : []),
     "-v",
-    `erneste-auth-${connectionId}:/home/agent`,
+    `${authDir ?? `erneste-auth-${connectionId}`}:/home/agent`,
     "-v",
     `${identityDir}:/agents/${agentId}:ro`,
     "-w",
@@ -104,6 +106,7 @@ export class DockerHarnessManager {
       addHostGateway?: boolean;
       internalNetwork?: boolean;
       mcpUrl: string;
+      authRootDir?: string;
       images: Record<Harness, string>;
       idleTimeoutMs?: number;
     },
@@ -200,6 +203,7 @@ export class DockerHarnessManager {
       proxyUrl: proxyUrl.toString(),
       addHostGateway: this.options.addHostGateway ?? true,
       connectionId,
+      authDir: this.options.authRootDir ? join(this.options.authRootDir, connectionId) : undefined,
       agentId,
       identityDir: workspace,
       mcpUrl: this.options.mcpUrl,
