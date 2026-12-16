@@ -57,22 +57,56 @@ describe('buildAvailableToolsBlock', () => {
         name: 'obsidian.append_note',
         description: 'Append markdown to a note',
         inputSchema: { type: 'object', properties: { path: { type: 'string' } } },
+        source: 'default' as const,
+      },
+    ],
+    home_assistant: [
+      {
+        name: 'ha_call_service',
+        description: 'Call a Home Assistant service',
+        inputSchema: { type: 'object', properties: { domain: { type: 'string' } } },
+        source: 'mcp' as const,
       },
     ],
   };
 
-  test('compact sends tool names only without schemas', () => {
+  test('compact sends tool names only without schemas for all tools', () => {
     const block = buildAvailableToolsBlock({ tier: 'compact', byProvider });
     expect(block).toContain('obsidian.append_note');
+    expect(block).toContain('ha_call_service');
     expect(block).not.toContain('Append markdown to a note');
+    expect(block).not.toContain('Call a Home Assistant service');
     expect(block).not.toContain('inputSchema');
   });
 
-  test('standard and full include tool definitions', () => {
-    const std = buildAvailableToolsBlock({ tier: 'standard', byProvider });
-    expect(std).toContain('obsidian.append_note');
-    expect(std).toContain('Append markdown to a note');
-    expect(std).toContain('inputSchema');
+  test('standard and full include schemas for default tools but names only for MCP tools', () => {
+    for (const tier of ['standard', 'full'] as const) {
+      const block = buildAvailableToolsBlock({ tier, byProvider });
+      expect(block).toContain('obsidian.append_note');
+      expect(block).toContain('Append markdown to a note');
+      expect(block).toContain('inputSchema');
+      expect(block).toContain('ha_call_service');
+      expect(block).not.toContain('Call a Home Assistant service');
+      expect(block).not.toContain('"domain"');
+    }
+  });
+
+  test('tools without an explicit source default to names only', () => {
+    const block = buildAvailableToolsBlock({
+      tier: 'standard',
+      byProvider: {
+        unknown_mcp: [
+          {
+            name: 'remote_tool',
+            description: 'Remote tool description',
+            inputSchema: { type: 'object', properties: { secret: { type: 'string' } } },
+          },
+        ],
+      },
+    });
+    expect(block).toContain('remote_tool');
+    expect(block).not.toContain('Remote tool description');
+    expect(block).not.toContain('inputSchema');
   });
 });
 

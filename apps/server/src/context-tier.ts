@@ -41,6 +41,11 @@ export interface AdvertisedToolDef {
   name: string;
   description?: string;
   inputSchema?: unknown;
+  /**
+   * 'default' = built-in/host tools (schemas included on standard/full tiers).
+   * 'mcp' (or omitted) = external/MCP tools (names only by default; inspect via search_tools).
+   */
+  source?: 'default' | 'mcp';
 }
 
 export function buildAvailableToolsBlock(params: {
@@ -58,13 +63,18 @@ export function buildAvailableToolsBlock(params: {
     return `Available tools (via Erneste MCP — use \`search_tools\` with a specific tool name to inspect its schema, then \`execute\` to run it):\n\`\`\`json\n${JSON.stringify(namesOnly)}\n\`\`\``;
   }
 
-  const withDefinitions: Record<string, AdvertisedToolDef[]> = {};
+  const advertised: Record<string, Array<string | Omit<AdvertisedToolDef, 'source'>>> = {};
   for (const provider of providers) {
-    withDefinitions[provider] = params.byProvider[provider].map((t) => ({
-      name: t.name,
-      ...(t.description ? { description: t.description } : {}),
-      ...(t.inputSchema !== undefined ? { inputSchema: t.inputSchema } : {}),
-    }));
+    advertised[provider] = params.byProvider[provider].map((t) => {
+      if (t.source === 'default') {
+        return {
+          name: t.name,
+          ...(t.description ? { description: t.description } : {}),
+          ...(t.inputSchema !== undefined ? { inputSchema: t.inputSchema } : {}),
+        };
+      }
+      return t.name;
+    });
   }
-  return `Available tools (via Erneste MCP — call \`execute\` to run a tool, or \`search_tools\` to inspect schemas):\n\`\`\`json\n${JSON.stringify(withDefinitions, null, 2)}\n\`\`\``;
+  return `Available tools (via Erneste MCP — default tools include schemas; for MCP tools listed by name, use \`search_tools\` with a specific tool name to inspect its schema, then \`execute\` to run it):\n\`\`\`json\n${JSON.stringify(advertised, null, 2)}\n\`\`\``;
 }
