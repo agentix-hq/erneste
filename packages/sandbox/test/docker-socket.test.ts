@@ -110,6 +110,7 @@ describe("DockerSocketRunner over Unix socket", () => {
     );
 
     const networks = new Map<string, { Name: string; Internal: boolean }>();
+    const networkMembers = new Map<string, Set<string>>();
     const containers = new Map<
       string,
       { Id: string; Name: string; Status: string; CreateBody: any }
@@ -143,8 +144,35 @@ describe("DockerSocketRunner over Unix socket", () => {
           Name: jsonBody.Name,
           Internal: Boolean(jsonBody.Internal),
         });
+        networkMembers.set(jsonBody.Name, new Set());
         res.writeHead(201, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ Id: `net-${jsonBody.Name}` }));
+        return;
+      }
+
+      // POST /networks/:name/connect
+      if (
+        req.method === "POST" &&
+        url.pathname.startsWith("/networks/") &&
+        url.pathname.endsWith("/connect")
+      ) {
+        const netName = decodeURIComponent(
+          url.pathname.slice("/networks/".length, -"/connect".length),
+        );
+        const members = networkMembers.get(netName) ?? new Set<string>();
+        networkMembers.set(netName, members);
+        if (members.has(jsonBody.Container)) {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              message: `endpoint with name ${jsonBody.Container} already exists in network ${netName}`,
+            }),
+          );
+          return;
+        }
+        members.add(jsonBody.Container);
+        res.writeHead(200);
+        res.end();
         return;
       }
 
@@ -260,7 +288,10 @@ describe("DockerSocketRunner over Unix socket", () => {
     const manager = new DockerHarnessManager({
       runner,
       proxyUrl: "http://127.0.0.1:8080",
-      mcpUrl: "http://host.docker.internal:3001/api/mcp",
+      proxyHost: "erneste-self-id",
+      selfContainerId: "erneste-self-id",
+      addHostGateway: false,
+      mcpUrl: "http://erneste-self-id:3001/api/mcp",
       images: {
         opencode: "erneste-opencode",
         antigravity: "erneste-antigravity",
@@ -287,7 +318,11 @@ describe("DockerSocketRunner over Unix socket", () => {
     expect(created.HostConfig.NetworkMode).toBe("erneste-internal");
     expect(created.HostConfig.Binds).toContain("erneste-auth-antigravity:/home/agent");
     expect(created.HostConfig.Binds).toContain("/tmp/workspace:/agents/default:ro");
-    expect(created.HostConfig.ExtraHosts).toContain("host.docker.internal:host-gateway");
+    expect(created.HostConfig.ExtraHosts).toEqual([]);
+    expect(created.Env).toContain("HTTP_PROXY=http://erneste-self-id:8080");
+    expect(networkMembers.get("erneste-internal")?.has("erneste-self-id")).toBe(true);
+    // Calling ensureNetwork again is idempotent even when already connected
+    expect(await manager.ensureNetwork()).toBe("erneste-internal");
 
     const auth = new HarnessAuth(runner);
     const status = await auth.checkStatus("codex");

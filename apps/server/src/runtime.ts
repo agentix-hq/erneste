@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import {
@@ -45,6 +46,7 @@ import {
   AllowlistEgressProxy,
   DockerHarnessManager,
   HarnessAuth,
+  isRunningInContainer,
   WorkspaceManager,
   type CommandRunner,
   type Harness,
@@ -428,13 +430,31 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   }
   syncToolsFromDb();
 
-  const proxyUrl = process.env.ERNESTE_PROXY_URL ?? 'http://host.docker.internal:8080';
+  const inContainer = isRunningInContainer();
+  const defaultSandboxHost = inContainer ? os.hostname() : 'host.docker.internal';
+  const proxyUrl = process.env.ERNESTE_PROXY_URL ?? `http://${defaultSandboxHost}:8080`;
+  const resolvedProxyHost = (() => {
+    const u = new URL(proxyUrl);
+    if (
+      inContainer &&
+      (u.hostname === 'host.docker.internal' ||
+        u.hostname === '127.0.0.1' ||
+        u.hostname === 'localhost')
+    ) {
+      return defaultSandboxHost;
+    }
+    return u.hostname;
+  })();
   const serverPort = Number(process.env.PORT ?? 3001);
   const mcpUrl = process.env.ERNESTE_MCP_URL ?? `http://127.0.0.1:${serverPort}/api/mcp`;
   const sandboxMcpUrl = (() => {
     const u = new URL(mcpUrl);
-    if (u.hostname === '127.0.0.1' || u.hostname === 'localhost') {
-      u.hostname = 'host.docker.internal';
+    if (
+      u.hostname === '127.0.0.1' ||
+      u.hostname === 'localhost' ||
+      (inContainer && u.hostname === 'host.docker.internal')
+    ) {
+      u.hostname = defaultSandboxHost;
     }
     return u.toString();
   })();
@@ -448,6 +468,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     'api.anthropic.com',
     'generativelanguage.googleapis.com',
     'daily-cloudcode-pa.googleapis.com',
+    'daily-cloudcode-pa.sandbox.googleapis.com',
     'cloudcode-pa.googleapis.com',
     'aicode.googleapis.com',
     'www.googleapis.com',
@@ -459,7 +480,6 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     'models.opencode.ai',
     'api.opencode.ai',
     'models.dev',
-    'api.anthropic.com',
     'claude.ai',
     'console.anthropic.com',
     'auth.anthropic.com',
@@ -480,6 +500,8 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   const dockerManager = new DockerHarnessManager({
     runner: options.runner,
     proxyUrl,
+    proxyHost: resolvedProxyHost,
+    addHostGateway: !inContainer,
     mcpUrl: sandboxMcpUrl,
     internalNetwork:
       process.env.ERNESTE_DOCKER_INTERNAL_NETWORK !== undefined
