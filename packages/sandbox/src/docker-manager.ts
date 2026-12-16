@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import os from "node:os";
 import { join } from "node:path";
-import { createDockerCommandRunner } from "./docker-socket";
+import { createDockerCommandRunner, isRunningInContainer } from "./docker-socket";
 
 export type Harness = "opencode" | "antigravity" | "codex" | "fx" | "pi" | "claude";
 export interface CommandResult {
@@ -100,6 +100,7 @@ export class DockerHarnessManager {
       runner?: CommandRunner;
       proxyUrl: string;
       proxyHost?: string;
+      selfContainerId?: string;
       addHostGateway?: boolean;
       internalNetwork?: boolean;
       mcpUrl: string;
@@ -135,6 +136,31 @@ export class DockerHarnessManager {
       const info = JSON.parse(r.stdout);
       if (!info[0]?.Internal)
         throw new Error("erneste-internal is not internal");
+    }
+    // When Erneste itself runs inside a Docker container, attach this container
+    // to the sandbox network so sibling sandboxes can reach the egress proxy
+    // and MCP gateway directly over the internal network (since host-gateway is
+    // unreachable from --internal networks).
+    const selfContainer =
+      this.options.selfContainerId ??
+      (!this.options.runner && isRunningInContainer() ? os.hostname() : undefined);
+    if (selfContainer) {
+      const connectRes = await this.runner.run([
+        "docker",
+        "network",
+        "connect",
+        netName,
+        selfContainer,
+      ]);
+      if (
+        connectRes.exitCode &&
+        !/already exists/i.test(connectRes.stderr || "")
+      ) {
+        throw new Error(
+          connectRes.stderr ||
+            `Failed to connect container ${selfContainer} to network ${netName}`,
+        );
+      }
     }
     return netName;
   }

@@ -240,6 +240,29 @@ export class DockerSocketClient {
     return { exitCode: 0, stdout: `${name}\n`, stderr: "" };
   }
 
+  async connectNetwork(
+    network: string,
+    container: string,
+  ): Promise<CommandResult> {
+    const res = await this.request(
+      "POST",
+      `/networks/${encodeURIComponent(network)}/connect`,
+      { Container: container },
+    );
+    if (!res.ok) {
+      const msg = await this.extractError(
+        res,
+        `network connect failed (${res.status})`,
+      );
+      // Treat already-connected container as a no-op success
+      if (res.status === 403 || res.status === 409 || /already exists/i.test(msg)) {
+        return { exitCode: 0, stdout: "", stderr: "" };
+      }
+      return { exitCode: 1, stdout: "", stderr: msg };
+    }
+    return { exitCode: 0, stdout: "", stderr: "" };
+  }
+
   async inspectContainerStatus(name: string): Promise<CommandResult> {
     const res = await this.request(
       "GET",
@@ -642,6 +665,9 @@ export class DockerSocketRunner implements CommandRunner {
       }
       if (action === "rm" && rest[1]) {
         return this.client.removeNetwork(rest[1]);
+      }
+      if (action === "connect" && rest[1] && rest[2]) {
+        return this.client.connectNetwork(rest[1], rest[2]);
       }
     }
 
