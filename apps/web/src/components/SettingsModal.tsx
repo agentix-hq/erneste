@@ -414,7 +414,12 @@ export function SettingsModal({
     }
 
     const source =
-      typeof EventSource === 'undefined' ? undefined : new EventSource(rpc.api.events.$path(), { withCredentials: true });
+      typeof EventSource === 'undefined' ||
+      (typeof window !== 'undefined' &&
+        (new URLSearchParams(window.location.search).get('demo') === '1' ||
+          window.localStorage.getItem('erneste:demo') === '1'))
+        ? undefined
+        : new EventSource(rpc.api.events.$path(), { withCredentials: true });
     source?.addEventListener('connector:updated', refreshConnectors);
     // Current servers do not emit connector updates.
     const interval = window.setInterval(refreshConnectors, 5_000);

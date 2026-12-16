@@ -1,7 +1,10 @@
 import React, { Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { installDemoFetchInterceptor } from './lib/demo-mode';
 import './style.css';
+
+installDemoFetchInterceptor();
 
 const MetadesignApp = React.lazy(() => import('./metadesign/MetadesignApp'));
 

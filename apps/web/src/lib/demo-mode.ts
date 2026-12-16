@@ -1,0 +1,313 @@
+/**
+ * Pure client-side Demo Mode for Erneste Web UI.
+ * When active (`?demo=1` or `localStorage.getItem('erneste:demo') === '1'`),
+ * all `/api/*` requests are served in-memory with zero backend network calls.
+ */
+
+const DEMO_STORAGE_KEY = 'erneste:demo';
+
+export function isDemoMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('demo') === '1') return true;
+    if (params.get('demo') === '0') return false;
+    return window.localStorage.getItem(DEMO_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function enableDemoMode(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DEMO_STORAGE_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function disableDemoMode(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(DEMO_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+interface DemoSession {
+  id: string;
+  agentProfileId: string;
+  title: string;
+  harness: string;
+  model: string;
+  contextTier: string;
+  contextTierOverride: string | null;
+  thinkingLevel: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface DemoMessage {
+  id: string;
+  sessionId: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  thinkingText?: string | null;
+  toolCallsJson?: string | null;
+  createdAt: string;
+}
+
+const nowIso = new Date().toISOString();
+
+const demoAgents = [
+  {
+    id: 'agent-homie',
+    name: 'Homie',
+    description: 'Home Assistant & smart home automation specialist.',
+    hatColor: '#2ea043',
+    hatGlyph: 'home',
+    defaultHarness: 'antigravity',
+    defaultModel: 'gemini-3-flash',
+    contextTier: 'standard',
+    instructions: 'Help manage Home Assistant automations safely.',
+    pinned: true,
+    updatedAt: nowIso,
+  },
+  {
+    id: 'agent-research',
+    name: 'Researcher',
+    description: 'Deep web and codebase research assistant.',
+    hatColor: '#d9622b',
+    hatGlyph: 'search',
+    defaultHarness: 'antigravity',
+    defaultModel: 'gemini-3-pro',
+    contextTier: 'standard',
+    instructions: 'Provide thorough, well-cited answers.',
+    pinned: true,
+    updatedAt: nowIso,
+  },
+];
+
+const demoSessions: DemoSession[] = [
+  {
+    id: 'demo-session-1',
+    agentProfileId: 'agent-homie',
+    title: 'Home Assistant Sleep Mode Automation',
+    harness: 'antigravity',
+    model: 'gemini-3-flash',
+    contextTier: 'standard',
+    contextTierOverride: null,
+    thinkingLevel: 'medium',
+    status: 'active',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  },
+];
+
+const demoMessages: Record<string, DemoMessage[]> = {
+  'demo-session-1': [
+    {
+      id: 'demo-msg-1',
+      sessionId: 'demo-session-1',
+      role: 'user',
+      content: 'How does my sleep mode automation work?',
+      createdAt: nowIso,
+    },
+    {
+      id: 'demo-msg-2',
+      sessionId: 'demo-session-1',
+      role: 'assistant',
+      content: [
+        'Your Sleep Mode setup revolves around the `input_boolean.sleep_mode` helper and several coordinated automations (running in **Demo Mode** — no backend required).',
+        '',
+        '### 1. Turning Sleep Mode On',
+        '- **Phone trigger (`automation.sleep_mode_notification`)**: Fires when your phone starts charging or Do Not Disturb activates between `21:30:00` and `03:00:00` while `input_boolean.vacation_mode` is `off`.',
+        '- **Bedside button (`automation.bedside_button`)**: Double-pressing toggles `input_boolean.sleep_mode`.',
+        '',
+        '### 2. Good Night Routine',
+        '- Turns off main room lights and enables low-brightness night scenes.',
+        '- Sleeps your workstation if override is `off`.',
+        '- Arms perimeter sensors and dims the bedside display.',
+      ].join('\n'),
+      createdAt: nowIso,
+    },
+  ],
+};
+
+const demoSandboxes = [
+  {
+    harness: 'antigravity',
+    connectionId: 'antigravity',
+    displayName: 'Antigravity',
+    status: 'running',
+    authenticated: true,
+    authStatus: 'Demo Mode (offline)',
+    defaultContextTier: 'standard',
+    models: [
+      { id: 'gemini-3-flash', name: 'Gemini 3 Flash' },
+      { id: 'gemini-3-pro', name: 'Gemini 3 Pro' },
+    ],
+  },
+];
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+const nativeFetch = globalThis.fetch.bind(globalThis);
+
+export function installDemoFetchInterceptor(): void {
+  if (typeof window === 'undefined') return;
+  if ((window as unknown as { __ernesteDemoFetchInstalled?: boolean }).__ernesteDemoFetchInstalled) {
+    return;
+  }
+  (window as unknown as { __ernesteDemoFetchInstalled?: boolean }).__ernesteDemoFetchInstalled = true;
+  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    if (!isDemoMode()) return nativeFetch(input, init);
+    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (rawUrl.startsWith('/api/') || rawUrl.includes('/api/')) {
+      return demoFetch(input, init);
+    }
+    return nativeFetch(input, init);
+  }) as typeof window.fetch;
+}
+
+export async function demoFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  if (!isDemoMode()) {
+    return nativeFetch(input, init);
+  }
+
+  const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+  const url = new URL(rawUrl, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
+  const pathname = url.pathname;
+  const method = (init?.method ?? 'GET').toUpperCase();
+
+  if (pathname === '/api/onboarding/status') {
+    return jsonResponse({
+      hasOwner: true,
+      signedIn: true,
+      completed: true,
+      needsOnboarding: false,
+      hasUsers: true,
+    });
+  }
+  if (pathname === '/api/auth/get-session') {
+    return jsonResponse({
+      user: { id: 'demo-user', name: 'Demo User', email: 'demo@erneste.local' },
+      session: { id: 'demo-session' },
+    });
+  }
+  if (pathname === '/api/agents') {
+    return jsonResponse({ agents: demoAgents });
+  }
+  if (pathname === '/api/sandboxes') {
+    return jsonResponse({ sandboxes: demoSandboxes });
+  }
+  if (pathname === '/api/sessions' && method === 'GET') {
+    return jsonResponse({ sessions: demoSessions });
+  }
+  if (pathname === '/api/sessions' && method === 'POST') {
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+    const id = `demo-session-${Date.now()}`;
+    const created: DemoSession = {
+      id,
+      agentProfileId: String(body.agentProfileId ?? 'agent-homie'),
+      title: String(body.title ?? 'New Demo Session'),
+      harness: String(body.harness ?? 'antigravity'),
+      model: String(body.model ?? 'gemini-3-flash'),
+      contextTier: 'standard',
+      contextTierOverride: null,
+      thinkingLevel: 'medium',
+      status: 'active',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    demoSessions.unshift(created);
+    demoMessages[id] = [];
+    return jsonResponse({ session: created }, 201);
+  }
+
+  const singleSessionMatch = pathname.match(/^\/api\/sessions\/([^/]+)$/);
+  if (singleSessionMatch && method === 'GET') {
+    const sid = decodeURIComponent(singleSessionMatch[1]);
+    const session = demoSessions.find((s) => s.id === sid) ?? demoSessions[0];
+    return jsonResponse({ session, messages: demoMessages[sid] ?? [] });
+  }
+
+  const msgMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/messages$/);
+  if (msgMatch) {
+    const sid = decodeURIComponent(msgMatch[1]);
+    if (method === 'GET') {
+      return jsonResponse({ messages: demoMessages[sid] ?? [] });
+    }
+    if (method === 'POST') {
+      const body = init?.body ? (JSON.parse(String(init.body)) as { content?: string }) : {};
+      const userContent = String(body.content ?? '');
+      const userMsg: DemoMessage = {
+        id: `demo-msg-${Date.now()}-u`,
+        sessionId: sid,
+        role: 'user',
+        content: userContent,
+        createdAt: new Date().toISOString(),
+      };
+      const replyText = `*(Demo Mode — no backend)* You said: "${userContent}".`;
+      const assistantMsg: DemoMessage = {
+        id: `demo-msg-${Date.now()}-a`,
+        sessionId: sid,
+        role: 'assistant',
+        content: replyText,
+        createdAt: new Date().toISOString(),
+      };
+      (demoMessages[sid] ??= []).push(userMsg, assistantMsg);
+      const sse = [
+        `data: ${JSON.stringify({ type: 'delta', text: replyText })}\n\n`,
+        `data: ${JSON.stringify({ type: 'done', message: assistantMsg })}\n\n`,
+      ].join('');
+      return new Response(sse, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    }
+  }
+
+  const usageMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/usage$/);
+  if (usageMatch) {
+    return jsonResponse({
+      totals: { inputTokens: 1240, outputTokens: 320, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      records: [],
+      runs: [],
+    });
+  }
+
+  if (pathname.match(/^\/api\/sessions\/([^/]+)\/files$/)) {
+    return jsonResponse({ files: [] });
+  }
+  if (pathname === '/api/voice/settings') {
+    return jsonResponse({ enabled: true, voice: '', rate: 1, pitch: 1, autoRead: false });
+  }
+
+  if (pathname === '/api/settings/theme') {
+    return jsonResponse({ scheme: 'Dark', theme: 'erneste' });
+  }
+  if (pathname === '/api/projects') return jsonResponse({ projects: [] });
+  if (pathname === '/api/routers') return jsonResponse({ routers: [] });
+  if (pathname === '/api/direct-api') return jsonResponse({ providers: [] });
+  if (pathname === '/api/session-filters') return jsonResponse({ presets: [] });
+  if (pathname === '/api/notifications') return jsonResponse({ notifications: [] });
+  if (pathname === '/api/bots') return jsonResponse({ bots: [] });
+  if (pathname === '/api/skills') return jsonResponse({ skills: [] });
+  if (pathname === '/api/remote-mcps') return jsonResponse({ mcps: [] });
+  if (pathname === '/api/plugins') return jsonResponse({ plugins: [] });
+  if (pathname === '/api/approvals') return jsonResponse({ approvals: [] });
+
+  return jsonResponse({ ok: true });
+}
