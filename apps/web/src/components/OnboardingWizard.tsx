@@ -25,7 +25,8 @@ export function OnboardingWizard({
   onClose?: () => void;
 }) {
   const [step, setStep] = useState<Step>(initialStep ?? (signedIn ? 3 : 1));
-  const signIn = hasOwner && !onClose;
+  const [mode, setMode] = useState<'signIn' | 'signUp'>(hasOwner && !onClose ? 'signIn' : 'signUp');
+  const signIn = mode === 'signIn';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -57,6 +58,14 @@ export function OnboardingWizard({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
+  function switchAuthMode(nextMode: 'signIn' | 'signUp') {
+    setMode(nextMode);
+    setStep(1);
+    setError('');
+    setPassword('');
+    setRepeatPassword('');
+  }
+
   async function submitAccount() {
     setError('');
     if (step === 1 && !signIn) {
@@ -73,7 +82,7 @@ export function OnboardingWizard({
     }
     setBusy(true);
     try {
-      if (!hasOwner) {
+      if (!signIn) {
         await ernesteApi.auth.signUp({
           name: name.trim() || 'Owner',
           email: email.trim(),
@@ -194,29 +203,31 @@ export function OnboardingWizard({
             <HatIcon color="#e1784a" glyph="mustache" size={34} />
             <span>Erneste</span>
           </div>
-          <div className="onboarding-progress" aria-label={`Setup step ${signIn && step > 1 ? step - 1 : step} of ${signIn ? 3 : 4}`}>
-            {setupSteps.map((label, index) => {
-              const n = (index + 1) as Step;
-              if (signIn && n === 2) return null;
-              const current = step === n ? 'step' : undefined;
-              return onClose ? (
-                <button
-                  key={label}
-                  type="button"
-                  disabled={busy}
-                  aria-current={current}
-                  onClick={() => {
-                    setError('');
-                    setStep(n);
-                  }}
-                >
-                  {label}
-                </button>
-              ) : (
-                <span key={label} aria-current={current}>{label}</span>
-              );
-            })}
-          </div>
+          {(!signIn || step >= 3) && (
+            <div className="onboarding-progress" aria-label={`Setup step ${signIn && step > 1 ? step - 1 : step} of ${signIn ? 3 : 4}`}>
+              {setupSteps.map((label, index) => {
+                const n = (index + 1) as Step;
+                if (signIn && n === 2) return null;
+                const current = step === n ? 'step' : undefined;
+                return onClose ? (
+                  <button
+                    key={label}
+                    type="button"
+                    disabled={busy}
+                    aria-current={current}
+                    onClick={() => {
+                      setError('');
+                      setStep(n);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ) : (
+                  <span key={label} aria-current={current}>{label}</span>
+                );
+              })}
+            </div>
+          )}
           {onClose && (
             <button type="button" onClick={onClose} aria-label="Close onboarding">
               <X size={18} />
@@ -316,6 +327,33 @@ export function OnboardingWizard({
                   ← Back
                 </button>
               )}
+              <p className="onboarding-switch">
+                {signIn ? (
+                  <>
+                    Don&apos;t have an account?{' '}
+                    <button
+                      type="button"
+                      className="onboarding-switch-link"
+                      disabled={busy}
+                      onClick={() => switchAuthMode('signUp')}
+                    >
+                      Sign up
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    Already have an account?{' '}
+                    <button
+                      type="button"
+                      className="onboarding-switch-link"
+                      disabled={busy}
+                      onClick={() => switchAuthMode('signIn')}
+                    >
+                      Sign in
+                    </button>
+                  </>
+                )}
+              </p>
               {import.meta.env?.DEV && step === 1 && !onClose && (
                 <div className="onboarding-dev-login">
                   <div className="onboarding-dev-divider">

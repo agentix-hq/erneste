@@ -169,6 +169,19 @@ body {
   border-radius: 7px;
   font-size: 14px;
 }
+.onboarding-switch {
+  margin: 0;
+  text-align: center;
+  color: #a8a29e;
+  font-size: 13px;
+}
+.onboarding-switch-link {
+  color: #ff9869;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.onboarding-switch-link:hover { color: #ffb38e; }
 .onboarding-dev-login { display: grid; gap: 12px; padding-top: 2px; }
 .onboarding-dev-divider {
   gap: 10px;
