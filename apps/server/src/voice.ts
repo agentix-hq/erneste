@@ -17,7 +17,11 @@ const httpUrl = z.string().max(2048).url().refine((value) => {
   const url = new URL(value);
   return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash;
 });
-const apiKeyField = z.string().max(4096).regex(/^[!-~]*$/).optional();
+const apiKeyField = z
+  .string()
+  .transform((value) => value.trim().replace(/^Bearer\s+/i, '').trim())
+  .pipe(z.string().max(4096).regex(/^[!-~]*$/))
+  .optional();
 const hostField = field.regex(/^[a-zA-Z0-9._:-]+$/);
 const portField = z.number().int().min(1).max(65535);
 
@@ -694,8 +698,15 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
       try {
         const raw = await read(c.req.raw.body, 8192, signal);
         parsed = voicePluginTestSchema.parse(JSON.parse(raw.toString()));
-      } catch {
-        return c.json({ error: 'Invalid plugin test request. Check the base URL.' }, 400);
+      } catch (err) {
+        const issue = err instanceof z.ZodError ? err.issues[0] : undefined;
+        const path = issue?.path?.join('.');
+        const hint = path === 'baseUrl'
+          ? 'Base URL must be a valid http:// or https:// URL without query or credentials.'
+          : path === 'apiKey'
+            ? 'API key contains unsupported characters.'
+            : 'Invalid plugin test request. Check the base URL and API key.';
+        return c.json({ error: hint }, 400);
       }
       const existing = parsed.pluginId
         ? loadVoicePlugins(db).find((p) => p.id === parsed.pluginId)
@@ -729,8 +740,15 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
       try {
         const raw = await read(c.req.raw.body, 8192, signal);
         parsed = voicePluginConnectSchema.parse(JSON.parse(raw.toString()));
-      } catch {
-        return c.json({ error: 'Invalid plugin configuration. Check the base URL.' }, 400);
+      } catch (err) {
+        const issue = err instanceof z.ZodError ? err.issues[0] : undefined;
+        const path = issue?.path?.join('.');
+        const hint = path === 'baseUrl'
+          ? 'Base URL must be a valid http:// or https:// URL without query or credentials.'
+          : path === 'apiKey'
+            ? 'API key contains unsupported characters.'
+            : 'Invalid plugin configuration. Check the base URL and API key.';
+        return c.json({ error: hint }, 400);
       }
       if (parsed.apiKey && !process.env.ERNESTE_SECRET_KEY?.trim()) {
         return c.json({ error: 'Set ERNESTE_SECRET_KEY on the server before saving an API key.' }, 400);
