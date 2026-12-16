@@ -196,6 +196,22 @@ export class DockerHarnessManager {
     const proxyHost = this.options.proxyHost ?? "host.docker.internal";
     const proxyUrl = new URL(this.options.proxyUrl);
     proxyUrl.hostname = proxyHost;
+    const authDir = this.options.authRootDir ? join(this.options.authRootDir, connectionId) : undefined;
+    if (authDir) {
+      // Match Docker named-volume copy-up semantics so image-bundled files in /home/agent
+      // (e.g. /home/agent/.local/bin/agy) are not shadowed by an empty bind-mounted host dir.
+      await this.docker(
+        "run",
+        "--rm",
+        "--entrypoint",
+        "sh",
+        "-v",
+        `${authDir}:/target`,
+        this.options.images[harness],
+        "-c",
+        "cp -an /home/agent/. /target/ 2>/dev/null || true",
+      );
+    }
     const runArgs = buildDockerRunArgs({
       name,
       netName,
@@ -203,7 +219,7 @@ export class DockerHarnessManager {
       proxyUrl: proxyUrl.toString(),
       addHostGateway: this.options.addHostGateway ?? true,
       connectionId,
-      authDir: this.options.authRootDir ? join(this.options.authRootDir, connectionId) : undefined,
+      authDir,
       agentId,
       identityDir: workspace,
       mcpUrl: this.options.mcpUrl,
