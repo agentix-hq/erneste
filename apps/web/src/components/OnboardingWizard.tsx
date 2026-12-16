@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { ernesteApi } from '../lib/api';
+import { enableDemoMode } from '../lib/demo-mode';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
@@ -330,6 +331,18 @@ export function OnboardingWizard({
                     onClick={() => void submitTestLogin()}
                   >
                     {busy ? 'Working…' : 'Continue as Default User'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="onboarding-submit mt-2"
+                    disabled={busy}
+                    onClick={() => {
+                      enableDemoMode();
+                      onComplete();
+                    }}
+                  >
+                    Continue in Demo Mode (no backend)
                   </Button>
                 </div>
               )}

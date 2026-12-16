@@ -1,4 +1,5 @@
 import { hc } from 'hono/client';
+import { demoFetch, isDemoMode } from './demo-mode';
 import type { AppType } from '../../../server/src/app';
 import type { ApprovalRequest } from '../../../../packages/mcp-gateway/src/permissions';
 import type * as Schema from '../../../server/src/db/schema';
@@ -409,14 +410,14 @@ export interface ApprovedPluginArtifactItem {
   createdAt?: string;
 }
 
-export const rpc = hc<AppType>('', { init: { credentials: 'include' } });
+export const rpc = hc<AppType>('', { init: { credentials: 'include' }, fetch: demoFetch });
 
 async function fetchJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body !== undefined && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const response = await fetch(path, {
+  const response = await demoFetch(path, {
     credentials: 'include',
     ...init,
     headers,
@@ -448,7 +449,7 @@ async function requestJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  return readJson<T>(fetch(url, { credentials: 'include', ...init, headers }));
+  return readJson<T>(demoFetch(url, { credentials: 'include', ...init, headers }));
 }
 
 export type ProjectCreateInput = {
@@ -1473,6 +1474,7 @@ function subscribeToEvents<Name extends keyof WorkspaceEvents>(
   name: Name,
   onEvent: (data: WorkspaceEvents[Name]) => void,
 ) {
+  if (isDemoMode()) return () => {};
   const source = new EventSource(rpc.api.events.$path(), { withCredentials: true });
   source.addEventListener(name, (event: MessageEvent<string>) => {
     onEvent(JSON.parse(event.data) as WorkspaceEvents[Name]);
@@ -1486,7 +1488,7 @@ export async function streamMessage(
   onEvent: (...args: EventArgs<MessageEvents>) => void,
   options?: { invokedSkillIds?: string[] },
 ) {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/messages`, {
+  const response = await demoFetch(`/api/sessions/${encodeURIComponent(id)}/messages`, {
     method: 'POST',
     credentials: 'include',
     headers: {

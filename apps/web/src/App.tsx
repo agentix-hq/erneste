@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isDemoMode } from './lib/demo-mode';
 import {
   createSessionFilter,
   deleteSessionFilter,
@@ -276,7 +277,7 @@ export default function App() {
 
   useEffect(() => {
     void refresh();
-    if (typeof EventSource === 'undefined') return;
+    if (typeof EventSource === 'undefined' || isDemoMode()) return;
     const source = new EventSource(rpc.api.events.$path(), { withCredentials: true });
     function sync() {
       void refresh();

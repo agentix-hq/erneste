@@ -9,9 +9,12 @@ import {
   Copy,
   GitFork,
   RotateCcw,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { Agent, Message, RunUsageRecord } from '../lib/api';
-import { AssistantSpeech } from './AssistantSpeech';
+import { useAssistantSpeech } from './AssistantSpeech';
+import { MarkdownRenderer } from './MarkdownRenderer';
 import { HatIcon } from './HatIcon';
 import { Marker, MarkerContent, MarkerIcon } from './ui/marker';
 
@@ -484,6 +487,8 @@ export function AssistantMessage({
     !message.thinkingText;
 
   const badge = runUsage ? formatRunUsageBadge(runUsage) : null;
+  const isComplete = !((busy || sending) && isLastMessage);
+  const speech = useAssistantSpeech(message.content, isComplete);
 
   return (
     <div className="group">
@@ -506,10 +511,12 @@ export function AssistantMessage({
       {showWaiting ? (
         <WaitingMarker sending={sending} startingSandbox={startingSandbox} />
       ) : (
-        <AssistantSpeech
-          text={message.content}
-          complete={!((busy || sending) && isLastMessage)}
-        />
+        <>
+          <div ref={speech.contentRef}>
+            <MarkdownRenderer text={message.content} />
+          </div>
+          {speech.error && <p role="status">{speech.error}</p>}
+        </>
       )}
       {afterContent}
       <div
@@ -558,6 +565,16 @@ export function AssistantMessage({
             onClick={() => onFork(message.id)}
           >
             <GitFork size={15} />
+          </button>
+        )}
+        {speech.canSpeak && (
+          <button
+            type="button"
+            aria-label={speech.active ? 'Stop reading' : 'Read aloud'}
+            title={speech.active ? 'Stop reading' : 'Read aloud'}
+            onClick={speech.toggle}
+          >
+            {speech.active ? <VolumeX size={15} /> : <Volume2 size={15} />}
           </button>
         )}
         <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString()}</time>
