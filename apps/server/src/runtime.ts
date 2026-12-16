@@ -503,6 +503,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     proxyHost: resolvedProxyHost,
     addHostGateway: !inContainer,
     mcpUrl: sandboxMcpUrl,
+    authRootDir: process.env.ERNESTE_SANDBOX_AUTH_DIR || undefined,
     internalNetwork:
       process.env.ERNESTE_DOCKER_INTERNAL_NETWORK !== undefined
         ? process.env.ERNESTE_DOCKER_INTERNAL_NETWORK === '1'

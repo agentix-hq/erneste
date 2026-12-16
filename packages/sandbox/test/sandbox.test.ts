@@ -240,3 +240,28 @@ test("HarnessAuth.checkStatus reports OpenCode ready with free models even witho
   expect(providerStatus.authenticated).toBe(true);
   expect(providerStatus.authStatus).toContain("openai, anthropic");
 });
+
+test("buildDockerRunArgs uses bind-mounted authDir when provided and named volume otherwise", async () => {
+  const { buildDockerRunArgs } = await import("../src");
+  const base = {
+    name: "erneste-antigravity",
+    netName: "erneste-internal",
+    proxyHost: "host.docker.internal",
+    proxyUrl: "http://host.docker.internal:8080",
+    connectionId: "antigravity",
+    agentId: "default",
+    identityDir: "/data/agents/default",
+    mcpUrl: "http://erneste:3001/mcp",
+    image: "erneste-antigravity",
+  };
+
+  const withVolume = buildDockerRunArgs(base);
+  expect(withVolume).toContain("erneste-auth-antigravity:/home/agent");
+
+  const withBindDir = buildDockerRunArgs({
+    ...base,
+    authDir: "/srv/erneste-data/sandbox-auth/antigravity",
+  });
+  expect(withBindDir).toContain("/srv/erneste-data/sandbox-auth/antigravity:/home/agent");
+  expect(withBindDir).not.toContain("erneste-auth-antigravity:/home/agent");
+});
