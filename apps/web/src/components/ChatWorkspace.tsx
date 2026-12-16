@@ -598,8 +598,8 @@ export function ChatWorkspace({
     </div>
   );
   return (
-    <main className="flex min-h-0 flex-1 flex-row overflow-hidden">
-      <div className="flex min-w-0 flex-1 flex-col">
+    <main className="flex min-h-0 flex-1 !flex-row overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {!isNewChat && !hideHeader && <header className="flex min-w-0 items-center gap-2 border-b border-[var(--border)] px-6 py-4 text-sm">
         <div className="flex min-w-0 flex-1 items-center gap-1">
           {agent && onSelectAgent ? (
@@ -844,7 +844,7 @@ export function ChatWorkspace({
           <div ref={bottom} />
         </div>
       </ScrollArea>
-      {composer && <div className="composer-bottom">{composer}</div>}
+      {composer && <div className="composer-bottom shrink-0">{composer}</div>}
       </>}
       </div>
       {session?.id && openFileTabs.length > 0 && activeFilePath && (
