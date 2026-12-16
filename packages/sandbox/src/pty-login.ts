@@ -1,4 +1,10 @@
 import type { Harness } from "./docker-manager";
+import {
+  DEFAULT_DOCKER_SOCKET,
+  DockerSocketClient,
+  resolveDockerSocketPath,
+  shouldUseDockerSocket,
+} from "./docker-socket";
 
 type LoginProcess = {
   stdin: { write(data: string): unknown; flush(): unknown };
@@ -51,12 +57,7 @@ export class HarnessLoginSession {
 export function startInteractiveLogin(
   harness: Harness,
   containerName: string,
-  runner: LoginRunner = (command) =>
-    Bun.spawn(command, {
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-    }) as LoginProcess,
+  runner?: LoginRunner,
 ) {
   const commands: Record<Harness, string[]> = {
     antigravity: ["agy", "acp", "--login"],
@@ -68,8 +69,32 @@ export function startInteractiveLogin(
   };
   if (!commands[harness].length)
     throw new Error("fx requires API key configuration");
-  const envArgs = harness === "antigravity" ? ["-e", "GODEBUG=http2client=0"] : [];
+  const envList = harness === "antigravity" ? ["GODEBUG=http2client=0"] : [];
+  if (!runner && shouldUseDockerSocket()) {
+    const socketPath = resolveDockerSocketPath();
+    if (!socketPath) {
+      throw new Error(
+        `Erneste is running inside a Docker container, but no Docker socket was found at ${process.env.ERNESTE_DOCKER_SOCKET || DEFAULT_DOCKER_SOCKET}. Mount /var/run/docker.sock into the container (or set ERNESTE_DOCKER_SOCKET / DOCKER_HOST) to manage sandboxes.`,
+      );
+    }
+    return new HarnessLoginSession(
+      new DockerSocketClient(socketPath).execInteractive(
+        containerName,
+        commands[harness],
+        envList,
+      ),
+    );
+  }
+  const effectiveRunner: LoginRunner =
+    runner ??
+    ((command) =>
+      Bun.spawn(command, {
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      }) as LoginProcess);
+  const envArgs = envList.flatMap((v) => ["-e", v]);
   return new HarnessLoginSession(
-    runner(["docker", "exec", "-i", ...envArgs, containerName, ...commands[harness]]),
+    effectiveRunner(["docker", "exec", "-i", ...envArgs, containerName, ...commands[harness]]),
   );
 }

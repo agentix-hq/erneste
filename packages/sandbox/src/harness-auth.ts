@@ -6,11 +6,13 @@ import {
   type CommandRunner,
   type Harness,
 } from "./docker-manager";
+import { createDockerCommandRunner } from "./docker-socket";
 export async function loginHarness(
   harness: Harness,
-  runner: CommandRunner = defaultRunner,
+  runner?: CommandRunner,
   connectionId?: string,
 ) {
+  const effectiveRunner = runner ?? createDockerCommandRunner(defaultRunner);
   const commands: Record<Harness, string[]> = {
     antigravity: ["agy", "acp", "--login"],
     codex: ["codex", "login"],
@@ -22,7 +24,7 @@ export async function loginHarness(
   if (!commands[harness].length)
     throw new Error("fx requires API key configuration");
   const container = `erneste-${connectionId ?? harness}`;
-  return runner.run([
+  return effectiveRunner.run([
     "docker",
     "exec",
     "-i",
@@ -83,8 +85,14 @@ function isDockerUnavailableError(text: string): boolean {
 export class HarnessAuth {
   private agyUsageCache = new Map<string, { fetchedAt: number; limits?: HarnessAuthInfo["usageLimits"] }>();
   private agyPollIntervalMs = new Map<string, number>();
+  private customRunner?: CommandRunner;
 
-  constructor(private runner: CommandRunner = defaultRunner) {}
+  constructor(runner?: CommandRunner) {
+    this.customRunner = runner;
+  }
+  private get runner(): CommandRunner {
+    return this.customRunner ?? createDockerCommandRunner(defaultRunner);
+  }
 
   setAntigravityPollIntervalMinutes(minutes: number, connectionId = "antigravity") {
     this.agyPollIntervalMs.set(
@@ -371,7 +379,7 @@ export class HarnessAuth {
         "fx",
       ]);
     }
-    if (harness === "codex" && this.runner === defaultRunner && id === "codex") {
+    if (harness === "codex" && !this.customRunner && id === "codex") {
       const localCodexAuth = path.join(os.homedir(), ".codex", "auth.json");
       if (existsSync(localCodexAuth)) {
         await this.runner.run(["docker", "exec", container, "mkdir", "-p", "/home/agent/.codex"]);

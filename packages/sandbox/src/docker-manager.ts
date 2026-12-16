@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import os from "node:os";
 import { join } from "node:path";
+import { createDockerCommandRunner } from "./docker-socket";
 
 export type Harness = "opencode" | "antigravity" | "codex" | "fx" | "pi" | "claude";
 export interface CommandResult {
@@ -107,7 +108,7 @@ export class DockerHarnessManager {
     },
   ) {}
   private get runner() {
-    return this.options.runner ?? defaultRunner;
+    return this.options.runner ?? createDockerCommandRunner(defaultRunner);
   }
   private async docker(...args: string[]) {
     const r = await this.runner.run(["docker", ...args]);
