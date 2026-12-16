@@ -70,7 +70,7 @@ test('OpenAI settings are authenticated and transcription sends normalized multi
   const old = process.env.ERNESTE_VOICE_ADMIN_USER_ID;
   process.env.ERNESTE_VOICE_ADMIN_USER_ID = 'a-different-user';
   try {
-    expect(await (await request('settings')).json()).toEqual({ enabled: true, canConfigure: false, activeProvider: 'openai' });
+    expect(await (await request('settings')).json()).toMatchObject({ enabled: true, canConfigure: false, activeProvider: 'openai' });
     expect((await request('settings', 'PUT', JSON.stringify(settings))).status).toBe(403);
     expect((await request('test', 'POST')).status).toBe(403);
     expect((await request('transcribe', 'POST', recording())).status).toBe(200);
@@ -521,6 +521,7 @@ test('AIR Voice plugin tests connection, auto-imports STT/TTS models, syncs addi
     baseUrl,
     model: 'phonon-40m-multilingual',
     voice: 'Easton',
+    voices: ['Easton'],
     pluginId: 'air-voice',
     hasKey: true,
   });

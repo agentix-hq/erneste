@@ -364,7 +364,7 @@ export function VoiceSettings() {
       setOutputHasKey(false);
       setOutputClearKey(false);
     } else {
-      setOutputBaseUrl(p.baseUrl);
+      setOutputBaseUrl(p.baseUrl ?? '');
       setOutputModel(p.model);
       setOutputVoice(p.voice ?? '');
       setOutputApiKey('');

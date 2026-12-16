@@ -54,7 +54,7 @@ const outputProviderSchema = z.discriminatedUnion('provider', [
   }),
   z.object({
     id: field, name: field, active: z.boolean(),
-    provider: z.literal('openai'), model: field, voice: field.optional(), baseUrl: httpUrl, apiKey: apiKeyField,
+    provider: z.literal('openai'), model: field, voice: field.optional(), voices: z.array(field).max(64).optional(), baseUrl: httpUrl, apiKey: apiKeyField,
     pluginId: field.optional(),
   }),
   z.object({
@@ -398,6 +398,7 @@ export async function syncAirVoicePlugin(
         baseUrl: normalizedBase,
         model: modelId,
         ...(voice ? { voice } : {}),
+        ...(discovered.voices && discovered.voices.length > 0 ? { voices: discovered.voices } : {}),
         pluginId: plugin.id,
         ...(plugin.keyEnc ? { keyEnc: plugin.keyEnc } : {}),
       };
@@ -843,6 +844,71 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
 
       return c.json({ disconnected: true });
     })
+    .post('/api/voice/speak', async (c) => {
+      const authResult = await authenticate(c);
+      if ('error' in authResult) return authResult.error;
+      const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(60_000)]);
+      let parsed: { text: string; providerId?: string; voice?: string; language?: string };
+      try {
+        const raw = await read(c.req.raw.body, 32768, signal);
+        parsed = z.object({
+          text: z.string().trim().min(1).max(8192),
+          providerId: field.optional(),
+          voice: field.optional(),
+          language: z.string().trim().max(32).optional(),
+        }).parse(JSON.parse(raw.toString()));
+      } catch {
+        return c.json({ error: 'Invalid speech request' }, 400);
+      }
+      const outputs = loadOutputs();
+      const target = parsed.providerId
+        ? outputs.find((p) => p.id === parsed.providerId)
+        : outputs.find((p) => p.active);
+      if (!target) {
+        return c.json({ error: 'No voice output provider is configured.' }, 404);
+      }
+      if (target.provider !== 'openai') {
+        return c.json({ error: `Server-side speech synthesis is not supported for provider "${target.provider}".` }, 400);
+      }
+      const base = target.baseUrl
+        .replace(/\/+$/, '')
+        .replace(/\/v1\/audio\/speech$/, '')
+        .replace(/\/v1$/, '');
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        ...(target.keyEnc ? { Authorization: 'Bearer ' + decryptSecret(target.keyEnc, getOAuthSecretKey()) } : {}),
+      };
+      try {
+        const response = await fetch(`${base}/v1/audio/speech`, {
+          method: 'POST',
+          headers,
+          signal,
+          redirect: 'error',
+          body: JSON.stringify({
+            model: target.model,
+            input: parsed.text,
+            voice: parsed.voice ?? target.voice ?? 'default',
+            response_format: 'wav',
+            ...(parsed.language ? { language: parsed.language } : {}),
+          }),
+        });
+        if (!response.ok) {
+          throw new Error(await readAirError(response, signal));
+        }
+        const audioBytes = await read(response.body, 16 * 1024 * 1024, signal);
+        const contentType = response.headers.get('content-type') || 'audio/wav';
+        return new Response(audioBytes, {
+          status: 200,
+          headers: {
+            'Content-Type': contentType,
+            'Cache-Control': 'no-store',
+          },
+        });
+      } catch (err) {
+        const detail = err instanceof Error && err.message ? err.message : 'Speech synthesis failed';
+        return c.json({ error: signal.aborted ? 'Speech provider timed out' : detail }, signal.aborted ? 504 : 502);
+      }
+    })
     .post('/api/voice/playground/stt-compare', async (c) => {
       const authResult = await authenticate(c);
       if ('error' in authResult) return authResult.error;
@@ -976,8 +1042,21 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
     const activeProvider = activeInput?.provider ?? null;
     const activeLang = activeInput?.provider === 'browser' ? activeInput.lang : undefined;
     if (operation === 'settings' && c.req.method === 'GET') {
-      if (!canConfigure) return c.json({ enabled, canConfigure, activeProvider, ...(activeLang ? { activeLang } : {}) });
       const outputProviders = loadOutputs();
+      const serializedOutputs = outputProviders.map(serializeOutputProvider);
+      if (!canConfigure) {
+        return c.json({
+          enabled,
+          canConfigure,
+          activeProvider,
+          ...(activeLang ? { activeLang } : {}),
+          outputProviders: serializedOutputs.map((p) =>
+            p.provider === 'openai'
+              ? { id: p.id, name: p.name, active: p.active, provider: p.provider, model: p.model, voice: p.voice, voices: p.voices, pluginId: p.pluginId }
+              : p,
+          ),
+        });
+      }
       const legacy = config.provider === 'openai'
         ? { provider: 'openai' as const, baseUrl: config.baseUrl, model: config.model, hasKey: Boolean(config.keyEnc) }
         : config;
@@ -988,7 +1067,7 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
         ...(activeLang ? { activeLang } : {}),
         settings: legacy,
         providers: inputProviders.map(serializeInputProvider),
-        outputProviders: outputProviders.map(serializeOutputProvider),
+        outputProviders: serializedOutputs,
         plugins: loadVoicePlugins(db).map(serializeVoicePlugin),
       });
     }

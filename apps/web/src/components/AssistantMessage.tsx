@@ -571,12 +571,17 @@ export function AssistantMessage({
           <button
             type="button"
             aria-label={speech.active ? 'Stop reading' : 'Read aloud'}
-            title={speech.active ? 'Stop reading' : 'Read aloud'}
+            title={speech.active ? 'Stop reading' : 'Read aloud (right-click to choose voice)'}
             onClick={speech.toggle}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              speech.openPicker();
+            }}
           >
             {speech.active ? <VolumeX size={15} /> : <Volume2 size={15} />}
           </button>
         )}
+        {speech.pickerModal}
         <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString()}</time>
         {badge && (
           <span
