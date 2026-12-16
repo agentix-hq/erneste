@@ -12,7 +12,7 @@ export type VoiceInputProvider =
 
 export type VoiceOutputProvider =
   | { id: string; name: string; active: boolean; provider: 'browser'; voiceURI?: string }
-  | { id: string; name: string; active: boolean; provider: 'openai'; baseUrl: string; model: string; voice?: string; hasKey?: boolean; apiKey?: string; pluginId?: string }
+  | { id: string; name: string; active: boolean; provider: 'openai'; baseUrl?: string; model: string; voice?: string; voices?: string[]; hasKey?: boolean; apiKey?: string; pluginId?: string }
   | { id: string; name: string; active: boolean; provider: 'wyoming'; host: string; port: number; voice?: string };
 
 export type VoiceProviderPlugin = {
@@ -419,33 +419,179 @@ export const speechSupported = typeof window !== 'undefined' &&
   'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
 export const voicePreference = 'erneste:speech-voice';
 
+export type SpeechOverride = {
+  providerId?: string;
+  voice?: string;
+  voiceURI?: string;
+};
+
+let cachedVoiceStatus: VoiceStatus | null = null;
+let inflightVoiceStatus: Promise<VoiceStatus | null> | null = null;
+
+async function fetchVoiceStatus(force = false): Promise<VoiceStatus | null> {
+  if (!force && cachedVoiceStatus) return cachedVoiceStatus;
+  if (!force && inflightVoiceStatus) return inflightVoiceStatus;
+  inflightVoiceStatus = voiceRequest<VoiceStatus>('settings')
+    .then((res) => {
+      cachedVoiceStatus = res;
+      return res;
+    })
+    .catch(() => cachedVoiceStatus)
+    .finally(() => {
+      inflightVoiceStatus = null;
+    });
+  return inflightVoiceStatus;
+}
+
 export function useSpeech() {
   const [active, setActive] = useState(false);
   const [error, setError] = useState('');
+  const [outputProviders, setOutputProviders] = useState<VoiceOutputProvider[]>(
+    () => cachedVoiceStatus?.outputProviders ?? [],
+  );
+  const [canConfigure, setCanConfigure] = useState<boolean>(
+    () => Boolean(cachedVoiceStatus?.canConfigure),
+  );
   const playing = useRef<SpeechSynthesisUtterance | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const cleanupAudio = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = '';
+      audioRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+  };
+
   const stop = () => {
-    if (playing.current) speechSynthesis.cancel();
+    cleanupAudio();
+    if (playing.current && speechSupported) speechSynthesis.cancel();
     playing.current = null;
     setActive(false);
   };
+
   useEffect(() => {
-    if (!speechSupported) return;
-    const ended = () => { playing.current = null; setActive(false); };
+    let mounted = true;
+    const refresh = (force = false) => {
+      void fetchVoiceStatus(force).then((res) => {
+        if (!mounted || !res) return;
+        setOutputProviders(res.outputProviders ?? []);
+        setCanConfigure(Boolean(res.canConfigure));
+      });
+    };
+    refresh(false);
+    const onSettingsChanged = () => refresh(true);
+    const ended = () => {
+      cleanupAudio();
+      playing.current = null;
+      setActive(false);
+    };
+    window.addEventListener('erneste:voice-settings', onSettingsChanged);
     window.addEventListener('erneste:speech-start', ended);
     return () => {
+      mounted = false;
+      window.removeEventListener('erneste:voice-settings', onSettingsChanged);
       window.removeEventListener('erneste:speech-start', ended);
-      if (playing.current) speechSynthesis.cancel();
+      cleanupAudio();
+      if (playing.current && speechSupported) speechSynthesis.cancel();
       playing.current = null;
     };
   }, []);
-  function speak(text: string) {
-    if (!speechSupported) return;
+
+  async function speakServer(
+    text: string,
+    provider: Extract<VoiceOutputProvider, { provider: 'openai' }>,
+    voiceOverride?: string,
+  ) {
+    cleanupAudio();
+    if (speechSupported) speechSynthesis.cancel();
+    window.dispatchEvent(new Event('erneste:speech-start'));
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setError('');
+    setActive(true);
+    try {
+      const voice = voiceOverride?.trim() || provider.voice;
+      const response = await fetch('/api/voice/speak', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'X-Erneste-Voice': '1',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          text,
+          providerId: provider.id,
+          ...(voice ? { voice } : {}),
+        }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({ error: 'Speech synthesis failed.' }));
+        throw new Error(err.error || 'Speech synthesis failed.');
+      }
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      const url = URL.createObjectURL(blob);
+      audioUrlRef.current = url;
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      audio.onended = () => {
+        if (audioRef.current === audio) {
+          cleanupAudio();
+          setActive(false);
+        }
+      };
+      audio.onerror = () => {
+        if (audioRef.current === audio) {
+          cleanupAudio();
+          setActive(false);
+          setError('Audio playback failed.');
+        }
+      };
+      await audio.play();
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        cleanupAudio();
+        setActive(false);
+        setError(err instanceof Error ? err.message : 'Speech playback failed.');
+      }
+    }
+  }
+
+  function speak(text: string, override?: SpeechOverride) {
     if (!text.trim()) {
       setError('This reply has no readable text.');
       return;
     }
+    const target = override?.providerId
+      ? outputProviders.find((p) => p.id === override.providerId)
+      : outputProviders.find((p) => p.active);
+
+    if (target?.provider === 'openai') {
+      void speakServer(text.trim(), target, override?.voice);
+      return;
+    }
+
+    if (!speechSupported) {
+      setError('Speech playback is unavailable in this browser.');
+      return;
+    }
     const voices = speechSynthesis.getVoices();
-    const selected = localStorage.getItem(voicePreference);
+    const selected =
+      override?.voiceURI !== undefined
+        ? override.voiceURI
+        : target?.provider === 'browser' && target.voiceURI
+          ? target.voiceURI
+          : localStorage.getItem(voicePreference);
     const local = voices.filter((voice) => voice.localService);
     const selectedVoice = voices.find((item) => item.voiceURI === selected) ??
       local.find((item) => item.default) ?? local.find((item) => item.lang === navigator.language) ?? local[0];
@@ -454,6 +600,7 @@ export function useSpeech() {
       return;
     }
     const voice = selectedVoice;
+    cleanupAudio();
     speechSynthesis.cancel();
     window.dispatchEvent(new Event('erneste:speech-start'));
     const chunks = text.trim().match(/.{1,180}(?=\s|$)|.{1,180}/gu)?.map((chunk) => chunk.trim()).filter(Boolean) ?? [];
@@ -484,5 +631,13 @@ export function useSpeech() {
     setActive(true);
     playNext();
   }
-  return { active, error, speak, stop };
+
+  return {
+    active,
+    error,
+    outputProviders,
+    canConfigure,
+    speak,
+    stop,
+  };
 }
