@@ -468,11 +468,11 @@ test('AIR Voice plugin tests connection, auto-imports STT/TTS models, syncs addi
   }));
   expect(badTest.status).toBe(502);
 
-  // 2. Test connection with valid key discovers only transcription & speech models
+  // 2. Test connection with valid key (including accidental whitespace / Bearer prefix) discovers only transcription & speech models
   const okTest = await request('plugins/test', 'POST', JSON.stringify({
     kind: 'air-voice',
     baseUrl,
-    apiKey: 'air-secret-token',
+    apiKey: '  Bearer air-secret-token  ',
   }));
   expect(okTest.status).toBe(200);
   expect(await okTest.json()).toEqual({

@@ -455,7 +455,7 @@ export function VoiceSettings() {
           ...(airPlugin ? { pluginId: airPlugin.id } : {}),
           kind: 'air-voice',
           baseUrl: airBaseUrl.trim(),
-          ...(airClearKey ? { apiKey: '' } : airApiKey ? { apiKey: airApiKey } : {}),
+          ...(airClearKey ? { apiKey: '' } : airApiKey.trim() ? { apiKey: airApiKey.trim() } : {}),
         }),
       });
       const inSummary =
@@ -489,7 +489,7 @@ export function VoiceSettings() {
           id: airPlugin?.id ?? 'air-voice',
           kind: 'air-voice',
           baseUrl: airBaseUrl.trim(),
-          ...(airClearKey ? { apiKey: '' } : airApiKey ? { apiKey: airApiKey } : {}),
+          ...(airClearKey ? { apiKey: '' } : airApiKey.trim() ? { apiKey: airApiKey.trim() } : {}),
         }),
       });
       setAirDialogOpen(false);
@@ -1374,7 +1374,7 @@ export function VoiceSettings() {
               <span>Base URL</span>
               <Input
                 value={airBaseUrl}
-                placeholder="http://andrewmini:1235"
+                placeholder="http://localhost:1235"
                 onChange={(e) => setAirBaseUrl(e.target.value)}
               />
             </label>
