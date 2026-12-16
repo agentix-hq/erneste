@@ -1582,6 +1582,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                     name: t.name,
                     description: t.description,
                     inputSchema: t.inputSchema,
+                    source: 'mcp' as const,
                   }));
                 if (allowed.length > 0) byProvider[m.name] = allowed;
               }),
@@ -1595,6 +1596,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                 name: t.name,
                 description: t.description,
                 inputSchema: t.inputSchema,
+                source: 'default',
               });
             }
             const activeSearch = db
@@ -1603,7 +1605,13 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               .where(eq(schema.webSearchProviders.active, true))
               .all();
             if (activeSearch.length > 0 && evaluatePolicy(policy, 'web_search') !== 'deny') {
-              byProvider.web_search = [{ name: 'web_search', description: 'Search the web using the active Erneste search provider.' }];
+              byProvider.web_search = [
+                {
+                  name: 'web_search',
+                  description: 'Search the web using the active Erneste search provider.',
+                  source: 'default',
+                },
+              ];
             }
             availableToolsBlock = buildAvailableToolsBlock({
               tier: currentSession.contextTier as ContextTier,
