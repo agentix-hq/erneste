@@ -1,3 +1,9 @@
+import {
+  DEFAULT_DOCKER_SOCKET,
+  DockerSocketClient,
+  resolveDockerSocketPath,
+  shouldUseDockerSocket,
+} from "../../sandbox/src/docker-socket";
 import type { McpServerConfig, StreamEvent, UsageMetrics } from "./types";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -132,17 +138,25 @@ export class MockAcpTransport implements AcpTransport {
     this.listener = callback;
   }
 }
+export interface SubprocessHandle {
+  stdin: { write(data: string): unknown; flush(): unknown };
+  stdout: ReadableStream<Uint8Array>;
+  exited: Promise<number>;
+  kill(): unknown;
+}
 export class SubprocessAcpTransport implements AcpTransport {
   private listener: (line: string) => void = () => {};
-  private process: ReturnType<typeof Bun.spawn>;
+  private process: SubprocessHandle;
   private exitListeners: Array<(error: Error) => void> = [];
   private exitError?: Error;
-  constructor(command: string[]) {
-    this.process = Bun.spawn(command, {
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "inherit",
-    });
+  constructor(commandOrProcess: string[] | SubprocessHandle) {
+    this.process = Array.isArray(commandOrProcess)
+      ? (Bun.spawn(commandOrProcess, {
+          stdin: "pipe",
+          stdout: "pipe",
+          stderr: "inherit",
+        }) as SubprocessHandle)
+      : commandOrProcess;
     void this.read().catch(() => {});
     void this.process.exited.then((code) => {
       this.exitError = new Error(`ACP subprocess exited with code ${code}`);
@@ -150,9 +164,7 @@ export class SubprocessAcpTransport implements AcpTransport {
     });
   }
   private async read() {
-    const reader = (
-      this.process.stdout as ReadableStream<Uint8Array>
-    ).getReader();
+    const reader = this.process.stdout.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
     while (true) {
@@ -173,8 +185,8 @@ export class SubprocessAcpTransport implements AcpTransport {
   }
   write(line: string) {
     if (this.exitError) throw this.exitError;
-    (this.process.stdin as Bun.FileSink).write(line + "\n");
-    (this.process.stdin as Bun.FileSink).flush();
+    this.process.stdin.write(line + "\n");
+    this.process.stdin.flush();
   }
   onLine(callback: (line: string) => void) {
     this.listener = callback;
@@ -185,7 +197,17 @@ export class SubprocessAcpTransport implements AcpTransport {
 }
 export class DockerExecAcpTransport extends SubprocessAcpTransport {
   constructor(containerName: string, command: string[]) {
-    super(["docker", "exec", "-i", containerName, ...command]);
+    if (shouldUseDockerSocket()) {
+      const socketPath = resolveDockerSocketPath();
+      if (!socketPath) {
+        throw new Error(
+          `Erneste is running inside a Docker container, but no Docker socket was found at ${process.env.ERNESTE_DOCKER_SOCKET || DEFAULT_DOCKER_SOCKET}. Mount /var/run/docker.sock into the container (or set ERNESTE_DOCKER_SOCKET / DOCKER_HOST) to manage sandboxes.`,
+        );
+      }
+      super(new DockerSocketClient(socketPath).execInteractive(containerName, command));
+    } else {
+      super(["docker", "exec", "-i", containerName, ...command]);
+    }
   }
 }
 export class AcpClient {
