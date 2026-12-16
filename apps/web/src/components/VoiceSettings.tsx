@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { MoreHorizontal, Plus } from 'lucide-react';
+import { MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import {
@@ -21,6 +21,7 @@ import {
   voiceRequest,
   type VoiceInputProvider,
   type VoiceOutputProvider,
+  type VoiceProviderPlugin,
   type VoiceStatus,
 } from '../lib/voice';
 
@@ -40,7 +41,19 @@ export function VoiceSettings() {
   const [status, setStatus] = useState<VoiceStatus>();
   const [inputProviders, setInputProviders] = useState<VoiceInputProvider[]>([]);
   const [outputProviders, setOutputProviders] = useState<VoiceOutputProvider[]>([]);
+  const [voicePlugins, setVoicePlugins] = useState<VoiceProviderPlugin[]>([]);
   const [working, setWorking] = useState(false);
+
+  // AIR Voice plugin dialog state
+  const [airDialogOpen, setAirDialogOpen] = useState(false);
+  const [airBaseUrl, setAirBaseUrl] = useState('');
+  const [airApiKey, setAirApiKey] = useState('');
+  const [airHasKey, setAirHasKey] = useState(false);
+  const [airClearKey, setAirClearKey] = useState(false);
+  const [airTesting, setAirTesting] = useState(false);
+  const [airConnecting, setAirConnecting] = useState(false);
+  const [airSyncing, setAirSyncing] = useState(false);
+  const [airTestNotice, setAirTestNotice] = useState('');
   const [notice, setNotice] = useState('');
   const [testText, setTestText] = useState('');
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -95,6 +108,7 @@ export function VoiceSettings() {
     setInputProviders(result.providers ?? []);
     const outputs = result.outputProviders ?? [];
     setOutputProviders(outputs);
+    setVoicePlugins(result.plugins ?? []);
     syncBrowserVoicePreference(outputs);
   }
 
@@ -415,6 +429,123 @@ export function VoiceSettings() {
     return match ? `${match.name} (${match.lang})` : voiceURI;
   }
 
+  const airPlugin = voicePlugins.find((p) => p.kind === 'air-voice');
+
+  function openAirDialog() {
+    setAirBaseUrl(airPlugin?.baseUrl ?? '');
+    setAirApiKey('');
+    setAirHasKey(Boolean(airPlugin?.hasKey));
+    setAirClearKey(false);
+    setAirTestNotice('');
+    setAirDialogOpen(true);
+  }
+
+  async function testAirConnection() {
+    setAirTesting(true);
+    setAirTestNotice('');
+    try {
+      const result = await voiceRequest<{
+        ok: boolean;
+        inputModels: string[];
+        outputModels: string[];
+        defaultVoice?: string;
+      }>('plugins/test', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(airPlugin ? { pluginId: airPlugin.id } : {}),
+          kind: 'air-voice',
+          baseUrl: airBaseUrl.trim(),
+          ...(airClearKey ? { apiKey: '' } : airApiKey ? { apiKey: airApiKey } : {}),
+        }),
+      });
+      const inSummary =
+        result.inputModels.length > 0
+          ? `${result.inputModels.length} input (${result.inputModels.join(', ')})`
+          : '0 input';
+      const outSummary =
+        result.outputModels.length > 0
+          ? `${result.outputModels.length} output (${result.outputModels.join(', ')})`
+          : '0 output';
+      setAirTestNotice(`Connected: discovered ${inSummary} and ${outSummary} models.`);
+    } catch (error) {
+      setAirTestNotice(error instanceof Error ? error.message : 'AIR Voice connection test failed.');
+    } finally {
+      setAirTesting(false);
+    }
+  }
+
+  async function connectAirPlugin() {
+    setAirConnecting(true);
+    setAirTestNotice('');
+    setNotice('');
+    try {
+      const result = await voiceRequest<{
+        connected: boolean;
+        importedInputs: number;
+        importedOutputs: number;
+      }>('plugins/connect', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: airPlugin?.id ?? 'air-voice',
+          kind: 'air-voice',
+          baseUrl: airBaseUrl.trim(),
+          ...(airClearKey ? { apiKey: '' } : airApiKey ? { apiKey: airApiKey } : {}),
+        }),
+      });
+      setAirDialogOpen(false);
+      window.dispatchEvent(new Event('erneste:voice-settings'));
+      await load();
+      setNotice(
+        `Connected AIR Voice: imported ${result.importedInputs} input and ${result.importedOutputs} output model${result.importedOutputs === 1 ? '' : 's'}.`,
+      );
+    } catch (error) {
+      setAirTestNotice(error instanceof Error ? error.message : 'Could not connect AIR Voice.');
+    } finally {
+      setAirConnecting(false);
+    }
+  }
+
+  async function syncAirPluginNow(pluginId: string) {
+    setAirSyncing(true);
+    setNotice('');
+    try {
+      const result = await voiceRequest<{
+        synced: boolean;
+        importedInputs: number;
+        importedOutputs: number;
+      }>(`plugins/${encodeURIComponent(pluginId)}/sync`, {
+        method: 'POST',
+      });
+      window.dispatchEvent(new Event('erneste:voice-settings'));
+      await load();
+      setNotice(
+        `Synced AIR Voice: ${result.importedInputs} input and ${result.importedOutputs} output model${result.importedOutputs === 1 ? '' : 's'}.`,
+      );
+    } catch (error) {
+      await load().catch(() => {});
+      setNotice(error instanceof Error ? error.message : 'AIR Voice sync failed.');
+    } finally {
+      setAirSyncing(false);
+    }
+  }
+
+  async function disconnectAirPlugin(pluginId: string) {
+    setWorking(true);
+    setNotice('');
+    try {
+      await voiceRequest(`plugins/${encodeURIComponent(pluginId)}`, {
+        method: 'DELETE',
+      });
+      window.dispatchEvent(new Event('erneste:voice-settings'));
+      await load();
+      setNotice('Disconnected AIR Voice and removed its imported models.');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not disconnect AIR Voice.');
+    } finally {
+      setWorking(false);
+    }
+  }
+
   const activeOutput = outputProviders.find((p) => p.active);
 
   return (
@@ -467,6 +598,9 @@ export function VoiceSettings() {
                     <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
                       {providerTypeLabel(p.provider)}
                     </Badge>
+                    {p.provider === 'openai' && p.pluginId === 'air-voice' && (
+                      <Badge className="shrink-0 px-1.5 py-0 text-[10px]">AIR Voice</Badge>
+                    )}
                     {p.active && (
                       <Badge className="shrink-0 border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-400">
                         Active
@@ -596,6 +730,9 @@ export function VoiceSettings() {
                     <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
                       {providerTypeLabel(p.provider)}
                     </Badge>
+                    {p.provider === 'openai' && p.pluginId === 'air-voice' && (
+                      <Badge className="shrink-0 px-1.5 py-0 text-[10px]">AIR Voice</Badge>
+                    )}
                     {p.active && (
                       <Badge className="shrink-0 border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-400">
                         Active
@@ -678,6 +815,111 @@ export function VoiceSettings() {
           <p>Speech playback is unavailable in this browser.</p>
         )}
         {speech.error && <p role="status">{speech.error}</p>}
+      </section>
+
+      <section className="space-y-2">
+        <div className="tools-section-heading">
+          <h3>Voice provider plugins</h3>
+        </div>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3">
+          <div className="group col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5">
+            <span className="min-w-0">
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="truncate font-medium">AIR Voice</span>
+                <Badge className="shrink-0 px-1.5 py-0 text-[10px]">Input &amp; Output</Badge>
+                {airPlugin?.connected ? (
+                  airPlugin.lastSyncError ? (
+                    <Badge className="shrink-0 border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-400">
+                      Sync error
+                    </Badge>
+                  ) : (
+                    <Badge className="shrink-0 border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-400">
+                      Connected
+                    </Badge>
+                  )
+                ) : (
+                  <Badge className="shrink-0 px-1.5 py-0 text-[10px]">Not connected</Badge>
+                )}
+                {airPlugin?.hasKey && (
+                  <Badge className="shrink-0 px-1.5 py-0 text-[10px]">Key saved</Badge>
+                )}
+              </span>
+              <small className="block truncate text-[var(--muted-foreground)]">
+                {airPlugin?.connected
+                  ? `${airPlugin.baseUrl} · ${airPlugin.importedInputCount ?? 0} input · ${airPlugin.importedOutputCount ?? 0} output${airPlugin.lastSyncedAt ? ` · Synced ${new Date(airPlugin.lastSyncedAt).toLocaleTimeString()}` : ''}`
+                  : 'Connect an AIR server to automatically import and periodically sync transcription (STT) and speech (TTS) models.'}
+              </small>
+              {airPlugin?.lastSyncError && (
+                <small className="block truncate text-amber-400">
+                  Last sync failed: {airPlugin.lastSyncError}
+                </small>
+              )}
+            </span>
+            {status?.canConfigure && (
+              <div className="flex items-center gap-1.5">
+                {airPlugin?.connected ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={working || airSyncing}
+                      onClick={() => void syncAirPluginNow(airPlugin.id)}
+                    >
+                      <RefreshCw size={13} className={airSyncing ? 'animate-spin' : ''} />
+                      {airSyncing ? 'Syncing…' : 'Sync now'}
+                    </Button>
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <button
+                          type="button"
+                          aria-label="Actions for AIR Voice"
+                          className="m-0! flex size-8 items-center justify-center rounded-md border-0! bg-transparent! p-0! text-[var(--muted-foreground)] hover:bg-white/5! hover:text-[var(--text)]!"
+                        >
+                          <MoreHorizontal size={16} />
+                        </button>
+                      </PopoverTrigger>
+                      <PopoverPortal>
+                        <PopoverContent
+                          className="session-action-menu z-[200]"
+                          side="bottom"
+                          align="end"
+                          sideOffset={4}
+                        >
+                          <button type="button" onClick={openAirDialog}>
+                            Configure
+                          </button>
+                          <button
+                            type="button"
+                            disabled={airSyncing}
+                            onClick={() => void syncAirPluginNow(airPlugin.id)}
+                          >
+                            Sync models now
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void disconnectAirPlugin(airPlugin.id)}
+                          >
+                            Disconnect
+                          </button>
+                        </PopoverContent>
+                      </PopoverPortal>
+                    </Popover>
+                  </>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={working}
+                    onClick={openAirDialog}
+                  >
+                    Connect
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       </section>
 
       <VoicePlayground
@@ -1112,6 +1354,83 @@ export function VoiceSettings() {
                   {speech.active ? 'Stop preview' : 'Play preview'}
                 </Button>
               )}
+            </div>
+          </DialogContent>
+        </DialogPortal>
+      </Dialog>
+
+      <Dialog open={airDialogOpen} onOpenChange={setAirDialogOpen}>
+        <DialogPortal>
+          <DialogOverlay className="overlay nested-overlay" />
+          <DialogContent className="modal nested-dialog space-y-3" aria-describedby={undefined}>
+            <DialogTitle>
+              {airPlugin?.connected ? 'Configure AIR Voice' : 'Connect AIR Voice'}
+            </DialogTitle>
+            <p className="text-xs text-[var(--muted-foreground)]">
+              Connect an AIR server to automatically import its transcription (input) and speech
+              (output) models and keep them periodically synced.
+            </p>
+            <label className="block space-y-1">
+              <span>Base URL</span>
+              <Input
+                value={airBaseUrl}
+                placeholder="http://andrewmini:1235"
+                onChange={(e) => setAirBaseUrl(e.target.value)}
+              />
+            </label>
+            <label className="block space-y-1">
+              <span>API key (optional)</span>
+              <Input
+                type="password"
+                autoComplete="new-password"
+                value={airApiKey}
+                placeholder={airHasKey && !airClearKey ? 'Key saved' : 'Leave blank if auth is disabled'}
+                onChange={(e) => {
+                  setAirApiKey(e.target.value);
+                  setAirClearKey(false);
+                }}
+              />
+            </label>
+            {airHasKey && !airClearKey && (
+              <Button type="button" variant="outline" size="sm" onClick={() => setAirClearKey(true)}>
+                Clear saved key
+              </Button>
+            )}
+            {airTestNotice && (
+              <p role="status" className="text-xs text-[var(--muted-foreground)]">
+                {airTestNotice}
+              </p>
+            )}
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={airTesting || airConnecting || !airBaseUrl.trim()}
+                onClick={() => void testAirConnection()}
+              >
+                {airTesting ? 'Testing…' : 'Test connection'}
+              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setAirDialogOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  disabled={airConnecting || airTesting || !airBaseUrl.trim()}
+                  onClick={() => void connectAirPlugin()}
+                >
+                  {airConnecting
+                    ? 'Connecting…'
+                    : airPlugin?.connected
+                      ? 'Save & Sync'
+                      : 'Connect'}
+                </Button>
+              </div>
             </div>
           </DialogContent>
         </DialogPortal>

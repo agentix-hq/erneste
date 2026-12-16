@@ -1,15 +1,18 @@
 import { createApp } from './app';
 import { createDb } from './db';
 import { createRuntime } from './runtime';
+import { startVoicePluginSyncLoop } from './voice';
 
 const port = Number(process.env.PORT ?? 3001);
 const db = createDb();
 const runtime = createRuntime(db);
 const app = createApp(db, { runtime });
 await runtime.start();
+const voiceSyncLoop = startVoicePluginSyncLoop(db);
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {
+    voiceSyncLoop.stop();
     void runtime.stop().then(
       () => process.exit(0),
       (error) => {

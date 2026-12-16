@@ -7,13 +7,26 @@ export type VoiceSettings =
 
 export type VoiceInputProvider =
   | { id: string; name: string; active: boolean; provider: 'browser'; lang?: string }
-  | { id: string; name: string; active: boolean; provider: 'openai'; baseUrl: string; model: string; hasKey?: boolean; apiKey?: string }
+  | { id: string; name: string; active: boolean; provider: 'openai'; baseUrl: string; model: string; hasKey?: boolean; apiKey?: string; pluginId?: string }
   | { id: string; name: string; active: boolean; provider: 'wyoming'; host: string; port: number; model?: string };
 
 export type VoiceOutputProvider =
   | { id: string; name: string; active: boolean; provider: 'browser'; voiceURI?: string }
-  | { id: string; name: string; active: boolean; provider: 'openai'; baseUrl: string; model: string; voice?: string; hasKey?: boolean; apiKey?: string }
+  | { id: string; name: string; active: boolean; provider: 'openai'; baseUrl: string; model: string; voice?: string; hasKey?: boolean; apiKey?: string; pluginId?: string }
   | { id: string; name: string; active: boolean; provider: 'wyoming'; host: string; port: number; voice?: string };
+
+export type VoiceProviderPlugin = {
+  id: string;
+  kind: 'air-voice';
+  name: string;
+  baseUrl: string;
+  hasKey?: boolean;
+  connected: boolean;
+  lastSyncedAt?: string;
+  lastSyncError?: string;
+  importedInputCount?: number;
+  importedOutputCount?: number;
+};
 
 export type SttCompareTarget = { providerId: string; model?: string };
 
@@ -107,6 +120,7 @@ export type VoiceStatus = {
   settings?: VoiceSettings;
   providers?: VoiceInputProvider[];
   outputProviders?: VoiceOutputProvider[];
+  plugins?: VoiceProviderPlugin[];
 };
 
 type BrowserSpeechRecognition = {

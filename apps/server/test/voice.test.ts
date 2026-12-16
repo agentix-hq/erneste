@@ -409,3 +409,149 @@ test('POST /api/voice/playground/stt-compare enforces auth, canConfigure, WAV va
   const badJsonTargets = await request('playground/stt-compare', 'POST', createCompareForm('{not-json'));
   expect(badJsonTargets.status).toBe(400);
 });
+
+test('AIR Voice plugin tests connection, auto-imports STT/TTS models, syncs additions/removals, and disconnects cleanly', async () => {
+  const { request } = await setup();
+  const previousKey = process.env.ERNESTE_SECRET_KEY;
+  process.env.ERNESTE_SECRET_KEY = 'test-deployment-secret';
+  cleanup.push(() => {
+    if (previousKey === undefined) delete process.env.ERNESTE_SECRET_KEY;
+    else process.env.ERNESTE_SECRET_KEY = previousKey;
+  });
+
+  let modelsList = [
+    { id: 'qwen3-32b', object: 'model', created: 1700000000, owned_by: 'omlx', capability: 'llm' },
+    { id: 'parakeet-ultra', object: 'model', created: 1700000000, owned_by: 'macos-speech', capability: 'transcription' },
+    { id: 'phonon-40m-multilingual', object: 'model', created: 1700000000, owned_by: 'phonon-tts', capability: 'speech' },
+  ];
+  const seenAuth: Array<string | null> = [];
+
+  const airServer = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(req) {
+      const path = new URL(req.url).pathname;
+      const auth = req.headers.get('authorization');
+      seenAuth.push(auth);
+      if (auth !== 'Bearer air-secret-token') {
+        return Response.json({ error: { message: 'Invalid token' } }, { status: 401 });
+      }
+      if (path === '/v1/models') {
+        return Response.json({ object: 'list', data: modelsList });
+      }
+      if (path === '/v1/audio/voices') {
+        return Response.json({
+          model: 'phonon-40m-multilingual',
+          default_voice: 'Easton',
+          voices: ['Easton'],
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    },
+  });
+  cleanup.push(() => { void airServer.stop(true); });
+
+  const baseUrl = airServer.url.href.replace(/\/$/, '');
+
+  // Seed a manual provider so we verify AIR sync never clobbers manual providers
+  const seedSave = await request('settings', 'PUT', JSON.stringify({
+    providers: [{ id: 'manual-browser', name: 'Browser', active: false, provider: 'browser' }],
+    outputProviders: [{ id: 'browser-default', name: 'Browser speech', active: true, provider: 'browser', voiceURI: '' }],
+  }));
+  expect(seedSave.status).toBe(200);
+
+  // 1. Test connection with wrong key fails with 502
+  const badTest = await request('plugins/test', 'POST', JSON.stringify({
+    kind: 'air-voice',
+    baseUrl,
+    apiKey: 'wrong-token',
+  }));
+  expect(badTest.status).toBe(502);
+
+  // 2. Test connection with valid key discovers only transcription & speech models
+  const okTest = await request('plugins/test', 'POST', JSON.stringify({
+    kind: 'air-voice',
+    baseUrl,
+    apiKey: 'air-secret-token',
+  }));
+  expect(okTest.status).toBe(200);
+  expect(await okTest.json()).toEqual({
+    ok: true,
+    inputModels: ['parakeet-ultra'],
+    outputModels: ['phonon-40m-multilingual'],
+    defaultVoice: 'Easton',
+    voices: ['Easton'],
+  });
+
+  // 3. Connect AIR Voice -> auto-imports input and output models
+  const connectRes = await request('plugins/connect', 'POST', JSON.stringify({
+    kind: 'air-voice',
+    baseUrl,
+    apiKey: 'air-secret-token',
+  }));
+  expect(connectRes.status).toBe(200);
+  const connectBody = await connectRes.json();
+  expect(connectBody.connected).toBe(true);
+  expect(connectBody.importedInputs).toBe(1);
+  expect(connectBody.importedOutputs).toBe(1);
+  expect(connectBody.plugin).toMatchObject({
+    id: 'air-voice',
+    kind: 'air-voice',
+    name: 'AIR Voice',
+    baseUrl,
+    hasKey: true,
+    connected: true,
+    importedInputCount: 1,
+    importedOutputCount: 1,
+  });
+
+  const settingsAfterConnect = await (await request('settings')).json();
+  expect(settingsAfterConnect.providers).toHaveLength(2);
+  expect(settingsAfterConnect.providers.find((p: { id: string }) => p.id === 'air-stt-parakeet-ultra')).toMatchObject({
+    name: 'AIR Voice · parakeet-ultra',
+    provider: 'openai',
+    baseUrl,
+    model: 'parakeet-ultra',
+    pluginId: 'air-voice',
+    hasKey: true,
+  });
+  expect(settingsAfterConnect.outputProviders.find((p: { id: string }) => p.id === 'air-tts-phonon-40m-multilingual')).toMatchObject({
+    name: 'AIR Voice · phonon-40m-multilingual',
+    provider: 'openai',
+    baseUrl,
+    model: 'phonon-40m-multilingual',
+    voice: 'Easton',
+    pluginId: 'air-voice',
+    hasKey: true,
+  });
+
+  // 4. Sync after models change on AIR server: add whisper-v3, remove phonon-40m-multilingual
+  modelsList = [
+    { id: 'parakeet-ultra', object: 'model', created: 1700000000, owned_by: 'macos-speech', capability: 'transcription' },
+    { id: 'whisper-v3', object: 'model', created: 1700000000, owned_by: 'macos-speech', capability: 'transcription' },
+  ];
+  const syncRes = await request('plugins/air-voice/sync', 'POST');
+  expect(syncRes.status).toBe(200);
+  const syncBody = await syncRes.json();
+  expect(syncBody.inputModels).toEqual(['parakeet-ultra', 'whisper-v3']);
+  expect(syncBody.outputModels).toEqual([]);
+
+  const settingsAfterSync = await (await request('settings')).json();
+  expect(settingsAfterSync.providers.map((p: { id: string }) => p.id)).toEqual([
+    'manual-browser',
+    'air-stt-parakeet-ultra',
+    'air-stt-whisper-v3',
+  ]);
+  expect(settingsAfterSync.outputProviders.map((p: { id: string }) => p.id)).toEqual([
+    'browser-default',
+  ]);
+
+  // 5. Disconnect AIR Voice -> removes plugin and its imported providers, keeps manual providers
+  const disconnectRes = await request('plugins/air-voice', 'DELETE');
+  expect(disconnectRes.status).toBe(200);
+  const settingsAfterDisconnect = await (await request('settings')).json();
+  expect(settingsAfterDisconnect.plugins).toEqual([]);
+  expect(settingsAfterDisconnect.providers.map((p: { id: string }) => p.id)).toEqual(['manual-browser']);
+  expect(settingsAfterDisconnect.outputProviders.map((p: { id: string }) => p.id)).toEqual(['browser-default']);
+  expect(seenAuth.every((a) => a !== null)).toBe(true);
+});

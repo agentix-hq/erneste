@@ -35,6 +35,7 @@ const inputProviderSchema = z.discriminatedUnion('provider', [
   z.object({
     id: field, name: field, active: z.boolean(),
     provider: z.literal('openai'), model: field, baseUrl: httpUrl, apiKey: apiKeyField,
+    pluginId: field.optional(),
   }),
   z.object({
     id: field, name: field, active: z.boolean(),
@@ -50,12 +51,27 @@ const outputProviderSchema = z.discriminatedUnion('provider', [
   z.object({
     id: field, name: field, active: z.boolean(),
     provider: z.literal('openai'), model: field, voice: field.optional(), baseUrl: httpUrl, apiKey: apiKeyField,
+    pluginId: field.optional(),
   }),
   z.object({
     id: field, name: field, active: z.boolean(),
     provider: z.literal('wyoming'), voice: field.optional(), host: hostField, port: portField,
   }),
 ]);
+
+const voicePluginTestSchema = z.object({
+  pluginId: field.optional(),
+  kind: z.literal('air-voice'),
+  baseUrl: httpUrl,
+  apiKey: apiKeyField,
+});
+
+const voicePluginConnectSchema = z.object({
+  id: field.optional(),
+  kind: z.literal('air-voice'),
+  baseUrl: httpUrl,
+  apiKey: apiKeyField,
+});
 
 const multiConfigSchema = z.object({
   providers: z.array(inputProviderSchema).max(32),
@@ -134,6 +150,321 @@ type OutputProviderInput = z.infer<typeof outputProviderSchema>;
 type StoredOutputProvider =
   | Extract<OutputProviderInput, { provider: 'browser' | 'wyoming' }>
   | (Omit<Extract<OutputProviderInput, { provider: 'openai' }>, 'apiKey'> & { keyEnc?: string });
+
+export type StoredVoicePlugin = {
+  id: string;
+  kind: 'air-voice';
+  name: string;
+  baseUrl: string;
+  keyEnc?: string;
+  connected: boolean;
+  lastSyncedAt?: string;
+  lastSyncError?: string;
+  importedInputIds?: string[];
+  importedOutputIds?: string[];
+};
+
+const airModelsResponseSchema = z.object({
+  data: z.array(
+    z.object({
+      id: field,
+      capability: z.string().optional(),
+      owned_by: z.string().optional(),
+    }),
+  ),
+});
+
+const airVoicesResponseSchema = z.object({
+  model: z.string().optional(),
+  default_voice: z.string().optional(),
+  voices: z.array(z.string()).optional(),
+});
+
+function normalizeAirBaseUrl(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, '').replace(/\/v1$/, '');
+}
+
+function makeAirProviderId(prefix: 'air-stt' | 'air-tts', modelId: string): string {
+  const safe = modelId.replace(/[^a-zA-Z0-9._-]/g, '_');
+  return `${prefix}-${safe}`.slice(0, 256);
+}
+
+async function readAirError(response: Response, signal: AbortSignal): Promise<string> {
+  const errBody = await read(response.body, 4096, signal).then((b) => b.toString().trim()).catch(() => '');
+  let detail = '';
+  if (errBody) {
+    try {
+      const parsed = JSON.parse(errBody);
+      const msg = parsed?.error?.message ?? parsed?.message ?? parsed?.error;
+      const code = parsed?.error?.code;
+      detail = [code, typeof msg === 'string' ? msg : ''].filter(Boolean).join(': ');
+    } catch {
+      detail = errBody.slice(0, 200);
+    }
+  }
+  return `AIR server returned HTTP ${response.status}${detail ? ` (${detail})` : ''}`;
+}
+
+export async function discoverAirModels(
+  baseUrl: string,
+  apiKey: string | undefined,
+  signal: AbortSignal,
+): Promise<{
+  inputModels: string[];
+  outputModels: string[];
+  defaultVoice?: string;
+  voices?: string[];
+}> {
+  const base = normalizeAirBaseUrl(baseUrl);
+  const headers: Record<string, string> = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
+
+  const modelsRes = await fetch(`${base}/v1/models`, {
+    method: 'GET',
+    headers,
+    signal,
+    redirect: 'error',
+  });
+  if (!modelsRes.ok) {
+    throw new Error(await readAirError(modelsRes, signal));
+  }
+  const modelsBody = (await read(modelsRes.body, responseLimit, signal)).toString().trim();
+  const parsedModels = airModelsResponseSchema.parse(JSON.parse(modelsBody));
+
+  const inputModels = [...new Set(
+    parsedModels.data
+      .filter((m) => m.capability === 'transcription')
+      .map((m) => m.id),
+  )];
+  const outputModels = [...new Set(
+    parsedModels.data
+      .filter((m) => m.capability === 'speech')
+      .map((m) => m.id),
+  )];
+
+  let defaultVoice: string | undefined;
+  let voices: string[] | undefined;
+  try {
+    const voicesRes = await fetch(`${base}/v1/audio/voices`, {
+      method: 'GET',
+      headers,
+      signal,
+      redirect: 'error',
+    });
+    if (voicesRes.ok) {
+      const voicesBody = (await read(voicesRes.body, responseLimit, signal)).toString().trim();
+      const parsedVoices = airVoicesResponseSchema.parse(JSON.parse(voicesBody));
+      if (parsedVoices.default_voice?.trim()) defaultVoice = parsedVoices.default_voice.trim();
+      if (parsedVoices.voices && parsedVoices.voices.length > 0) voices = parsedVoices.voices;
+    }
+  } catch {
+    // Voices endpoint is best-effort; model discovery still succeeds.
+  }
+
+  return { inputModels, outputModels, defaultVoice, voices };
+}
+
+function loadVoicePlugins(db: ErnesteDb): StoredVoicePlugin[] {
+  const row = db.select().from(appSettings).where(eq(appSettings.key, 'voice_plugins')).get();
+  if (!row) return [];
+  try {
+    const parsed = JSON.parse(row.value);
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.plugins)) {
+      return parsed.plugins;
+    }
+  } catch {
+    // Ignore malformed data
+  }
+  return [];
+}
+
+function saveVoicePlugins(db: ErnesteDb, plugins: StoredVoicePlugin[], now: string) {
+  const row = { key: 'voice_plugins', value: JSON.stringify({ plugins }), updatedAt: now };
+  db.insert(appSettings).values(row).onConflictDoUpdate({ target: appSettings.key, set: row }).run();
+}
+
+function serializeVoicePlugin(plugin: StoredVoicePlugin) {
+  const { keyEnc, ...rest } = plugin;
+  return {
+    ...rest,
+    hasKey: Boolean(keyEnc),
+    importedInputCount: plugin.importedInputIds?.length ?? 0,
+    importedOutputCount: plugin.importedOutputIds?.length ?? 0,
+  };
+}
+
+function loadStoredInputs(db: ErnesteDb): StoredInputProvider[] {
+  const row = db.select().from(appSettings).where(eq(appSettings.key, 'voice_input')).get();
+  if (!row) return [];
+  const parsed = JSON.parse(row.value);
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && typeof parsed === 'object' && 'providers' in parsed && Array.isArray(parsed.providers)) {
+    return parsed.providers;
+  }
+  if (parsed && typeof parsed === 'object' && parsed.provider && parsed.provider !== 'off') {
+    const name = parsed.provider === 'wyoming' ? 'Wyoming' : 'OpenAI-compatible';
+    return [{ id: 'default', name, active: true, ...parsed }];
+  }
+  return [];
+}
+
+function loadStoredOutputs(db: ErnesteDb): StoredOutputProvider[] {
+  const row = db.select().from(appSettings).where(eq(appSettings.key, 'voice_output')).get();
+  if (!row) return defaultOutputProviders;
+  const parsed = JSON.parse(row.value);
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && typeof parsed === 'object' && 'providers' in parsed && Array.isArray(parsed.providers)) {
+    return parsed.providers;
+  }
+  return defaultOutputProviders;
+}
+
+export async function syncAirVoicePlugin(
+  db: ErnesteDb,
+  pluginId: string,
+  signal: AbortSignal,
+): Promise<{
+  plugin: StoredVoicePlugin;
+  inputModels: string[];
+  outputModels: string[];
+  defaultVoice?: string;
+}> {
+  const plugins = loadVoicePlugins(db);
+  const idx = plugins.findIndex((p) => p.id === pluginId);
+  if (idx === -1) throw new Error('Voice provider plugin not found');
+  const plugin = plugins[idx]!;
+  const now = new Date().toISOString();
+  const apiKey = plugin.keyEnc ? decryptSecret(plugin.keyEnc, getOAuthSecretKey()) : undefined;
+
+  try {
+    const discovered = await discoverAirModels(plugin.baseUrl, apiKey, signal);
+    const normalizedBase = normalizeAirBaseUrl(plugin.baseUrl);
+
+    // Reconcile voice input providers
+    const existingInputs = loadStoredInputs(db);
+    const prevPluginInputs = new Map(
+      existingInputs
+        .filter((p) => p.provider === 'openai' && p.pluginId === plugin.id)
+        .map((p) => [p.id, p]),
+    );
+    const keptInputs = existingInputs.filter(
+      (p) => !(p.provider === 'openai' && p.pluginId === plugin.id),
+    );
+    const importedInputIds: string[] = [];
+    const nextPluginInputs: StoredInputProvider[] = discovered.inputModels.map((modelId) => {
+      const id = makeAirProviderId('air-stt', modelId);
+      importedInputIds.push(id);
+      const prev = prevPluginInputs.get(id);
+      return {
+        id,
+        name: `AIR Voice · ${modelId}`,
+        active: prev ? prev.active : false,
+        provider: 'openai' as const,
+        baseUrl: normalizedBase,
+        model: modelId,
+        pluginId: plugin.id,
+        ...(plugin.keyEnc ? { keyEnc: plugin.keyEnc } : {}),
+      };
+    });
+    const nextInputs = [...keptInputs, ...nextPluginInputs];
+    const inRow = { key: 'voice_input', value: JSON.stringify({ providers: nextInputs }), updatedAt: now };
+    db.insert(appSettings).values(inRow).onConflictDoUpdate({ target: appSettings.key, set: inRow }).run();
+
+    // Reconcile voice output providers
+    const existingOutputs = loadStoredOutputs(db);
+    const prevPluginOutputs = new Map(
+      existingOutputs
+        .filter((p) => p.provider === 'openai' && p.pluginId === plugin.id)
+        .map((p) => [p.id, p]),
+    );
+    const keptOutputs = existingOutputs.filter(
+      (p) => !(p.provider === 'openai' && p.pluginId === plugin.id),
+    );
+    const importedOutputIds: string[] = [];
+    const nextPluginOutputs: StoredOutputProvider[] = discovered.outputModels.map((modelId) => {
+      const id = makeAirProviderId('air-tts', modelId);
+      importedOutputIds.push(id);
+      const prev = prevPluginOutputs.get(id);
+      const existingVoice = prev && prev.provider === 'openai' ? prev.voice : undefined;
+      const voice = existingVoice ?? discovered.defaultVoice;
+      return {
+        id,
+        name: `AIR Voice · ${modelId}`,
+        active: prev ? prev.active : false,
+        provider: 'openai' as const,
+        baseUrl: normalizedBase,
+        model: modelId,
+        ...(voice ? { voice } : {}),
+        pluginId: plugin.id,
+        ...(plugin.keyEnc ? { keyEnc: plugin.keyEnc } : {}),
+      };
+    });
+    const nextOutputs = [...keptOutputs, ...nextPluginOutputs];
+    const outRow = { key: 'voice_output', value: JSON.stringify({ providers: nextOutputs }), updatedAt: now };
+    db.insert(appSettings).values(outRow).onConflictDoUpdate({ target: appSettings.key, set: outRow }).run();
+
+    const updatedPlugin: StoredVoicePlugin = {
+      ...plugin,
+      baseUrl: normalizedBase,
+      connected: true,
+      lastSyncedAt: now,
+      lastSyncError: undefined,
+      importedInputIds,
+      importedOutputIds,
+    };
+    const nextPlugins = plugins.map((p, i) => (i === idx ? updatedPlugin : p));
+    saveVoicePlugins(db, nextPlugins, now);
+
+    return {
+      plugin: updatedPlugin,
+      inputModels: discovered.inputModels,
+      outputModels: discovered.outputModels,
+      defaultVoice: discovered.defaultVoice,
+    };
+  } catch (err) {
+    const message = err instanceof Error && err.message ? err.message : 'Failed to sync AIR Voice models';
+    const updatedPlugin: StoredVoicePlugin = {
+      ...plugin,
+      lastSyncError: message,
+    };
+    const nextPlugins = plugins.map((p, i) => (i === idx ? updatedPlugin : p));
+    saveVoicePlugins(db, nextPlugins, now);
+    throw err;
+  }
+}
+
+export function startVoicePluginSyncLoop(
+  db: ErnesteDb,
+  intervalMs = Number(process.env.ERNESTE_VOICE_PLUGIN_SYNC_INTERVAL_MS ?? 300_000),
+): { stop: () => void } {
+  if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
+    return { stop: () => {} };
+  }
+  let running = false;
+  const timer = setInterval(() => {
+    if (running) return;
+    running = true;
+    void (async () => {
+      try {
+        const plugins = loadVoicePlugins(db).filter((p) => p.connected && p.kind === 'air-voice');
+        for (const plugin of plugins) {
+          try {
+            await syncAirVoicePlugin(db, plugin.id, AbortSignal.timeout(15_000));
+          } catch {
+            // Error is recorded on plugin.lastSyncError
+          }
+        }
+      } finally {
+        running = false;
+      }
+    })();
+  }, intervalMs);
+  if (typeof timer === 'object' && 'unref' in timer && typeof timer.unref === 'function') {
+    timer.unref();
+  }
+  return {
+    stop: () => clearInterval(timer),
+  };
+}
 
 type Stored =
   | { provider: 'off' }
@@ -314,31 +645,8 @@ const defaultOutputProviders: StoredOutputProvider[] = [
 ];
 
 export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) {
-  const loadInputs = (): StoredInputProvider[] => {
-    const row = db.select().from(appSettings).where(eq(appSettings.key, 'voice_input')).get();
-    if (!row) return [];
-    const parsed = JSON.parse(row.value);
-    if (Array.isArray(parsed)) return parsed;
-    if (parsed && typeof parsed === 'object' && 'providers' in parsed && Array.isArray(parsed.providers)) {
-      return parsed.providers;
-    }
-    if (parsed && typeof parsed === 'object' && parsed.provider && parsed.provider !== 'off') {
-      const name = parsed.provider === 'wyoming' ? 'Wyoming' : 'OpenAI-compatible';
-      return [{ id: 'default', name, active: true, ...parsed }];
-    }
-    return [];
-  };
-
-  const loadOutputs = (): StoredOutputProvider[] => {
-    const row = db.select().from(appSettings).where(eq(appSettings.key, 'voice_output')).get();
-    if (!row) return defaultOutputProviders;
-    const parsed = JSON.parse(row.value);
-    if (Array.isArray(parsed)) return parsed;
-    if (parsed && typeof parsed === 'object' && 'providers' in parsed && Array.isArray(parsed.providers)) {
-      return parsed.providers;
-    }
-    return defaultOutputProviders;
-  };
+  const loadInputs = (): StoredInputProvider[] => loadStoredInputs(db);
+  const loadOutputs = (): StoredOutputProvider[] => loadStoredOutputs(db);
 
   const authenticate = async (c: {
     req: { raw: Request; method: string; header: (name: string) => string | undefined };
@@ -377,6 +685,146 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
   };
 
   return new Hono()
+    .post('/api/voice/plugins/test', async (c) => {
+      const authResult = await authenticate(c);
+      if ('error' in authResult) return authResult.error;
+      if (!authResult.canConfigure) return c.json({ error: 'Forbidden' }, 403);
+      const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(15_000)]);
+      let parsed: z.infer<typeof voicePluginTestSchema>;
+      try {
+        const raw = await read(c.req.raw.body, 8192, signal);
+        parsed = voicePluginTestSchema.parse(JSON.parse(raw.toString()));
+      } catch {
+        return c.json({ error: 'Invalid plugin test request. Check the base URL.' }, 400);
+      }
+      const existing = parsed.pluginId
+        ? loadVoicePlugins(db).find((p) => p.id === parsed.pluginId)
+        : undefined;
+      let resolvedKey: string | undefined;
+      if (parsed.apiKey !== undefined) {
+        resolvedKey = parsed.apiKey || undefined;
+      } else if (existing?.keyEnc && normalizeAirBaseUrl(parsed.baseUrl) === normalizeAirBaseUrl(existing.baseUrl)) {
+        resolvedKey = decryptSecret(existing.keyEnc, getOAuthSecretKey());
+      }
+      try {
+        const result = await discoverAirModels(parsed.baseUrl, resolvedKey, signal);
+        return c.json({
+          ok: true,
+          inputModels: result.inputModels,
+          outputModels: result.outputModels,
+          ...(result.defaultVoice ? { defaultVoice: result.defaultVoice } : {}),
+          ...(result.voices ? { voices: result.voices } : {}),
+        });
+      } catch (err) {
+        const detail = err instanceof Error && err.message ? err.message : 'Could not reach AIR Voice server';
+        return c.json({ error: signal.aborted ? 'AIR Voice server timed out' : detail }, signal.aborted ? 504 : 502);
+      }
+    })
+    .post('/api/voice/plugins/connect', async (c) => {
+      const authResult = await authenticate(c);
+      if ('error' in authResult) return authResult.error;
+      if (!authResult.canConfigure) return c.json({ error: 'Forbidden' }, 403);
+      const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(20_000)]);
+      let parsed: z.infer<typeof voicePluginConnectSchema>;
+      try {
+        const raw = await read(c.req.raw.body, 8192, signal);
+        parsed = voicePluginConnectSchema.parse(JSON.parse(raw.toString()));
+      } catch {
+        return c.json({ error: 'Invalid plugin configuration. Check the base URL.' }, 400);
+      }
+      if (parsed.apiKey && !process.env.ERNESTE_SECRET_KEY?.trim()) {
+        return c.json({ error: 'Set ERNESTE_SECRET_KEY on the server before saving an API key.' }, 400);
+      }
+      const pluginId = parsed.id ?? 'air-voice';
+      const plugins = loadVoicePlugins(db);
+      const existing = plugins.find((p) => p.id === pluginId);
+      const normalizedBase = normalizeAirBaseUrl(parsed.baseUrl);
+      const keyEnc = parsed.apiKey
+        ? encryptSecret(parsed.apiKey, getOAuthSecretKey())
+        : parsed.apiKey === undefined && existing?.keyEnc && normalizedBase === normalizeAirBaseUrl(existing.baseUrl)
+          ? existing.keyEnc
+          : undefined;
+      const now = new Date().toISOString();
+      const nextPlugin: StoredVoicePlugin = {
+        id: pluginId,
+        kind: 'air-voice',
+        name: 'AIR Voice',
+        baseUrl: normalizedBase,
+        ...(keyEnc ? { keyEnc } : {}),
+        connected: true,
+        lastSyncedAt: existing?.lastSyncedAt,
+        lastSyncError: undefined,
+        importedInputIds: existing?.importedInputIds ?? [],
+        importedOutputIds: existing?.importedOutputIds ?? [],
+      };
+      const nextPlugins = existing
+        ? plugins.map((p) => (p.id === pluginId ? nextPlugin : p))
+        : [...plugins, nextPlugin];
+      saveVoicePlugins(db, nextPlugins, now);
+      try {
+        const synced = await syncAirVoicePlugin(db, pluginId, signal);
+        return c.json({
+          connected: true,
+          plugin: serializeVoicePlugin(synced.plugin),
+          importedInputs: synced.inputModels.length,
+          importedOutputs: synced.outputModels.length,
+          inputModels: synced.inputModels,
+          outputModels: synced.outputModels,
+        });
+      } catch (err) {
+        // Roll back newly created plugin on initial connect failure so user isn't stuck with broken state
+        if (!existing) {
+          saveVoicePlugins(db, plugins, now);
+        }
+        const detail = err instanceof Error && err.message ? err.message : 'Could not connect to AIR Voice server';
+        return c.json({ error: signal.aborted ? 'AIR Voice server timed out' : detail }, signal.aborted ? 504 : 502);
+      }
+    })
+    .post('/api/voice/plugins/:id/sync', async (c) => {
+      const authResult = await authenticate(c);
+      if ('error' in authResult) return authResult.error;
+      if (!authResult.canConfigure) return c.json({ error: 'Forbidden' }, 403);
+      const pluginId = c.req.param('id');
+      const existing = loadVoicePlugins(db).find((p) => p.id === pluginId);
+      if (!existing) return c.json({ error: 'Voice provider plugin not found' }, 404);
+      const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(20_000)]);
+      try {
+        const synced = await syncAirVoicePlugin(db, pluginId, signal);
+        return c.json({
+          synced: true,
+          plugin: serializeVoicePlugin(synced.plugin),
+          importedInputs: synced.inputModels.length,
+          importedOutputs: synced.outputModels.length,
+          inputModels: synced.inputModels,
+          outputModels: synced.outputModels,
+        });
+      } catch (err) {
+        const detail = err instanceof Error && err.message ? err.message : 'Failed to sync AIR Voice models';
+        return c.json({ error: signal.aborted ? 'AIR Voice server timed out' : detail }, signal.aborted ? 504 : 502);
+      }
+    })
+    .delete('/api/voice/plugins/:id', async (c) => {
+      const authResult = await authenticate(c);
+      if ('error' in authResult) return authResult.error;
+      if (!authResult.canConfigure) return c.json({ error: 'Forbidden' }, 403);
+      const pluginId = c.req.param('id');
+      const plugins = loadVoicePlugins(db);
+      const existing = plugins.find((p) => p.id === pluginId);
+      if (!existing) return c.json({ error: 'Voice provider plugin not found' }, 404);
+      const now = new Date().toISOString();
+      saveVoicePlugins(db, plugins.filter((p) => p.id !== pluginId), now);
+
+      // Remove providers managed by this plugin
+      const nextInputs = loadInputs().filter((p) => !(p.provider === 'openai' && p.pluginId === pluginId));
+      const inRow = { key: 'voice_input', value: JSON.stringify({ providers: nextInputs }), updatedAt: now };
+      db.insert(appSettings).values(inRow).onConflictDoUpdate({ target: appSettings.key, set: inRow }).run();
+
+      const nextOutputs = loadOutputs().filter((p) => !(p.provider === 'openai' && p.pluginId === pluginId));
+      const outRow = { key: 'voice_output', value: JSON.stringify({ providers: nextOutputs }), updatedAt: now };
+      db.insert(appSettings).values(outRow).onConflictDoUpdate({ target: appSettings.key, set: outRow }).run();
+
+      return c.json({ disconnected: true });
+    })
     .post('/api/voice/playground/stt-compare', async (c) => {
       const authResult = await authenticate(c);
       if ('error' in authResult) return authResult.error;
@@ -523,6 +971,7 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
         settings: legacy,
         providers: inputProviders.map(serializeInputProvider),
         outputProviders: outputProviders.map(serializeOutputProvider),
+        plugins: loadVoicePlugins(db).map(serializeVoicePlugin),
       });
     }
     if (operation === 'settings' && c.req.method === 'PUT') {
