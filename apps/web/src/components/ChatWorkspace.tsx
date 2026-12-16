@@ -250,24 +250,49 @@ export function ChatWorkspace({
       window.removeEventListener('erneste:voice-settings', refresh);
     };
   }, []);
+  const textRef = useRef(text);
+  textRef.current = text;
+  const cursorPosRef = useRef(cursorPos);
+  cursorPosRef.current = cursorPos;
+  const sendOnTranscriptRef = useRef(false);
+
   const dictation = useDictation((transcript) => {
     const input = textarea.current;
-    if (!input) return;
-    const { value, selectionStart } = input;
+    const value = input ? input.value : textRef.current;
+    const selectionStart = input
+      ? input.selectionStart
+      : Math.min(cursorPosRef.current, value.length);
     const before = value.slice(0, selectionStart);
     const after = value.slice(selectionStart);
     const prefix = before && !/\s$/.test(before) ? ' ' : '';
     const suffix = after && !/^\s|^[.,!?;:]/.test(after) ? ' ' : '';
     const inserted = prefix + transcript + suffix;
-    setText(before + inserted + after);
+    const nextText = before + inserted + after;
+    const nextCursor = selectionStart + inserted.length;
+
+    if (sendOnTranscriptRef.current) {
+      sendOnTranscriptRef.current = false;
+      void send(nextText);
+      return;
+    }
+
+    setText(nextText);
+    setCursorPos(nextCursor);
     requestAnimationFrame(() => {
-      if (textarea.current !== input) return;
-      input.focus();
-      input.setSelectionRange(selectionStart + inserted.length, selectionStart + inserted.length);
-      input.style.height = 'auto';
-      input.style.height = `${input.scrollHeight}px`;
+      const mountedInput = textarea.current;
+      if (!mountedInput) return;
+      mountedInput.focus();
+      mountedInput.setSelectionRange(nextCursor, nextCursor);
+      mountedInput.style.height = 'auto';
+      mountedInput.style.height = `${mountedInput.scrollHeight}px`;
     });
   });
+
+  useEffect(() => {
+    if (dictation.state === 'idle') {
+      sendOnTranscriptRef.current = false;
+    }
+  }, [dictation.state]);
   const showMic = voiceEnabled || dictation.state !== 'idle';
   const micLabel = {
     idle: 'Start dictation', permission: 'Waiting for microphone permission…',
@@ -339,8 +364,9 @@ export function ChatWorkspace({
     });
   }
 
-  async function send() {
-    const trimmed = text.trim();
+  async function send(overrideText?: string) {
+    const value = overrideText ?? text;
+    const trimmed = value.trim();
     if (!trimmed || sending || busy) return;
     setCompactNotice(null);
     if (trimmed === '/compact') {
@@ -367,7 +393,6 @@ export function ChatWorkspace({
       }
       return;
     }
-    const value = text;
     const invokedSlugs = extractInvokedSkillSlugs(trimmed);
     const invokedSkillIds = invokedSlugs
       .map((slug) => assignedSkills.find((s) => s.slug.toLowerCase() === slug)?.id)
@@ -456,8 +481,14 @@ export function ChatWorkspace({
       {dictation.state !== 'idle' ? (
         <VoiceComposerStrip
           state={dictation.state}
-          onDiscard={dictation.cancel}
-          onPauseAndTranscribe={() => void dictation.toggle()}
+          onDiscard={() => {
+            sendOnTranscriptRef.current = false;
+            dictation.cancel();
+          }}
+          onPauseAndTranscribe={() => {
+            sendOnTranscriptRef.current = false;
+            void dictation.toggle();
+          }}
           getAmplitude={dictation.getAmplitude}
         />
       ) : (
@@ -587,9 +618,26 @@ export function ChatWorkspace({
           )}
           <button
             className="composer-send"
-            aria-label="Send message"
-            disabled={busy || sending || dictation.state !== 'idle' || !text.trim()}
-            onClick={() => void send()}
+            aria-label={
+              dictation.state === 'recording'
+                ? 'Finish dictation and send message'
+                : 'Send message'
+            }
+            disabled={
+              busy ||
+              sending ||
+              (dictation.state === 'recording'
+                ? false
+                : dictation.state !== 'idle' || !text.trim())
+            }
+            onClick={() => {
+              if (dictation.state === 'recording') {
+                sendOnTranscriptRef.current = true;
+                void dictation.toggle();
+              } else {
+                void send();
+              }
+            }}
           >
             <ArrowUp size={18} />
           </button>
