@@ -19,7 +19,7 @@ Add **Tool Policy** to `GLOSSARY.md`:
   - Left: **Bold policy name**, optional `GitFork` icon to the right of the name if forked, and up to 2–3 tool pattern chips (with local override icon if set) + `+N more`.
   - Right: Fallback permission badge (with action icon), **Edit** (`Pencil`) icon button, and **`⋮` (`MoreVertical`)** dropdown (`Edit`, `Delete`).
 - **Inline downward-only expansion**: Clicking a policy card (or `+ Add tool policy...`) keeps the top row pinned and smoothly expands downwards (`200ms ease-out`) into the edit card:
-  - **Top header**: Inline `Policy name` input on the left + `[GitFork] Forked from [Select]` on the right.
+  - **Top header**: `IconPickerPopover` (`hatMode="none"`, optional custom icon falling back to the policy's fallback permission icon) to the left of the inline `Policy name` input + `[GitFork] Forked from [Select]` on the right.
   - **Unified selection + search area** (no divider line between them):
     - Selected tool badges on top; clicking a badge focuses it (accent border) for per-tool permission override.
     - Each badge with a local override shows its permission icon to the left of `×`.

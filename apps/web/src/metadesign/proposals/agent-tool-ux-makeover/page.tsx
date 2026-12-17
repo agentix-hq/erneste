@@ -36,6 +36,7 @@ import {
 import { ProposalShell, type ProposalVariant } from '../../components/ProposalShell';
 import {
   IconPickerPopover,
+  PlainLucideGlyph,
   type IconPickerHatMode,
 } from '../../components/HatIconPickerShowcase';
 import { HatIcon } from '../../../components/HatIcon';
@@ -386,9 +387,25 @@ function PermissionActionIcon({
   return <Ban size={size} className="shrink-0 opacity-80" />;
 }
 
+function PolicyIcon({
+  icon,
+  fallbackAction,
+  size = 12,
+}: {
+  icon?: string;
+  fallbackAction: PermissionAction;
+  size?: number;
+}) {
+  if (icon) {
+    return <PlainLucideGlyph glyph={icon} size={size} />;
+  }
+  return <PermissionActionIcon action={fallbackAction} size={size} />;
+}
+
 interface MockPolicy {
   id: string;
   name: string;
+  icon?: string;
   parentPolicyId?: string;
   isDefault?: boolean;
   patterns: string[];
@@ -426,6 +443,7 @@ function VariantACollapsibleAccordion() {
   );
   const [editingPolicyId, setEditingPolicyId] = useState<string | 'new' | null>('p-2');
   const [policyName, setPolicyName] = useState<string>('GitHub Contributor');
+  const [policyIcon, setPolicyIcon] = useState<string>('');
   const [parentPolicyId, setParentPolicyId] = useState<string | undefined>('p-1');
   const [selectedPatterns, setSelectedPatterns] = useState<string[]>([
     'GitHub.create_issue',
@@ -506,6 +524,7 @@ function VariantACollapsibleAccordion() {
     setOpenMenuPolicyId(null);
     setEditingPolicyId(policy.id);
     setPolicyName(policy.name);
+    setPolicyIcon(policy.icon ?? '');
     setParentPolicyId(policy.parentPolicyId);
     setSelectedPatterns([...policy.patterns]);
     setFocusedPatterns([]);
@@ -517,6 +536,7 @@ function VariantACollapsibleAccordion() {
   const openEditorForNew = () => {
     setEditingPolicyId('new');
     setPolicyName('');
+    setPolicyIcon('');
     setParentPolicyId(undefined);
     setSelectedPatterns([]);
     setFocusedPatterns([]);
@@ -528,6 +548,7 @@ function VariantACollapsibleAccordion() {
   const closeEditor = () => {
     setEditingPolicyId(null);
     setPolicyName('');
+    setPolicyIcon('');
     setParentPolicyId(undefined);
     setForkMenuOpen(false);
     setSelectedPatterns([]);
@@ -539,6 +560,7 @@ function VariantACollapsibleAccordion() {
   const handleSaveToolPolicy = () => {
     if (selectedPatterns.length === 0 && !parentPolicyId) return;
     const trimmedName = policyName.trim() || 'Untitled policy';
+    const trimmedIcon = policyIcon.trim() || undefined;
     const cleanedOverrides: Record<string, PermissionAction> = {};
     for (const pat of selectedPatterns) {
       if (overrides[pat] && overrides[pat] !== fallbackAction) {
@@ -553,6 +575,7 @@ function VariantACollapsibleAccordion() {
             ? {
                 ...p,
                 name: trimmedName,
+                icon: trimmedIcon,
                 parentPolicyId,
                 patterns: [...selectedPatterns],
                 fallbackAction,
@@ -566,6 +589,7 @@ function VariantACollapsibleAccordion() {
           {
             id: `p-${Date.now()}`,
             name: trimmedName,
+            icon: trimmedIcon,
             parentPolicyId,
             patterns: [...selectedPatterns],
             fallbackAction,
@@ -586,13 +610,22 @@ function VariantACollapsibleAccordion() {
 
   const renderNameAndForkHeader = () => (
     <div className="flex items-center justify-between gap-2 px-2.5 py-2">
-      <input
-        type="text"
-        value={policyName}
-        onChange={(e) => setPolicyName(e.target.value)}
-        placeholder="Policy name..."
-        className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-[var(--text)] outline-none placeholder:font-normal placeholder:text-[var(--muted-foreground)]"
-      />
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <IconPickerPopover
+          hatMode="none"
+          glyph={policyIcon}
+          onGlyphChange={setPolicyIcon}
+          allowClear
+          fallbackInitials={getProviderInitials(policyName || 'TP')}
+        />
+        <input
+          type="text"
+          value={policyName}
+          onChange={(e) => setPolicyName(e.target.value)}
+          placeholder="Policy name..."
+          className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-[var(--text)] outline-none placeholder:font-normal placeholder:text-[var(--muted-foreground)]"
+        />
+      </div>
       <div className="relative flex shrink-0 items-center gap-1 text-[11px] text-[var(--muted-foreground)]">
         <GitFork size={12} className="shrink-0" />
         <span>Forked from</span>
@@ -935,6 +968,15 @@ function VariantACollapsibleAccordion() {
                   className="flex cursor-pointer items-center justify-between gap-2 px-2.5 py-2 text-xs"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                    {policy.icon && (
+                      <span className="inline-flex shrink-0 items-center text-[var(--muted-foreground)]">
+                        <PolicyIcon
+                          icon={policy.icon}
+                          fallbackAction={policy.fallbackAction}
+                          size={13}
+                        />
+                      </span>
+                    )}
                     <span className="shrink-0 font-semibold text-[var(--text)]">
                       {policy.name}
                     </span>
