@@ -105,12 +105,23 @@ export function IconPickerPopover({
 
   const filteredIcons = useMemo(() => {
     const query = iconQuery.trim().toLowerCase();
-    if (!query) return DEFAULT_ICONS;
+    if (!query) {
+      const seen = new Set<string>(DEFAULT_ICONS);
+      const list = [...DEFAULT_ICONS];
+      for (const iconName of allHatIconNames) {
+        if (!seen.has(iconName)) {
+          seen.add(iconName);
+          list.push(iconName);
+          if (list.length >= 120) break;
+        }
+      }
+      return list;
+    }
     const matches: string[] = [];
     for (const iconName of allHatIconNames) {
       if (iconName.toLowerCase().includes(query)) {
         matches.push(iconName);
-        if (matches.length >= 60) break;
+        if (matches.length >= 120) break;
       }
     }
     return matches;
