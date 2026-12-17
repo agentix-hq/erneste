@@ -60,7 +60,7 @@ export function buildAvailableToolsBlock(params: {
     for (const provider of providers) {
       namesOnly[provider] = params.byProvider[provider].map((t) => t.name);
     }
-    return `Available tools (via Erneste MCP — use \`search_tools\` with a specific tool name to inspect its schema, then \`execute\` to run it):\n\`\`\`json\n${JSON.stringify(namesOnly)}\n\`\`\``;
+    return `Available tools (via Erneste MCP — use \`search_tools\` with \`names: [...]\` to inspect multiple tool schemas in one call, then \`execute\` to run them):\n\`\`\`json\n${JSON.stringify(namesOnly)}\n\`\`\``;
   }
 
   const advertised: Record<string, Array<string | Omit<AdvertisedToolDef, 'source'>>> = {};
@@ -76,5 +76,5 @@ export function buildAvailableToolsBlock(params: {
       return t.name;
     });
   }
-  return `Available tools (via Erneste MCP — default tools include schemas; for MCP tools listed by name, use \`search_tools\` with a specific tool name to inspect its schema, then \`execute\` to run it):\n\`\`\`json\n${JSON.stringify(advertised, null, 2)}\n\`\`\``;
+  return `Available tools (via Erneste MCP — default tools include schemas; for MCP tools listed by name, use \`search_tools\` with \`names: [...]\` to inspect multiple tool schemas in one call, then \`execute\` to run them):\n\`\`\`json\n${JSON.stringify(advertised, null, 2)}\n\`\`\``;
 }

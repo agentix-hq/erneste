@@ -20,6 +20,8 @@ import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from './ui/pop
 import { ScrollArea } from './ui/scroll-area';
 import { ApprovalCard } from './ApprovalCard';
 import { ComposerPicker } from './ComposerPicker';
+import { ToolPolicySwitcher } from './ToolPolicySwitcher';
+import type { ToolPolicyDraft } from './ToolPolicyEditor';
 import { HatIcon } from './HatIcon';
 import { SessionActions } from './SessionActions';
 export type { RoutingStatus };
@@ -79,6 +81,47 @@ export function ChatWorkspace({
   const [sending, setSending] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [attachments, setAttachments] = useState<Array<{ id: string; name: string }>>([]);
+  const [agentToolPolicies, setAgentToolPolicies] = useState<ToolPolicyDraft[]>([]);
+  const [activePolicyValue, setActivePolicyValue] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!session?.agentProfileId) {
+      setAgentToolPolicies([]);
+      setActivePolicyValue(null);
+      return;
+    }
+    const controller = new AbortController();
+    ernesteApi.toolPolicies
+      .list(session.agentProfileId, controller.signal)
+      .then((res) => {
+        const policies = Array.isArray(res?.policies) ? res.policies : [];
+        setAgentToolPolicies(
+          policies.map((p) => {
+            const overrides: Record<string, 'allow' | 'ask' | 'deny'> = {};
+            const patterns = p.rules.map((r) => {
+              if (r.actionOverride && r.actionOverride !== p.fallbackAction) {
+                overrides[r.toolPattern] = r.actionOverride;
+              }
+              return r.toolPattern;
+            });
+            return {
+              id: p.id,
+              name: p.name,
+              icon: p.icon,
+              parentPolicyId: p.parentPolicyId,
+              fallbackAction: p.fallbackAction,
+              isDefault: p.isDefault,
+              patterns,
+              overrides,
+            };
+          }),
+        );
+      })
+      .catch(() => {
+        // ignore abort
+      });
+    return () => controller.abort();
+  }, [session?.agentProfileId]);
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -607,7 +650,14 @@ export function ChatWorkspace({
               ))}
             </select>
           )}
-          <ComposerPicker session={session} sandboxes={sandboxes} routers={routers} onChange={onChange} />
+          <div className="flex items-center gap-0.5">
+            <ComposerPicker session={session} sandboxes={sandboxes} routers={routers} onChange={onChange} />
+            <ToolPolicySwitcher
+              policies={agentToolPolicies}
+              activeValue={activePolicyValue}
+              onSelect={setActivePolicyValue}
+            />
+          </div>
           {showMic && dictation.state === 'idle' && (
             <button type="button" aria-label={micLabel} aria-description="Finished recordings are sent to the configured transcription provider."
               title={dictation.supported ? micLabel + ' · Audio is sent to the configured provider' : 'Microphone recording requires a supported browser and secure connection'}

@@ -769,6 +769,65 @@ export const ernesteApi = {
         param: { ...idParam(id), ruleId: encodeURIComponent(ruleId) },
       })),
   },
+  toolPolicies: {
+    list: (agentId: string, signal?: AbortSignal) =>
+      requestJson<{
+        policies: Array<{
+          id: string;
+          agentProfileId: string;
+          name: string;
+          icon?: string | null;
+          parentPolicyId?: string | null;
+          fallbackAction: 'allow' | 'ask' | 'deny';
+          isDefault: boolean;
+          rules: Array<{
+            id: string;
+            policyId: string;
+            toolPattern: string;
+            actionOverride?: 'allow' | 'ask' | 'deny' | null;
+          }>;
+        }>;
+      }>(`/api/agents/${encodeURIComponent(agentId)}/tool-policies`, { signal }),
+    create: (
+      agentId: string,
+      json: {
+        name: string;
+        icon?: string | null;
+        parentPolicyId?: string | null;
+        fallbackAction: 'allow' | 'ask' | 'deny';
+        isDefault?: boolean;
+        rules: Array<{ toolPattern: string; actionOverride?: 'allow' | 'ask' | 'deny' | null }>;
+      },
+    ) =>
+      requestJson<{ policy: unknown }>(`/api/agents/${encodeURIComponent(agentId)}/tool-policies`, {
+        method: 'POST',
+        body: JSON.stringify(json),
+      }),
+    update: (
+      agentId: string,
+      policyId: string,
+      json: Partial<{
+        name: string;
+        icon: string | null;
+        parentPolicyId: string | null;
+        fallbackAction: 'allow' | 'ask' | 'deny';
+        isDefault: boolean;
+        rules: Array<{ toolPattern: string; actionOverride?: 'allow' | 'ask' | 'deny' | null }>;
+      }>,
+    ) =>
+      requestJson<{ policy: unknown }>(
+        `/api/agents/${encodeURIComponent(agentId)}/tool-policies/${encodeURIComponent(policyId)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(json),
+        },
+      ),
+    delete: (agentId: string, policyId: string) =>
+      requestJson<{ deleted: boolean }>(
+        `/api/agents/${encodeURIComponent(agentId)}/tool-policies/${encodeURIComponent(policyId)}`,
+        { method: 'DELETE' },
+      ),
+  },
   sessions: {
     list: listSessions,
     create: (json: SessionInput & { agentProfileId?: string; projectId?: string | null }) =>

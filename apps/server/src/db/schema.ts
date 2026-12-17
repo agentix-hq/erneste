@@ -140,6 +140,25 @@ export const permissionRules = sqliteTable('permission_rules', {
   createdAt: text('created_at').notNull(),
 });
 
+export const toolPolicies = sqliteTable('tool_policies', {
+  id: text('id').primaryKey(),
+  agentProfileId: text('agent_profile_id').notNull(),
+  name: text('name').notNull(),
+  icon: text('icon'),
+  parentPolicyId: text('parent_policy_id'),
+  fallbackAction: text('fallback_action').notNull().default('allow'),
+  isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const toolPolicyRules = sqliteTable('tool_policy_rules', {
+  id: text('id').primaryKey(),
+  policyId: text('policy_id').notNull(),
+  toolPattern: text('tool_pattern').notNull(),
+  actionOverride: text('action_override'),
+});
+
 export const approvalRequests = sqliteTable('approval_requests', {
   id: text('id').primaryKey(),
   sessionId: text('session_id').notNull(),

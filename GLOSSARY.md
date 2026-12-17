@@ -34,7 +34,8 @@ Canonical domain terminology for **Erneste**. Use these terms consistently acros
 
 - **ACP Bridge (In)**: The inbound Agent Client Protocol transport connecting Erneste's meta-harness server to a sandboxed **Harness** for session lifecycle, streaming output, and user prompts.
 - **MCP Bridge (Out)**: The outbound Model Context Protocol channel connecting a sandboxed **Harness** back to Erneste's **MCP Gateway** through the **Permission Layer**.
-- **Permission Layer**: Policy enforcement and audit middleware sitting between the **MCP Bridge** and the **MCP Gateway**. Evaluates every tool call against the active **Agent Profile**'s `allow` / `ask` / `deny` rules and pauses for inline user approval when `ask` is triggered.
+- **Permission Layer**: Policy enforcement and audit middleware sitting between the **MCP Bridge** and the **MCP Gateway**. Evaluates every tool call against the active **Tool Policy**'s `allow` / `ask` / `deny` rules and pauses for inline user approval when `ask` is triggered.
+- **Tool Policy**: A named, per-**Agent Profile** permission preset (with optional custom icon, `fallbackAction`, per-tool overrides, and optional fork inheritance from another Tool Policy on the same agent). Only one Tool Policy is active per user message, switchable per **Session** from the composer.
 - **MCP Gateway**: Erneste's central tool router that aggregates **Remote MCPs**, host-process **Plugins**, **MCP Connectors**, and provider-agnostic **Web Search**, exposing them both to sandboxed harnesses and to external agents via scoped Bearer tokens.
 - **Tool Facade**: The minimal 3-tool MCP surface (`search_tools`, `execute`, `web_search`) exposed by default to keep tool definitions from bloating agent context.
 - **Plugin**: A trusted MCP server running directly inside the Erneste host process (Bun/TS) for low-overhead, zero-container integrations.

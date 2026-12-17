@@ -295,6 +295,58 @@ export async function demoFetch(
   if (pathname === '/api/settings/theme') {
     return jsonResponse({ scheme: 'Dark', theme: 'erneste' });
   }
+  if (pathname.match(/^\/api\/agents\/[^/]+\/tool-policies$/)) {
+    return jsonResponse({
+      policies: [
+        {
+          id: 'demo-policy-1',
+          agentProfileId: 'demo-agent',
+          name: 'Read-Only Safe',
+          icon: 'Shield',
+          parentPolicyId: null,
+          fallbackAction: 'allow',
+          isDefault: true,
+          rules: [
+            { id: 'dpr-1', policyId: 'demo-policy-1', toolPattern: 'Web Search.*', actionOverride: null },
+            { id: 'dpr-2', policyId: 'demo-policy-1', toolPattern: 'GitHub.list_issues', actionOverride: null },
+          ],
+        },
+        {
+          id: 'demo-policy-2',
+          agentProfileId: 'demo-agent',
+          name: 'GitHub Contributor',
+          icon: 'GitBranch',
+          parentPolicyId: 'demo-policy-1',
+          fallbackAction: 'ask',
+          isDefault: false,
+          rules: [
+            { id: 'dpr-3', policyId: 'demo-policy-2', toolPattern: 'GitHub.create_issue', actionOverride: null },
+            { id: 'dpr-4', policyId: 'demo-policy-2', toolPattern: 'GitHub.merge_pull_request', actionOverride: 'deny' },
+          ],
+        },
+      ],
+    });
+  }
+  if (pathname === '/api/tools/catalog') {
+    return jsonResponse({
+      sources: [
+        {
+          id: 'github',
+          name: 'GitHub',
+          kind: 'MCP',
+          wildcard: 'GitHub.*',
+          tools: ['GitHub.list_issues', 'GitHub.create_issue', 'GitHub.get_pull_request', 'GitHub.merge_pull_request'],
+        },
+        {
+          id: 'web-search',
+          name: 'Web Search',
+          kind: 'Plugin',
+          wildcard: 'Web Search.*',
+          tools: ['Web Search.search', 'Web Search.fetch_page'],
+        },
+      ],
+    });
+  }
   if (pathname === '/api/projects') return jsonResponse({ projects: [] });
   if (pathname === '/api/routers') return jsonResponse({ routers: [] });
   if (pathname === '/api/direct-api') return jsonResponse({ providers: [] });
