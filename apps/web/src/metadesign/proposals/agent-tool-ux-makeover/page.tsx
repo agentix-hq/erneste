@@ -27,6 +27,12 @@ import {
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { MultiSelect } from '../../../components/ui/multi-select';
+import {
+  Popover,
+  PopoverContent,
+  PopoverPortal,
+  PopoverTrigger,
+} from '../../../components/ui/popover';
 import { ProposalShell, type ProposalVariant } from '../../components/ProposalShell';
 import {
   getProviderInitials,
@@ -1582,84 +1588,91 @@ function ComposerOptionAToolbarPill() {
             <ChevronDown size={13} className="composer-picker-chevron" />
           </button>
 
-          {/* Tool Policy selector to the right of the model selector */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setOpen((o) => !o)}
-              className="composer-picker-trigger"
-              aria-label="Tool Policy selector"
-            >
-              <PermissionActionIcon action={activeAction} size={12} />
-              <span className="composer-picker-label">{activeLabel}</span>
-              <ChevronDown size={12} className="composer-picker-chevron" />
-            </button>
-
-            {open && (
-              <div className="absolute bottom-9 right-0 z-30 min-w-[210px] overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--side)] p-1 shadow-xl">
-                {QUICK_DEFAULT_MODES.map((m) => {
-                  const isActive = m.id === activeId;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveId(m.id);
-                        setOpen(false);
-                      }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
-                        isActive
-                          ? 'bg-[var(--card)] font-medium text-[var(--text)]'
-                          : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
-                      }`}
-                    >
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <PermissionActionIcon action={m.action} size={11} />
-                        <span className="truncate">{m.name}</span>
-                      </span>
-                      {isActive && (
-                        <CheckIcon size={12} className="shrink-0 text-[var(--accent)]" />
-                      )}
-                    </button>
-                  );
-                })}
-
-                <div className="my-1 border-t border-[var(--border)]" />
-                {COMPOSER_MOCK_POLICIES.map((p) => {
-                  const isActive = p.id === activeId;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveId(p.id);
-                        setOpen(false);
-                      }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
-                        isActive
-                          ? 'bg-[var(--card)] font-medium text-[var(--text)]'
-                          : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
-                      }`}
-                    >
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <PermissionActionIcon action={p.fallbackAction} size={11} />
-                        <span className="truncate">{p.name}</span>
-                        {p.isDefault && (
-                          <Star size={10} fill="currentColor" className="shrink-0 text-[var(--accent)]" />
+          {/* Tool Policy selector to the right of the model selector (portaled to avoid .composer-toolbar button CSS) */}
+          <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className="composer-picker-trigger"
+                aria-label="Tool Policy selector"
+              >
+                <PermissionActionIcon action={activeAction} size={12} />
+                <span className="composer-picker-label">{activeLabel}</span>
+                <ChevronDown size={12} className="composer-picker-chevron" />
+              </button>
+            </PopoverTrigger>
+            <PopoverPortal>
+              <PopoverContent
+                align="end"
+                side="top"
+                sideOffset={8}
+                className="z-[200] min-w-[210px] overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--side)] p-1 shadow-xl"
+              >
+                <div className="flex flex-col gap-0.5">
+                  {QUICK_DEFAULT_MODES.map((m) => {
+                    const isActive = m.id === activeId;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveId(m.id);
+                          setOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
+                          isActive
+                            ? 'bg-[var(--card)] font-medium text-[var(--text)]'
+                            : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <PermissionActionIcon action={m.action} size={11} />
+                          <span className="truncate">{m.name}</span>
+                        </span>
+                        {isActive && (
+                          <CheckIcon size={12} className="shrink-0 text-[var(--accent)]" />
                         )}
-                        {p.parentPolicyId && (
-                          <GitFork size={10} className="shrink-0 opacity-70" />
+                      </button>
+                    );
+                  })}
+
+                  <div className="my-1 border-t border-[var(--border)]" />
+                  {COMPOSER_MOCK_POLICIES.map((p) => {
+                    const isActive = p.id === activeId;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveId(p.id);
+                          setOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
+                          isActive
+                            ? 'bg-[var(--card)] font-medium text-[var(--text)]'
+                            : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <PermissionActionIcon action={p.fallbackAction} size={11} />
+                          <span className="truncate">{p.name}</span>
+                          {p.isDefault && (
+                            <Star size={10} fill="currentColor" className="shrink-0 text-[var(--accent)]" />
+                          )}
+                          {p.parentPolicyId && (
+                            <GitFork size={10} className="shrink-0 opacity-70" />
+                          )}
+                        </span>
+                        {isActive && (
+                          <CheckIcon size={12} className="shrink-0 text-[var(--accent)]" />
                         )}
-                      </span>
-                      {isActive && (
-                        <CheckIcon size={12} className="shrink-0 text-[var(--accent)]" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </PopoverContent>
+            </PopoverPortal>
+          </Popover>
 
           <button type="button" className="composer-send" aria-label="Send message">
             <Send size={13} />
