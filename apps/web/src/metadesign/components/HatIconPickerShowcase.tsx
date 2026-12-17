@@ -3,6 +3,7 @@ import {
   BookOpen,
   Code2,
   Home,
+  Palette,
   Search,
   Sparkles,
   Terminal,
@@ -194,7 +195,14 @@ export function IconPickerPopover({
 
           {effectiveUseHat && onColorChange && (
             <>
-              <div className="hat-editor-heading">Color</div>
+              <div className="hat-editor-heading flex items-center justify-between">
+                <span>Color</span>
+                {!PRESET_COLORS.includes(color.toLowerCase()) && (
+                  <span className="font-mono text-[10px] text-[var(--muted-foreground)]">
+                    {color}
+                  </span>
+                )}
+              </div>
               <div className="mb-2 flex flex-wrap items-center gap-1.5">
                 {PRESET_COLORS.map((c) => (
                   <button
@@ -205,17 +213,38 @@ export function IconPickerPopover({
                     className="size-5 rounded-full border transition-transform hover:scale-110"
                     style={{
                       background: c,
-                      borderColor: color === c ? '#fff' : 'transparent',
+                      borderColor: color.toLowerCase() === c ? '#fff' : 'transparent',
                     }}
                   />
                 ))}
-                <Input
-                  aria-label="Custom hat color hex"
-                  value={color}
-                  onChange={(e) => onColorChange(e.target.value)}
-                  placeholder="#d9622b"
-                  className="h-7 w-24 font-mono text-xs"
-                />
+                <label
+                  title="Pick custom color"
+                  className="relative flex size-5 cursor-pointer items-center justify-center rounded-full border transition-transform hover:scale-110"
+                  style={{
+                    background: !PRESET_COLORS.includes(color.toLowerCase())
+                      ? color
+                      : 'var(--bg)',
+                    borderColor: !PRESET_COLORS.includes(color.toLowerCase())
+                      ? '#fff'
+                      : 'var(--border)',
+                  }}
+                >
+                  <Palette
+                    size={11}
+                    className={
+                      !PRESET_COLORS.includes(color.toLowerCase())
+                        ? 'text-white drop-shadow'
+                        : 'text-[var(--muted-foreground)]'
+                    }
+                  />
+                  <input
+                    type="color"
+                    aria-label="Custom hat color"
+                    value={/^#[0-9a-fA-F]{6}$/.test(color) ? color : '#d9622b'}
+                    onChange={(e) => onColorChange(e.target.value)}
+                    className="sr-only"
+                  />
+                </label>
               </div>
             </>
           )}
