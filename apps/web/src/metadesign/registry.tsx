@@ -13,6 +13,7 @@ import { EditedFilesGridProposalPage } from './proposals/edited-files-grid/page'
 import { ModelContextTierProposalPage } from './proposals/model-context-tier/page';
 import { WorkspaceFileTabProposalPage } from './proposals/workspace-file-tab/page';
 import { AgentToolUxMakeoverProposalPage } from './proposals/agent-tool-ux-makeover/page';
+import { ToolPolicyContextTierProposalPage } from './proposals/tool-policy-context-tier/page';
 
 export interface MetadesignComponentEntry {
   slug: string;
@@ -105,6 +106,15 @@ export const componentShowcases: MetadesignComponentEntry[] = [
 ];
 
 export const activeProposals: MetadesignProposalEntry[] = [
+  {
+    slug: 'tool-policy-context-tier',
+    title: 'Tool Policy Default Context Tier',
+    description:
+      'Move default Context Tier into Tool Policy above Default Permission (Model > Harness > Tool Policy > Standard) and remove session override from ComposerPicker.',
+    targetComponent: 'ToolPolicyEditor · ComposerPicker',
+    variantCount: 5,
+    component: ToolPolicyContextTierProposalPage,
+  },
   {
     slug: 'agent-tool-ux-makeover',
     title: 'Agent Tool UX Makeover',
