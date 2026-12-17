@@ -629,6 +629,11 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     egressProxy,
     start: async () => {
       await egressProxy.start();
+      try {
+        await dockerManager.ensureNetwork();
+      } catch (err) {
+        console.warn('[runtime] Failed to ensure sandbox network on startup:', err);
+      }
       await scheduler.recoverOnBoot();
       scheduler.start();
     },
