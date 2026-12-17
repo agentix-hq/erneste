@@ -13,6 +13,7 @@ import { Input } from './ui/input';
 import { Badge } from './ui/badge';
 import { MultiSelect, type MultiSelectGroup } from './ui/multi-select';
 import { IconPickerPopover } from './IconPickerPopover';
+import { ToolPolicyEditor, type ToolPolicyDraft } from './ToolPolicyEditor';
 import { ComposerPicker } from './ComposerPicker';
 import { Textarea } from './ui/textarea';
 import type { MetaCapability } from '../../../../packages/shared/src/index';
@@ -72,6 +73,7 @@ export function AgentProfileModal({
     agent?.metaCapabilities ?? [],
   );
   const [rules, setRules] = useState<Rule[]>([]);
+  const [toolPolicies, setToolPolicies] = useState<ToolPolicyDraft[]>([]);
   const [catalogSources, setCatalogSources] = useState<ToolCatalogSource[]>([]);
   const [pickerAction, setPickerAction] = useState<PermissionAction>('allow');
   const [selectedPatterns, setSelectedPatterns] = useState<string[]>([]);
@@ -120,6 +122,35 @@ export function AgentProfileModal({
   useEffect(() => {
     if (!agentId) return;
     const controller = new AbortController();
+    ernesteApi.toolPolicies
+      .list(agentId, controller.signal)
+      .then(({ policies }) => {
+        if (controller.signal.aborted) return;
+        setToolPolicies(
+          policies.map((p) => {
+            const overrides: Record<string, PermissionAction> = {};
+            const patterns = p.rules.map((r) => {
+              if (r.actionOverride && r.actionOverride !== p.fallbackAction) {
+                overrides[r.toolPattern] = r.actionOverride;
+              }
+              return r.toolPattern;
+            });
+            return {
+              id: p.id,
+              name: p.name,
+              icon: p.icon,
+              parentPolicyId: p.parentPolicyId,
+              fallbackAction: p.fallbackAction,
+              isDefault: p.isDefault,
+              patterns,
+              overrides,
+            };
+          }),
+        );
+      })
+      .catch(() => {
+        // ignore if cancelled
+      });
     ernesteApi.permissions
       .list(agentId, controller.signal)
       .then(({ rules }) => {
@@ -430,126 +461,85 @@ export function AgentProfileModal({
                   })}
                 </div>
               </div>
-              <h3>Permission rules</h3>
-              {loadingRules && <p role="status">Loading permission rules…</p>}
-              {rules.map((rule) => (
-                <div className="settingrow gap-2" key={rule.key}>
-                  <Input
-                    aria-label="Tool pattern"
-                    disabled={Boolean(rule.id)}
-                    value={rule.toolPattern}
-                    onChange={(event) =>
-                      updateRule(rule.key, { toolPattern: event.target.value })
-                    }
-                  />
-                  <select
-                    aria-label="Permission action"
-                    disabled={Boolean(rule.id)}
-                    value={rule.action}
-                    onChange={(event) =>
-                      updateRule(rule.key, {
-                        action: event.target.value as PermissionAction,
-                      })
-                    }
-                  >
-                    {permissionActions.map((action) => (
-                      <option key={action}>{action}</option>
-                    ))}
-                  </select>
-                  <Badge>{rule.action}</Badge>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => void deleteRule(rule)}
-                  >
-                    Delete
-                  </Button>
-                </div>
-              ))}
-              <div className="mt-3 space-y-2">
-                <div className="flex items-center gap-2">
-                  <div className="min-w-0 flex-1">
-                    <MultiSelect
-                      groups={permissionSelectGroups}
-                      value={selectedPatterns}
-                      onValueChange={(next) => {
-                        const added = next.find((v) => !selectedPatterns.includes(v));
-                        if (!added) {
-                          setSelectedPatterns(next);
-                          return;
-                        }
-                        const srcForWildcard = catalogSources.find((s) => s.wildcard === added);
-                        if (srcForWildcard) {
-                          const toolSet = new Set(srcForWildcard.tools);
-                          setSelectedPatterns(next.filter((v) => v === added || !toolSet.has(v)));
-                          return;
-                        }
-                        const srcForTool = catalogSources.find((s) => s.tools.includes(added));
-                        if (srcForTool) {
-                          setSelectedPatterns(next.filter((v) => v !== srcForTool.wildcard));
-                          return;
-                        }
-                        setSelectedPatterns(next);
-                      }}
-                      placeholder="Select MCP servers, plugins, or specific tools..."
-                    />
-                  </div>
-                  <select
-                    aria-label="New rule action"
-                    className="mt-0! h-10 w-auto! text-xs"
-                    value={pickerAction}
-                    onChange={(e) => setPickerAction(e.target.value as PermissionAction)}
-                  >
-                    {permissionActions.map((action) => (
-                      <option key={action} value={action}>
-                        {action}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="flex items-center justify-between pt-1">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={loadingRules}
-                    onClick={() => {
-                      const key = crypto.randomUUID();
-                      setRules((current) => [
-                        ...current,
-                        { key, toolPattern: '', action: pickerAction },
-                      ]);
-                    }}
-                  >
-                    + Custom pattern
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    disabled={loadingRules || selectedPatterns.length === 0}
-                    onClick={() => {
-                      setRules((current) => {
-                        const existing = new Set(current.map((r) => `${r.toolPattern}::${r.action}`));
-                        const added: Rule[] = [];
-                        for (const pattern of selectedPatterns) {
-                          if (!existing.has(`${pattern}::${pickerAction}`)) {
-                            added.push({
-                              key: crypto.randomUUID(),
-                              toolPattern: pattern,
-                              action: pickerAction,
-                            });
-                          }
-                        }
-                        return [...current, ...added];
+              <h3>Tool Policies</h3>
+              {loadingRules && <p role="status">Loading tool policies…</p>}
+              <ToolPolicyEditor
+                policies={toolPolicies}
+                catalogSources={catalogSources}
+                disabled={busy || loadingRules}
+                onSavePolicy={async (draft) => {
+                  const rulesPayload = draft.patterns.map((toolPattern) => ({
+                    toolPattern,
+                    actionOverride: draft.overrides[toolPattern] ?? null,
+                  }));
+                  if (savedAgentId) {
+                    if (draft.id) {
+                      await ernesteApi.toolPolicies.update(savedAgentId, draft.id, {
+                        name: draft.name,
+                        icon: draft.icon ?? null,
+                        parentPolicyId: draft.parentPolicyId ?? null,
+                        fallbackAction: draft.fallbackAction,
+                        isDefault: draft.isDefault,
+                        rules: rulesPayload,
                       });
-                      setSelectedPatterns([]);
-                    }}
-                  >
-                    Add selected ({selectedPatterns.length})
-                  </Button>
-                </div>
-              </div>
+                    } else {
+                      await ernesteApi.toolPolicies.create(savedAgentId, {
+                        name: draft.name,
+                        icon: draft.icon ?? null,
+                        parentPolicyId: draft.parentPolicyId ?? null,
+                        fallbackAction: draft.fallbackAction,
+                        isDefault: draft.isDefault,
+                        rules: rulesPayload,
+                      });
+                    }
+                    const { policies } = await ernesteApi.toolPolicies.list(savedAgentId);
+                    setToolPolicies(
+                      policies.map((p) => {
+                        const overrides: Record<string, PermissionAction> = {};
+                        const patterns = p.rules.map((r) => {
+                          if (r.actionOverride && r.actionOverride !== p.fallbackAction) {
+                            overrides[r.toolPattern] = r.actionOverride;
+                          }
+                          return r.toolPattern;
+                        });
+                        return {
+                          id: p.id,
+                          name: p.name,
+                          icon: p.icon,
+                          parentPolicyId: p.parentPolicyId,
+                          fallbackAction: p.fallbackAction,
+                          isDefault: p.isDefault,
+                          patterns,
+                          overrides,
+                        };
+                      }),
+                    );
+                  } else {
+                    const id = draft.id ?? `local-${crypto.randomUUID().slice(0, 8)}`;
+                    setToolPolicies((prev) =>
+                      draft.id
+                        ? prev.map((p) => (p.id === draft.id ? { ...draft, id } : p))
+                        : [...prev, { ...draft, id }],
+                    );
+                  }
+                }}
+                onSetDefault={async (policyId) => {
+                  if (savedAgentId) {
+                    await ernesteApi.toolPolicies.update(savedAgentId, policyId, {
+                      isDefault: true,
+                    });
+                  }
+                  setToolPolicies((prev) =>
+                    prev.map((p) => ({ ...p, isDefault: p.id === policyId })),
+                  );
+                }}
+                onDeletePolicy={async (policyId) => {
+                  if (savedAgentId) {
+                    await ernesteApi.toolPolicies.delete(savedAgentId, policyId);
+                  }
+                  setToolPolicies((prev) => prev.filter((p) => p.id !== policyId));
+                }}
+              />
               <div className="mt-4 flex justify-end gap-3">
                 <Button
                   type="submit"

@@ -610,6 +610,222 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       return c.json({ deleted: true });
     })
 
+    // Per-Agent Tool Policies (#65)
+    .get('/api/agents/:id/tool-policies', (c) => {
+      const agentId = c.req.param('id');
+      let policies = db
+        .select()
+        .from(schema.toolPolicies)
+        .where(eq(schema.toolPolicies.agentProfileId, agentId))
+        .all();
+
+      // Auto-migrate legacy permission_rules into a Default Tool Policy if none exist yet
+      if (policies.length === 0) {
+        const legacyRules = db
+          .select()
+          .from(schema.permissionRules)
+          .where(eq(schema.permissionRules.agentProfileId, agentId))
+          .all();
+        if (legacyRules.length > 0) {
+          const now = new Date().toISOString();
+          const policyId = `policy-${crypto.randomUUID().slice(0, 8)}`;
+          const fallbackAction = legacyRules[0]?.action === 'ask' ? 'ask' : 'allow';
+          db.insert(schema.toolPolicies)
+            .values({
+              id: policyId,
+              agentProfileId: agentId,
+              name: 'Default',
+              icon: null,
+              parentPolicyId: null,
+              fallbackAction,
+              isDefault: true,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .run();
+          for (const lr of legacyRules) {
+            db.insert(schema.toolPolicyRules)
+              .values({
+                id: `tpr-${crypto.randomUUID().slice(0, 8)}`,
+                policyId,
+                toolPattern: lr.toolPattern,
+                actionOverride: lr.action === fallbackAction ? null : lr.action,
+              })
+              .run();
+          }
+          policies = db
+            .select()
+            .from(schema.toolPolicies)
+            .where(eq(schema.toolPolicies.agentProfileId, agentId))
+            .all();
+        }
+      }
+
+      const policyIds = policies.map((p) => p.id);
+      const allRules =
+        policyIds.length > 0
+          ? db
+              .select()
+              .from(schema.toolPolicyRules)
+              .where(inArray(schema.toolPolicyRules.policyId, policyIds))
+              .all()
+          : [];
+      const rulesByPolicy = new Map<string, typeof allRules>();
+      for (const r of allRules) {
+        const list = rulesByPolicy.get(r.policyId) ?? [];
+        list.push(r);
+        rulesByPolicy.set(r.policyId, list);
+      }
+
+      return c.json({
+        policies: policies.map((p) => ({
+          ...p,
+          rules: rulesByPolicy.get(p.id) ?? [],
+        })),
+      });
+    })
+
+    .post('/api/agents/:id/tool-policies', async (c) => {
+      const agentId = c.req.param('id');
+      const body = await c.req.json();
+      const name = String(body.name ?? '').trim() || 'Untitled policy';
+      const fallbackAction = ['allow', 'ask', 'deny'].includes(body.fallbackAction)
+        ? (body.fallbackAction as 'allow' | 'ask' | 'deny')
+        : 'allow';
+      const now = new Date().toISOString();
+      const policyId = `policy-${crypto.randomUUID().slice(0, 8)}`;
+      const existing = db
+        .select()
+        .from(schema.toolPolicies)
+        .where(eq(schema.toolPolicies.agentProfileId, agentId))
+        .all();
+      const isDefault = Boolean(body.isDefault) || existing.length === 0;
+      if (isDefault && existing.length > 0) {
+        db.update(schema.toolPolicies)
+          .set({ isDefault: false, updatedAt: now })
+          .where(eq(schema.toolPolicies.agentProfileId, agentId))
+          .run();
+      }
+      const record = {
+        id: policyId,
+        agentProfileId: agentId,
+        name,
+        icon: body.icon ? String(body.icon) : null,
+        parentPolicyId: body.parentPolicyId ? String(body.parentPolicyId) : null,
+        fallbackAction,
+        isDefault,
+        createdAt: now,
+        updatedAt: now,
+      };
+      db.insert(schema.toolPolicies).values(record).run();
+      const inputRules = Array.isArray(body.rules) ? body.rules : [];
+      const insertedRules = inputRules.map((r: { toolPattern: string; actionOverride?: string | null }) => {
+        const row = {
+          id: `tpr-${crypto.randomUUID().slice(0, 8)}`,
+          policyId,
+          toolPattern: String(r.toolPattern),
+          actionOverride:
+            r.actionOverride && ['allow', 'ask', 'deny'].includes(r.actionOverride)
+              ? r.actionOverride
+              : null,
+        };
+        db.insert(schema.toolPolicyRules).values(row).run();
+        return row;
+      });
+      return c.json({ policy: { ...record, rules: insertedRules } }, 201);
+    })
+
+    .patch('/api/agents/:id/tool-policies/:policyId', async (c) => {
+      const agentId = c.req.param('id');
+      const policyId = c.req.param('policyId');
+      const existing = db
+        .select()
+        .from(schema.toolPolicies)
+        .where(
+          and(
+            eq(schema.toolPolicies.agentProfileId, agentId),
+            eq(schema.toolPolicies.id, policyId),
+          ),
+        )
+        .get();
+      if (!existing) return c.json({ error: 'Tool policy not found' }, 404);
+
+      const body = await c.req.json();
+      const now = new Date().toISOString();
+      if (body.isDefault === true) {
+        db.update(schema.toolPolicies)
+          .set({ isDefault: false, updatedAt: now })
+          .where(eq(schema.toolPolicies.agentProfileId, agentId))
+          .run();
+      }
+      const patch = {
+        name: body.name !== undefined ? String(body.name).trim() || existing.name : existing.name,
+        icon: body.icon !== undefined ? (body.icon ? String(body.icon) : null) : existing.icon,
+        parentPolicyId:
+          body.parentPolicyId !== undefined
+            ? body.parentPolicyId
+              ? String(body.parentPolicyId)
+              : null
+            : existing.parentPolicyId,
+        fallbackAction:
+          body.fallbackAction !== undefined && ['allow', 'ask', 'deny'].includes(body.fallbackAction)
+            ? String(body.fallbackAction)
+            : existing.fallbackAction,
+        isDefault: body.isDefault !== undefined ? Boolean(body.isDefault) : existing.isDefault,
+        updatedAt: now,
+      };
+      db.update(schema.toolPolicies)
+        .set(patch)
+        .where(eq(schema.toolPolicies.id, policyId))
+        .run();
+
+      if (Array.isArray(body.rules)) {
+        db.delete(schema.toolPolicyRules)
+          .where(eq(schema.toolPolicyRules.policyId, policyId))
+          .run();
+        for (const r of body.rules as Array<{ toolPattern: string; actionOverride?: string | null }>) {
+          db.insert(schema.toolPolicyRules)
+            .values({
+              id: `tpr-${crypto.randomUUID().slice(0, 8)}`,
+              policyId,
+              toolPattern: String(r.toolPattern),
+              actionOverride:
+                r.actionOverride && ['allow', 'ask', 'deny'].includes(r.actionOverride)
+                  ? r.actionOverride
+                  : null,
+            })
+            .run();
+        }
+      }
+
+      const rules = db
+        .select()
+        .from(schema.toolPolicyRules)
+        .where(eq(schema.toolPolicyRules.policyId, policyId))
+        .all();
+      return c.json({ policy: { ...existing, ...patch, rules } });
+    })
+
+    .delete('/api/agents/:id/tool-policies/:policyId', (c) => {
+      const agentId = c.req.param('id');
+      const policyId = c.req.param('policyId');
+      const deleted = db
+        .delete(schema.toolPolicies)
+        .where(
+          and(
+            eq(schema.toolPolicies.agentProfileId, agentId),
+            eq(schema.toolPolicies.id, policyId),
+          ),
+        )
+        .returning({ id: schema.toolPolicies.id })
+        .get();
+      if (!deleted) return c.json({ error: 'Tool policy not found' }, 404);
+      db.delete(schema.toolPolicyRules)
+        .where(eq(schema.toolPolicyRules.policyId, policyId))
+        .run();
+      return c.json({ deleted: true });
+    })
+
     // Skills, Skill Sources & Assignments
     .get('/api/skill-sources', (c) => {
       return c.json(runtime.skillsService.listSources());
