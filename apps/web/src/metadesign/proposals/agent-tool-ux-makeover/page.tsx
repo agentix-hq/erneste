@@ -1593,12 +1593,10 @@ function ComposerOptionAToolbarPill() {
             <PopoverTrigger asChild>
               <button
                 type="button"
-                className="composer-picker-trigger"
-                aria-label="Tool Policy selector"
+                aria-label={`Tool Policy: ${activeLabel}`}
+                title={`Tool Policy: ${activeLabel}`}
               >
-                <PermissionActionIcon action={activeAction} size={12} />
-                <span className="composer-picker-label">{activeLabel}</span>
-                <ChevronDown size={12} className="composer-picker-chevron" />
+                <PermissionActionIcon action={activeAction} size={16} />
               </button>
             </PopoverTrigger>
             <PopoverPortal>
