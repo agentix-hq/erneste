@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Code2,
@@ -7,6 +7,7 @@ import {
   Search,
   Sparkles,
   Terminal,
+  Upload,
   X,
   icons,
   type LucideIcon,
@@ -115,8 +116,20 @@ export function IconPickerPopover({
   defaultOpen?: boolean;
 }) {
   const [iconQuery, setIconQuery] = useState('');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const effectiveUseHat =
     hatMode === 'required' ? true : hatMode === 'none' ? false : useHat;
+
+  const readImageFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onGlyphChange(reader.result);
+        setIconQuery('');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   const filteredIcons = useMemo(() => {
     const query = iconQuery.trim().toLowerCase();
@@ -281,9 +294,29 @@ export function IconPickerPopover({
               )}
               <span className="text-[11px] text-[var(--muted-foreground)]">
                 {iconQuery.trim()
-                  ? `${filteredIcons.length}${filteredIcons.length === 60 ? '+' : ''} matches`
+                  ? `${filteredIcons.length}${filteredIcons.length === 120 ? '+' : ''} matches`
                   : `${allHatIconNames.length} icons`}
               </span>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/svg+xml,image/webp,image/jpeg,image/x-icon"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) readImageFile(file);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                aria-label="Upload custom icon"
+                title="Upload PNG or SVG icon"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex size-5 items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-white/10 hover:text-[var(--text)]"
+              >
+                <Upload size={12} />
+              </button>
             </div>
           </div>
 
@@ -293,10 +326,20 @@ export function IconPickerPopover({
               className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)]"
             />
             <Input
-              aria-label="Search icons or paste image URL"
+              aria-label="Search icons, paste image URL, or paste image file"
               value={iconQuery}
               onChange={(e) => setIconQuery(e.target.value)}
-              placeholder="Search icons or paste PNG/SVG URL..."
+              onPaste={(e) => {
+                const imageItem = Array.from(e.clipboardData.items).find((item) =>
+                  item.type.startsWith('image/'),
+                );
+                const file = imageItem?.getAsFile();
+                if (file) {
+                  e.preventDefault();
+                  readImageFile(file);
+                }
+              }}
+              placeholder="Search icons or paste URL / image..."
               className="h-8 pl-7 text-xs"
             />
           </div>
