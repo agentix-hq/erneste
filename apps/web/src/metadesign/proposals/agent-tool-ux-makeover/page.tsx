@@ -1541,10 +1541,12 @@ const VARIANTS: ProposalVariant[] = [
 /* -------------------------------------------------------------------------- */
 
 const COMPOSER_MOCK_POLICIES: MockPolicy[] = [
-  ...INITIAL_VARIANT_A_POLICIES,
+  { ...INITIAL_VARIANT_A_POLICIES[0], icon: 'Shield' },
+  { ...INITIAL_VARIANT_A_POLICIES[1], icon: 'GitBranch' },
   {
     id: 'p-3',
     name: 'Strict Audit',
+    icon: 'Lock',
     parentPolicyId: 'p-1',
     patterns: ['Home Assistant.ha_get_state'],
     fallbackAction: 'deny',
@@ -1628,6 +1630,7 @@ function ComposerOptionAToolbarPill() {
   const activeLabel = activeQuick?.name ?? activePolicy?.name ?? 'Default policy';
   const activeAction: PermissionAction =
     activeQuick?.action ?? activePolicy?.fallbackAction ?? 'allow';
+  const activeIcon = activeQuick ? undefined : activePolicy?.icon;
 
   return (
     <div className="message-composer relative">
@@ -1659,7 +1662,7 @@ function ComposerOptionAToolbarPill() {
                 aria-label={`Tool Policy: ${activeLabel}`}
                 title={`Tool Policy: ${activeLabel}`}
               >
-                <PermissionActionIcon action={activeAction} size={16} />
+                <PolicyIcon icon={activeIcon} fallbackAction={activeAction} size={16} />
               </button>
             </PopoverTrigger>
             <PopoverPortal>
@@ -1694,9 +1697,10 @@ function ComposerOptionAToolbarPill() {
                           }`}
                         >
                           <span className="flex min-w-0 items-center gap-1.5">
-                            <PermissionActionIcon
-                              action={defaultPolicy.fallbackAction}
-                              size={11}
+                            <PolicyIcon
+                              icon={defaultPolicy.icon}
+                              fallbackAction={defaultPolicy.fallbackAction}
+                              size={12}
                             />
                             <span className="truncate">{defaultPolicy.name}</span>
                             <Star
@@ -1768,9 +1772,10 @@ function ComposerOptionAToolbarPill() {
                                   }`}
                                 >
                                   <span className="flex min-w-0 items-center gap-1.5">
-                                    <PermissionActionIcon
-                                      action={p.fallbackAction}
-                                      size={11}
+                                    <PolicyIcon
+                                      icon={p.icon}
+                                      fallbackAction={p.fallbackAction}
+                                      size={12}
                                     />
                                     <span className="truncate">{p.name}</span>
                                     {p.parentPolicyId && (
