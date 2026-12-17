@@ -1648,23 +1648,26 @@ function ComposerOptionAToolbarPill() {
         </div>
 
         <div className="composer-actions">
-          <button type="button" className="composer-picker-trigger" aria-label="Model selector">
-            <span className="composer-picker-status is-running" />
-            <span className="composer-picker-label">Antigravity · Gemini 3 Pro</span>
-            <ChevronDown size={13} className="composer-picker-chevron" />
-          </button>
+          <div className="flex items-center gap-0.5">
+            <button type="button" className="composer-picker-trigger" aria-label="Model selector">
+              <span className="composer-picker-status is-running" />
+              <span className="composer-picker-label">Antigravity · Gemini 3 Pro</span>
+              <ChevronDown size={13} className="composer-picker-chevron" />
+            </button>
 
-          {/* Tool Policy selector to the right of the model selector (portaled to avoid .composer-toolbar button CSS) */}
-          <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                aria-label={`Tool Policy: ${activeLabel}`}
-                title={`Tool Policy: ${activeLabel}`}
-              >
-                <PolicyIcon icon={activeIcon} fallbackAction={activeAction} size={16} />
-              </button>
-            </PopoverTrigger>
+            {/* Tool Policy selector to the right of the model selector (portaled to avoid .composer-toolbar button CSS) */}
+            <Popover open={open} onOpenChange={setOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  className="composer-picker-trigger !gap-0.5 !px-1.5"
+                  aria-label={`Tool Policy: ${activeLabel}`}
+                  title={`Tool Policy: ${activeLabel}`}
+                >
+                  <PolicyIcon icon={activeIcon} fallbackAction={activeAction} size={14} />
+                  <ChevronDown size={12} className="composer-picker-chevron" />
+                </button>
+              </PopoverTrigger>
             <PopoverPortal>
               <PopoverContent
                 align="end"
@@ -1802,7 +1805,8 @@ function ComposerOptionAToolbarPill() {
                 </div>
               </PopoverContent>
             </PopoverPortal>
-          </Popover>
+            </Popover>
+          </div>
 
           <button type="button" className="composer-send" aria-label="Send message">
             <Send size={13} />
