@@ -2001,9 +2001,24 @@ export function AgentToolUxMakeoverProposalPage() {
           <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">
             Agent Tool UX Makeover
           </h1>
-          <span className="rounded border border-[var(--border)] bg-[var(--card)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)]">
-            3 components · 6 options
-          </span>
+          <div className="group relative">
+            <span className="inline-flex cursor-default items-center rounded border border-[var(--border)] bg-[var(--card)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)] transition-colors group-hover:border-[var(--accent)]/60 group-hover:text-[var(--text)]">
+              3 components · 6 options
+            </span>
+            <div className="pointer-events-none absolute left-0 top-full z-30 pt-1.5 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100">
+              <div className="min-w-[180px] rounded-lg border border-[var(--border)] bg-[var(--side)] p-1 shadow-xl">
+                {SECTIONS.map((section) => (
+                  <a
+                    key={section.id}
+                    href={`#${section.id}`}
+                    className="block rounded-md px-2.5 py-1.5 text-xs text-[var(--muted)] transition-colors hover:bg-white/5 hover:text-[var(--text)]"
+                  >
+                    {section.label}
+                  </a>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
         <p className="text-xs text-[var(--muted)]">
           Multi-component revision spanning named, forkable Tool Policies in{' '}
@@ -2011,17 +2026,6 @@ export function AgentToolUxMakeoverProposalPage() {
           <code>ChatInputBar</code>, and Tool Provider icons in{' '}
           <code>SettingsModal</code>.
         </p>
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {SECTIONS.map((section) => (
-            <a
-              key={section.id}
-              href={`#${section.id}`}
-              className="rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[11px] text-[var(--muted)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text)]"
-            >
-              {section.label}
-            </a>
-          ))}
-        </div>
       </header>
 
       <div className="divide-y divide-[var(--border)]">
