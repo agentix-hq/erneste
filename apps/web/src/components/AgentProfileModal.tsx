@@ -124,8 +124,9 @@ export function AgentProfileModal({
     const controller = new AbortController();
     ernesteApi.toolPolicies
       .list(agentId, controller.signal)
-      .then(({ policies }) => {
+      .then((res) => {
         if (controller.signal.aborted) return;
+        const policies = Array.isArray(res?.policies) ? res.policies : [];
         setToolPolicies(
           policies.map((p) => {
             const overrides: Record<string, PermissionAction> = {};

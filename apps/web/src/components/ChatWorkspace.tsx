@@ -93,7 +93,8 @@ export function ChatWorkspace({
     const controller = new AbortController();
     ernesteApi.toolPolicies
       .list(session.agentProfileId, controller.signal)
-      .then(({ policies }) => {
+      .then((res) => {
+        const policies = Array.isArray(res?.policies) ? res.policies : [];
         setAgentToolPolicies(
           policies.map((p) => {
             const overrides: Record<string, 'allow' | 'ask' | 'deny'> = {};
