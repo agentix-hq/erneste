@@ -1,5 +1,15 @@
 import { useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import {
+  BookOpen,
+  Code2,
+  Home,
+  Search,
+  Sparkles,
+  Terminal,
+  X,
+  icons,
+  type LucideIcon,
+} from 'lucide-react';
 import { HatIcon, allHatIconNames } from '../../components/HatIcon';
 import { Input } from '../../components/ui/input';
 import {
@@ -8,6 +18,8 @@ import {
   PopoverPortal,
   PopoverTrigger,
 } from '../../components/ui/popover';
+
+export type IconPickerHatMode = 'required' | 'optional' | 'none';
 
 const PRESET_COLORS = [
   '#d9622b',
@@ -21,7 +33,6 @@ const PRESET_COLORS = [
 ];
 
 const DEFAULT_ICONS = [
-  'mustache',
   'search',
   'home',
   'book',
@@ -39,18 +50,63 @@ const DEFAULT_ICONS = [
   'Zap',
   'Layers',
   'Compass',
+  'Folder',
 ];
 
-export function HatIconPickerShowcase() {
-  const [hatColor, setHatColor] = useState('#d9622b');
-  const [hatGlyph, setHatGlyph] = useState('Bot');
+const LEGACY_GLYPHS: Record<string, LucideIcon> = {
+  search: Search,
+  home: Home,
+  book: BookOpen,
+  code: Code2,
+  terminal: Terminal,
+  sparkles: Sparkles,
+};
+
+export function PlainLucideGlyph({
+  glyph,
+  size = 16,
+}: {
+  glyph: string;
+  size?: number;
+}) {
+  const Icon =
+    LEGACY_GLYPHS[glyph] ??
+    (Object.hasOwn(icons, glyph) ? icons[glyph as keyof typeof icons] : undefined);
+  if (!Icon) return null;
+  return <Icon size={size} strokeWidth={1.9} />;
+}
+
+export function IconPickerPopover({
+  hatMode = 'required',
+  useHat = true,
+  onUseHatChange,
+  color = '#d9622b',
+  onColorChange,
+  glyph,
+  onGlyphChange,
+  allowClear = false,
+  fallbackInitials = '?',
+  defaultOpen = false,
+}: {
+  hatMode?: IconPickerHatMode;
+  useHat?: boolean;
+  onUseHatChange?: (next: boolean) => void;
+  color?: string;
+  onColorChange?: (next: string) => void;
+  glyph: string;
+  onGlyphChange: (next: string) => void;
+  allowClear?: boolean;
+  fallbackInitials?: string;
+  defaultOpen?: boolean;
+}) {
   const [iconQuery, setIconQuery] = useState('');
+  const effectiveUseHat =
+    hatMode === 'required' ? true : hatMode === 'none' ? false : useHat;
 
   const filteredIcons = useMemo(() => {
     const query = iconQuery.trim().toLowerCase();
     if (!query) return DEFAULT_ICONS;
     const matches: string[] = [];
-    if ('mustache'.includes(query)) matches.push('mustache');
     for (const iconName of allHatIconNames) {
       if (iconName.toLowerCase().includes(query)) {
         matches.push(iconName);
@@ -59,6 +115,181 @@ export function HatIconPickerShowcase() {
     }
     return matches;
   }, [iconQuery]);
+
+  return (
+    <Popover defaultOpen={defaultOpen}>
+      <PopoverTrigger asChild>
+        {effectiveUseHat ? (
+          <button
+            type="button"
+            className="hat-picker-trigger"
+            aria-label="Customize icon"
+          >
+            <HatIcon color={color} glyph={glyph || 'mustache'} size={40} />
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-label="Customize icon"
+            className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--bg)] text-[var(--text)] transition-colors hover:border-[var(--accent)]/60"
+          >
+            {glyph ? (
+              <PlainLucideGlyph glyph={glyph} size={17} />
+            ) : (
+              <span className="text-xs font-semibold tracking-tight text-[var(--muted-foreground)]">
+                {fallbackInitials}
+              </span>
+            )}
+          </button>
+        )}
+      </PopoverTrigger>
+      <PopoverPortal>
+        <PopoverContent
+          align="start"
+          sideOffset={8}
+          className="hat-editor-popover z-[200]"
+        >
+          {hatMode === 'optional' && onUseHatChange && (
+            <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-[var(--border)] pb-2">
+              <span className="text-[11px] font-medium text-[var(--muted-foreground)]">
+                Display
+              </span>
+              <div className="inline-flex gap-0.5 rounded-md border border-[var(--border)] bg-[var(--bg)] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => onUseHatChange(true)}
+                  className={`rounded px-2 py-0.5 text-[11px] transition-colors ${
+                    useHat
+                      ? 'bg-white/15 font-medium text-[var(--text)] ring-1 ring-white/15'
+                      : 'text-[var(--muted-foreground)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  On hat
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUseHatChange(false)}
+                  className={`rounded px-2 py-0.5 text-[11px] transition-colors ${
+                    !useHat
+                      ? 'bg-white/15 font-medium text-[var(--text)] ring-1 ring-white/15'
+                      : 'text-[var(--muted-foreground)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  Icon only
+                </button>
+              </div>
+            </div>
+          )}
+
+          {effectiveUseHat && onColorChange && (
+            <>
+              <div className="hat-editor-heading">Color</div>
+              <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                {PRESET_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-label={`Color ${c}`}
+                    onClick={() => onColorChange(c)}
+                    className="size-5 rounded-full border transition-transform hover:scale-110"
+                    style={{
+                      background: c,
+                      borderColor: color === c ? '#fff' : 'transparent',
+                    }}
+                  />
+                ))}
+                <Input
+                  aria-label="Custom hat color hex"
+                  value={color}
+                  onChange={(e) => onColorChange(e.target.value)}
+                  placeholder="#d9622b"
+                  className="h-7 w-24 font-mono text-xs"
+                />
+              </div>
+            </>
+          )}
+
+          <div
+            className="hat-editor-heading flex items-center justify-between"
+            id="icon-picker-label"
+          >
+            <span>Icon</span>
+            <div className="flex items-center gap-2">
+              {allowClear && glyph && (
+                <button
+                  type="button"
+                  onClick={() => onGlyphChange('')}
+                  className="inline-flex items-center gap-0.5 text-[11px] text-[var(--muted-foreground)] hover:text-[var(--text)]"
+                >
+                  <X size={11} />
+                  <span>Use initials</span>
+                </button>
+              )}
+              <span className="text-[11px] text-[var(--muted-foreground)]">
+                {iconQuery.trim()
+                  ? `${filteredIcons.length}${filteredIcons.length === 60 ? '+' : ''} matches`
+                  : `${allHatIconNames.length} icons`}
+              </span>
+            </div>
+          </div>
+
+          <div className="relative mb-2">
+            <Search
+              size={13}
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)]"
+            />
+            <Input
+              aria-label="Search icons"
+              value={iconQuery}
+              onChange={(e) => setIconQuery(e.target.value)}
+              placeholder="Search icons (e.g. bot, rocket, cloud)..."
+              className="h-8 pl-7 text-xs"
+            />
+          </div>
+
+          {/* Always render plain icons in the grid (applied onto the hat in the trigger when hat mode is active) */}
+          <div
+            role="group"
+            aria-labelledby="icon-picker-label"
+            className="grid max-h-48 grid-cols-6 gap-1 overflow-y-auto pr-1"
+          >
+            {filteredIcons.map((name) => {
+              const selected = glyph === name;
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  aria-label={`Icon ${name}`}
+                  title={name}
+                  aria-pressed={selected}
+                  onClick={() => onGlyphChange(name)}
+                  className={`flex h-9 items-center justify-center rounded-md border transition-colors ${
+                    selected
+                      ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--text)]'
+                      : 'border-transparent text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
+                  }`}
+                >
+                  <PlainLucideGlyph glyph={name} size={16} />
+                </button>
+              );
+            })}
+            {filteredIcons.length === 0 && (
+              <div className="col-span-6 py-4 text-center text-xs text-[var(--muted-foreground)]">
+                No icons match &ldquo;{iconQuery}&rdquo;
+              </div>
+            )}
+          </div>
+        </PopoverContent>
+      </PopoverPortal>
+    </Popover>
+  );
+}
+
+export function HatIconPickerShowcase() {
+  const [hatMode, setHatMode] = useState<IconPickerHatMode>('optional');
+  const [useHat, setUseHat] = useState(true);
+  const [hatColor, setHatColor] = useState('#d9622b');
+  const [hatGlyph, setHatGlyph] = useState('Bot');
 
   return (
     <div className="space-y-6">
@@ -72,100 +303,44 @@ export function HatIconPickerShowcase() {
           </span>
         </div>
         <p className="text-xs leading-relaxed text-[var(--muted)]">
-          Color and searchable Lucide icon picker popover used for agent Hat icons in the Create /
-          Edit Agent Profile modal.
+          Reusable searchable Lucide icon picker with 3 hat modes (<code>required</code>,{' '}
+          <code>optional</code>, <code>none</code>). The grid always renders plain icons and morphs
+          the selected icon onto the Hat when hat mode is active.
         </p>
       </header>
 
-      <div className="flex flex-col items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-8">
-        <Popover defaultOpen>
-          <PopoverTrigger asChild>
+      <div className="flex flex-col items-center gap-4 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-8">
+        <div className="inline-flex gap-0.5 rounded-md border border-[var(--border)] bg-[var(--side)] p-0.5">
+          {(['required', 'optional', 'none'] as const).map((m) => (
             <button
+              key={m}
               type="button"
-              className="hat-picker-trigger"
-              aria-label="Customize agent hat color and icon"
+              onClick={() => setHatMode(m)}
+              className={`rounded px-2.5 py-1 text-[11px] capitalize transition-colors ${
+                hatMode === m
+                  ? 'bg-white/15 font-medium text-[var(--text)] ring-1 ring-white/15'
+                  : 'text-[var(--muted-foreground)] hover:text-[var(--text)]'
+              }`}
             >
-              <HatIcon color={hatColor} glyph={hatGlyph} size={40} />
+              hatMode: {m}
             </button>
-          </PopoverTrigger>
-          <PopoverPortal>
-            <PopoverContent align="center" sideOffset={8} className="hat-editor-popover z-[200]">
-              <div className="hat-editor-heading">Color</div>
-              <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                {PRESET_COLORS.map((color) => (
-                  <button
-                    key={color}
-                    type="button"
-                    aria-label={`Color ${color}`}
-                    onClick={() => setHatColor(color)}
-                    className="size-5 rounded-full border transition-transform hover:scale-110"
-                    style={{
-                      background: color,
-                      borderColor: hatColor === color ? '#fff' : 'transparent',
-                    }}
-                  />
-                ))}
-                <Input
-                  aria-label="Custom hat color hex"
-                  value={hatColor}
-                  onChange={(e) => setHatColor(e.target.value)}
-                  placeholder="#d9622b"
-                  className="h-7 w-24 font-mono text-xs"
-                />
-              </div>
+          ))}
+        </div>
 
-              <div className="hat-editor-heading flex items-center justify-between" id="showcase-hat-icon-label">
-                <span>Icon</span>
-                <span className="text-[11px] text-[var(--muted-foreground)]">
-                  {iconQuery.trim()
-                    ? `${filteredIcons.length}${filteredIcons.length === 60 ? '+' : ''} matches`
-                    : `${allHatIconNames.length + 1} icons`}
-                </span>
-              </div>
-              <div className="relative mb-2">
-                <Search
-                  size={13}
-                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)]"
-                />
-                <Input
-                  aria-label="Search icons"
-                  value={iconQuery}
-                  onChange={(e) => setIconQuery(e.target.value)}
-                  placeholder="Search icons (e.g. bot, rocket, cloud)..."
-                  className="h-8 pl-7 text-xs"
-                />
-              </div>
-              <div
-                role="group"
-                aria-labelledby="showcase-hat-icon-label"
-                className="grid max-h-48 grid-cols-6 gap-1 overflow-y-auto pr-1"
-              >
-                {filteredIcons.map((glyph) => (
-                  <button
-                    key={glyph}
-                    type="button"
-                    aria-label={`Hat icon ${glyph}`}
-                    title={glyph}
-                    aria-pressed={hatGlyph === glyph}
-                    onClick={() => setHatGlyph(glyph)}
-                    className="hat-icon-option justify-center"
-                  >
-                    <HatIcon color={hatColor} glyph={glyph} size={30} />
-                  </button>
-                ))}
-                {filteredIcons.length === 0 && (
-                  <div className="col-span-6 py-4 text-center text-xs text-[var(--muted-foreground)]">
-                    No icons match &ldquo;{iconQuery}&rdquo;
-                  </div>
-                )}
-              </div>
-            </PopoverContent>
-          </PopoverPortal>
-        </Popover>
+        <IconPickerPopover
+          hatMode={hatMode}
+          useHat={useHat}
+          onUseHatChange={setUseHat}
+          color={hatColor}
+          onColorChange={setHatColor}
+          glyph={hatGlyph}
+          onGlyphChange={setHatGlyph}
+          allowClear={hatMode === 'none'}
+          fallbackInitials="LI"
+        />
 
         <div className="text-[11px] text-[var(--muted-foreground)]">
-          Selected: <span className="font-mono text-[var(--text)]">{hatGlyph}</span> ·{' '}
-          <span className="font-mono text-[var(--text)]">{hatColor}</span>
+          Selected: <span className="font-mono text-[var(--text)]">{hatGlyph || '(initials)'}</span>
         </div>
       </div>
     </div>

@@ -34,6 +34,7 @@ import {
   PopoverTrigger,
 } from '../../../components/ui/popover';
 import { ProposalShell, type ProposalVariant } from '../../components/ProposalShell';
+import { IconPickerPopover } from '../../components/HatIconPickerShowcase';
 import {
   getProviderInitials,
   MOCK_PERMISSION_SELECT_GROUPS,
@@ -1909,17 +1910,19 @@ function ToolProviderBeforeDialog() {
 
 function ToolProviderAfterDialog() {
   const [name, setName] = useState('Linear');
-  const [icon, setIcon] = useState<ProviderIconKey | ''>('');
+  const [iconGlyph, setIconGlyph] = useState('');
 
   return (
     <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--card)] p-4">
       <div className="text-xs font-semibold text-[var(--text)]">Edit MCP Server</div>
       <div className="space-y-2.5">
         <div className="flex items-end gap-2.5">
-          <ProviderAvatar
-            name={name || 'Tool'}
-            icon={icon || undefined}
-            size="md"
+          <IconPickerPopover
+            hatMode="none"
+            glyph={iconGlyph}
+            onGlyphChange={setIconGlyph}
+            allowClear
+            fallbackInitials={getProviderInitials(name || 'Tool')}
           />
           <div className="min-w-0 flex-1">
             <label className="mb-1 block text-[11px] text-[var(--muted-foreground)]">
@@ -1932,24 +1935,6 @@ function ToolProviderAfterDialog() {
               className="w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
             />
           </div>
-        </div>
-
-        <div>
-          <label className="mb-1 block text-[11px] text-[var(--muted-foreground)]">
-            Icon (optional — falls back to initials)
-          </label>
-          <select
-            aria-label="Tool provider icon"
-            value={icon}
-            onChange={(e) => setIcon(e.target.value as ProviderIconKey | '')}
-            className="!m-0 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs text-[var(--text)]"
-          >
-            {ICON_OPTIONS.map((opt) => (
-              <option key={opt.value || 'none'} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
         </div>
 
         <div>
