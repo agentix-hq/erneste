@@ -34,7 +34,11 @@ import {
   PopoverTrigger,
 } from '../../../components/ui/popover';
 import { ProposalShell, type ProposalVariant } from '../../components/ProposalShell';
-import { IconPickerPopover } from '../../components/HatIconPickerShowcase';
+import {
+  IconPickerPopover,
+  type IconPickerHatMode,
+} from '../../components/HatIconPickerShowcase';
+import { HatIcon } from '../../../components/HatIcon';
 import {
   getProviderInitials,
   MOCK_PERMISSION_SELECT_GROUPS,
@@ -1975,6 +1979,108 @@ function ToolProviderDialogSection() {
   );
 }
 
+/* -------------------------------------------------------------------------- */
+/*  Section 4: IconPickerPopover (3 Hat Modes + Plain Icon Grid)              */
+/* -------------------------------------------------------------------------- */
+
+function IconPickerBeforeProduction() {
+  const [glyph, setGlyph] = useState('Bot');
+  const sample = ['mustache', 'search', 'home', 'code', 'terminal', 'Bot', 'Globe', 'Shield', 'Database', 'Wrench', 'Brain', 'Zap'];
+  return (
+    <div className="space-y-2.5 rounded-lg border border-[var(--border)] bg-[var(--card)] p-4">
+      <div className="flex items-center justify-between text-[11px] text-[var(--muted-foreground)]">
+        <span>Current Hat-only grid (every cell renders a Hat)</span>
+        <HatIcon color="#d9622b" glyph={glyph} size={28} />
+      </div>
+      <div className="grid grid-cols-6 gap-1">
+        {sample.map((g) => (
+          <button
+            key={g}
+            type="button"
+            onClick={() => setGlyph(g)}
+            className={`flex h-9 items-center justify-center rounded border ${
+              glyph === g
+                ? 'border-[var(--accent)] bg-[var(--accent)]/15'
+                : 'border-transparent hover:bg-white/5'
+            }`}
+          >
+            <HatIcon color="#d9622b" glyph={g} size={26} />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function IconPickerAfterModes() {
+  const [hatMode, setHatMode] = useState<IconPickerHatMode>('optional');
+  const [useHat, setUseHat] = useState(true);
+  const [color, setColor] = useState('#d9622b');
+  const [glyph, setGlyph] = useState('Bot');
+
+  return (
+    <div className="flex flex-col items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--card)] p-4">
+      <div className="inline-flex gap-0.5 rounded-md border border-[var(--border)] bg-[var(--bg)] p-0.5">
+        {(['required', 'optional', 'none'] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            onClick={() => setHatMode(m)}
+            className={`rounded px-2 py-0.5 text-[11px] capitalize transition-colors ${
+              hatMode === m
+                ? 'bg-white/15 font-medium text-[var(--text)] ring-1 ring-white/15'
+                : 'text-[var(--muted-foreground)] hover:text-[var(--text)]'
+            }`}
+          >
+            {m}
+          </button>
+        ))}
+      </div>
+      <IconPickerPopover
+        hatMode={hatMode}
+        useHat={useHat}
+        onUseHatChange={setUseHat}
+        color={color}
+        onColorChange={setColor}
+        glyph={glyph}
+        onGlyphChange={setGlyph}
+        allowClear={hatMode === 'none'}
+        fallbackInitials="LI"
+      />
+      <span className="text-[11px] text-[var(--muted-foreground)]">
+        Click the trigger above to open the plain-icon grid
+      </span>
+    </div>
+  );
+}
+
+const ICON_PICKER_VARIANTS: ProposalVariant[] = [
+  {
+    id: 'three-hat-modes',
+    label: 'A · 3 Hat Modes + Plain Grid',
+    preferred: true,
+    note: 'Always renders plain Lucide icons in the picker grid and morphs the selected icon onto the Hat when hat mode is active. Supports hatMode: required, optional (with On hat / Icon only toggle), and none (with Use initials fallback).',
+    render: () => <IconPickerAfterModes />,
+  },
+];
+
+function IconPickerPopoverSection() {
+  return (
+    <ProposalShell
+      title="IconPickerPopover"
+      sourcePath="src/components/AgentProfileModal.tsx"
+      whereUsed="Agent Profile Modal (Hat icon) · Settings → Tool Provider Dialog"
+      summary="Extract the Hat icon picker into a reusable IconPickerPopover with plain Lucide icons in the grid and 3 configurable hat modes (required, optional, none)."
+      issues={[
+        'Rendering a full Hat SVG in every icon-grid cell adds visual clutter and makes icons harder to scan.',
+        'Tightly coupled to HatIcon, preventing reuse for plain icon selection in ToolProviderDialog.',
+      ]}
+      before={<IconPickerBeforeProduction />}
+      variants={ICON_PICKER_VARIANTS}
+    />
+  );
+}
+
 const SECTIONS = [
   {
     id: 'tool-policy-editor',
@@ -1991,6 +2097,11 @@ const SECTIONS = [
     label: 'ToolProviderDialog',
     Component: ToolProviderDialogSection,
   },
+  {
+    id: 'icon-picker-popover',
+    label: 'IconPickerPopover',
+    Component: IconPickerPopoverSection,
+  },
 ];
 
 export function AgentToolUxMakeoverProposalPage() {
@@ -2003,7 +2114,7 @@ export function AgentToolUxMakeoverProposalPage() {
           </h1>
           <div className="group relative">
             <span className="inline-flex cursor-default items-center rounded border border-[var(--border)] bg-[var(--card)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)] transition-colors group-hover:border-[var(--accent)]/60 group-hover:text-[var(--text)]">
-              3 components · 6 options
+              4 components · 7 options
             </span>
             <div className="pointer-events-none absolute left-0 top-full z-30 pt-1.5 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100">
               <div className="min-w-[180px] rounded-lg border border-[var(--border)] bg-[var(--side)] p-1 shadow-xl">

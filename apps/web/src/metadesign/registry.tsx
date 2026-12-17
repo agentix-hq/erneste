@@ -89,8 +89,8 @@ export const componentShowcases: MetadesignComponentEntry[] = [
     component: VoiceComposerStripShowcase,
   },
   {
-    slug: 'hat-icon-picker',
-    title: 'HatIconPicker',
+    slug: 'icon-picker-popover',
+    title: 'IconPickerPopover',
     description: 'Color and searchable Lucide icon picker popover used for agent Hat icons in AgentProfileModal.',
     sourcePath: 'src/components/AgentProfileModal.tsx',
     component: HatIconPickerShowcase,
@@ -110,8 +110,8 @@ export const activeProposals: MetadesignProposalEntry[] = [
     title: 'Agent Tool UX Makeover',
     description:
       'Named, forkable per-agent Tool Policies with collapsible provider sections, fallback + per-tool overrides, Composer switcher, and provider icons.',
-    targetComponent: 'AgentProfileModal · ChatInputBar · SettingsModal',
-    variantCount: 6,
+    targetComponent: 'AgentProfileModal · ChatInputBar · SettingsModal · IconPickerPopover',
+    variantCount: 7,
     component: AgentToolUxMakeoverProposalPage,
   },
   {

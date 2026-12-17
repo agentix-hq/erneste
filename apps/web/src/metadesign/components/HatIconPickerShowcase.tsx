@@ -296,7 +296,7 @@ export function HatIconPickerShowcase() {
       <header className="h-auto flex-col items-start gap-1 border-b border-[var(--border)] px-0 pb-5">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">
-            HatIconPicker
+            IconPickerPopover
           </h1>
           <span className="rounded border border-[var(--border)] bg-[var(--card)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--muted)]">
             src/components/AgentProfileModal.tsx
