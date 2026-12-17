@@ -1607,66 +1607,128 @@ function ComposerOptionAToolbarPill() {
                 className="z-[200] min-w-[210px] overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--side)] p-1 shadow-xl"
               >
                 <div className="flex flex-col gap-0.5">
-                  {QUICK_DEFAULT_MODES.map((m) => {
-                    const isActive = m.id === activeId;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveId(m.id);
-                          setOpen(false);
-                        }}
-                        className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
-                          isActive
-                            ? 'bg-[var(--card)] font-medium text-[var(--text)]'
-                            : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
-                        }`}
-                      >
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <PermissionActionIcon action={m.action} size={11} />
-                          <span className="truncate">{m.name}</span>
-                        </span>
-                        {isActive && (
-                          <CheckIcon size={12} className="shrink-0 text-[var(--accent)]" />
-                        )}
-                      </button>
+                  {/* Default policy pinned at the top */}
+                  {(() => {
+                    const defaultPolicy =
+                      COMPOSER_MOCK_POLICIES.find((p) => p.isDefault) ??
+                      COMPOSER_MOCK_POLICIES[0];
+                    const otherPolicies = COMPOSER_MOCK_POLICIES.filter(
+                      (p) => p.id !== defaultPolicy.id,
                     );
-                  })}
+                    const isDefaultActive = defaultPolicy.id === activeId;
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveId(defaultPolicy.id);
+                            setOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
+                            isDefaultActive
+                              ? 'bg-[var(--card)] font-medium text-[var(--text)]'
+                              : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
+                          }`}
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <PermissionActionIcon
+                              action={defaultPolicy.fallbackAction}
+                              size={11}
+                            />
+                            <span className="truncate">{defaultPolicy.name}</span>
+                            <Star
+                              size={10}
+                              fill="currentColor"
+                              className="shrink-0 text-[var(--accent)]"
+                            />
+                          </span>
+                          {isDefaultActive && (
+                            <CheckIcon
+                              size={12}
+                              className="shrink-0 text-[var(--accent)]"
+                            />
+                          )}
+                        </button>
 
-                  <div className="my-1 border-t border-[var(--border)]" />
-                  {COMPOSER_MOCK_POLICIES.map((p) => {
-                    const isActive = p.id === activeId;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveId(p.id);
-                          setOpen(false);
-                        }}
-                        className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
-                          isActive
-                            ? 'bg-[var(--card)] font-medium text-[var(--text)]'
-                            : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
-                        }`}
-                      >
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <PermissionActionIcon action={p.fallbackAction} size={11} />
-                          <span className="truncate">{p.name}</span>
-                          {p.isDefault && (
-                            <Star size={10} fill="currentColor" className="shrink-0 text-[var(--accent)]" />
-                          )}
-                          {p.parentPolicyId && (
-                            <GitFork size={10} className="shrink-0 opacity-70" />
-                          )}
-                        </span>
-                        {isActive && (
-                          <CheckIcon size={12} className="shrink-0 text-[var(--accent)]" />
+                        {/* Tree-indented quick overrides layered on top of the default policy */}
+                        <div className="ml-3 flex flex-col gap-0.5 border-l border-[var(--border)] pl-2">
+                          {QUICK_DEFAULT_MODES.map((m) => {
+                            const isActive = m.id === activeId;
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => {
+                                  setActiveId(m.id);
+                                  setOpen(false);
+                                }}
+                                className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors ${
+                                  isActive
+                                    ? 'bg-[var(--card)] font-medium text-[var(--text)]'
+                                    : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
+                                }`}
+                              >
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <PermissionActionIcon action={m.action} size={11} />
+                                  <span className="truncate">{m.name}</span>
+                                </span>
+                                {isActive && (
+                                  <CheckIcon
+                                    size={12}
+                                    className="shrink-0 text-[var(--accent)]"
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {otherPolicies.length > 0 && (
+                          <>
+                            <div className="my-1 border-t border-[var(--border)]" />
+                            {otherPolicies.map((p) => {
+                              const isActive = p.id === activeId;
+                              return (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveId(p.id);
+                                    setOpen(false);
+                                  }}
+                                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
+                                    isActive
+                                      ? 'bg-[var(--card)] font-medium text-[var(--text)]'
+                                      : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
+                                  }`}
+                                >
+                                  <span className="flex min-w-0 items-center gap-1.5">
+                                    <PermissionActionIcon
+                                      action={p.fallbackAction}
+                                      size={11}
+                                    />
+                                    <span className="truncate">{p.name}</span>
+                                    {p.parentPolicyId && (
+                                      <GitFork
+                                        size={10}
+                                        className="shrink-0 opacity-70"
+                                      />
+                                    )}
+                                  </span>
+                                  {isActive && (
+                                    <CheckIcon
+                                      size={12}
+                                      className="shrink-0 text-[var(--accent)]"
+                                    />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </>
                         )}
-                      </button>
+                      </>
                     );
-                  })}
+                  })()}
                 </div>
               </PopoverContent>
             </PopoverPortal>
