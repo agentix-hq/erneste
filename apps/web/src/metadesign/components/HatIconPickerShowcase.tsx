@@ -68,6 +68,15 @@ export function isImageIconUrl(value: string): boolean {
   return /^(https?:\/\/|data:image\/)/i.test(value.trim());
 }
 
+export function isRawSvgMarkup(value: string): boolean {
+  const trimmed = value.trim();
+  return /^<svg[\s>]/i.test(trimmed) && /<\/svg>$/i.test(trimmed);
+}
+
+export function svgMarkupToDataUrl(svg: string): string {
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg.trim())}`;
+}
+
 export function PlainLucideGlyph({
   glyph,
   size = 16,
@@ -320,29 +329,61 @@ export function IconPickerPopover({
             </div>
           </div>
 
-          <div className="relative mb-2">
-            <Search
-              size={13}
-              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)]"
-            />
-            <Input
-              aria-label="Search icons, paste image URL, or paste image file"
-              value={iconQuery}
-              onChange={(e) => setIconQuery(e.target.value)}
-              onPaste={(e) => {
-                const imageItem = Array.from(e.clipboardData.items).find((item) =>
-                  item.type.startsWith('image/'),
-                );
-                const file = imageItem?.getAsFile();
-                if (file) {
-                  e.preventDefault();
-                  readImageFile(file);
-                }
-              }}
-              placeholder="Search icons or paste URL / image..."
-              className="h-8 pl-7 text-xs"
-            />
-          </div>
+          {isImageIconUrl(glyph) ? (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5">
+              <div className="flex items-center gap-2">
+                <PlainLucideGlyph glyph={glyph} size={22} />
+                <span className="text-xs text-[var(--muted-foreground)]">Custom icon</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onGlyphChange('')}
+                className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-[var(--muted-foreground)] hover:bg-white/10 hover:text-[var(--text)]"
+              >
+                <X size={12} />
+                <span>Remove</span>
+              </button>
+            </div>
+          ) : (
+            <div className="relative mb-2">
+              <Search
+                size={13}
+                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)]"
+              />
+              <Input
+                aria-label="Search icons, paste SVG, image URL, or image file"
+                value={iconQuery}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (isRawSvgMarkup(val)) {
+                    onGlyphChange(svgMarkupToDataUrl(val));
+                    setIconQuery('');
+                  } else {
+                    setIconQuery(val);
+                  }
+                }}
+                onPaste={(e) => {
+                  const imageItem = Array.from(e.clipboardData.items).find((item) =>
+                    item.type.startsWith('image/'),
+                  );
+                  const file = imageItem?.getAsFile();
+                  if (file) {
+                    e.preventDefault();
+                    readImageFile(file);
+                    return;
+                  }
+                  const pastedText = e.clipboardData.getData('text/plain');
+                  if (isRawSvgMarkup(pastedText)) {
+                    e.preventDefault();
+                    onGlyphChange(svgMarkupToDataUrl(pastedText));
+                    setIconQuery('');
+                  }
+                }}
+                placeholder="Search icons or paste SVG / URL / image..."
+                className="h-8 pl-7 text-xs"
+              />
+            </div>
+          )}
 
           {isImageIconUrl(iconQuery) ? (
             <button
