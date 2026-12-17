@@ -63,6 +63,10 @@ const LEGACY_GLYPHS: Record<string, LucideIcon> = {
   sparkles: Sparkles,
 };
 
+export function isImageIconUrl(value: string): boolean {
+  return /^(https?:\/\/|data:image\/)/i.test(value.trim());
+}
+
 export function PlainLucideGlyph({
   glyph,
   size = 16,
@@ -70,6 +74,16 @@ export function PlainLucideGlyph({
   glyph: string;
   size?: number;
 }) {
+  if (isImageIconUrl(glyph)) {
+    return (
+      <img
+        src={glyph}
+        alt=""
+        className="shrink-0 rounded-sm object-contain"
+        style={{ width: size, height: size }}
+      />
+    );
+  }
   const Icon =
     LEGACY_GLYPHS[glyph] ??
     (Object.hasOwn(icons, glyph) ? icons[glyph as keyof typeof icons] : undefined);
@@ -279,46 +293,69 @@ export function IconPickerPopover({
               className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)]"
             />
             <Input
-              aria-label="Search icons"
+              aria-label="Search icons or paste image URL"
               value={iconQuery}
               onChange={(e) => setIconQuery(e.target.value)}
-              placeholder="Search icons (e.g. bot, rocket, cloud)..."
+              placeholder="Search icons or paste PNG/SVG URL..."
               className="h-8 pl-7 text-xs"
             />
           </div>
 
-          {/* Always render plain icons in the grid (applied onto the hat in the trigger when hat mode is active) */}
-          <div
-            role="group"
-            aria-labelledby="icon-picker-label"
-            className="grid max-h-48 grid-cols-6 gap-1 overflow-y-auto pr-1"
-          >
-            {filteredIcons.map((name) => {
-              const selected = glyph === name;
-              return (
-                <button
-                  key={name}
-                  type="button"
-                  aria-label={`Icon ${name}`}
-                  title={name}
-                  aria-pressed={selected}
-                  onClick={() => onGlyphChange(name)}
-                  className={`flex h-9 items-center justify-center rounded-md border transition-colors ${
-                    selected
-                      ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--text)]'
-                      : 'border-transparent text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
-                  }`}
-                >
-                  <PlainLucideGlyph glyph={name} size={16} />
-                </button>
-              );
-            })}
-            {filteredIcons.length === 0 && (
-              <div className="col-span-6 py-4 text-center text-xs text-[var(--muted-foreground)]">
-                No icons match &ldquo;{iconQuery}&rdquo;
+          {isImageIconUrl(iconQuery) ? (
+            <button
+              type="button"
+              onClick={() => {
+                onGlyphChange(iconQuery.trim());
+                setIconQuery('');
+              }}
+              className="flex w-full items-center gap-2.5 rounded-md border border-[var(--accent)]/60 bg-[var(--accent)]/10 px-2.5 py-2 text-left text-xs text-[var(--text)] hover:bg-[var(--accent)]/15"
+            >
+              <img
+                src={iconQuery.trim()}
+                alt=""
+                className="size-6 shrink-0 rounded object-contain bg-[var(--bg)] p-0.5"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="font-medium">Use image URL</div>
+                <div className="truncate font-mono text-[10px] text-[var(--muted-foreground)]">
+                  {iconQuery.trim()}
+                </div>
               </div>
-            )}
-          </div>
+            </button>
+          ) : (
+            /* Always render plain icons in the grid (applied onto the hat in the trigger when hat mode is active) */
+            <div
+              role="group"
+              aria-labelledby="icon-picker-label"
+              className="grid max-h-48 grid-cols-6 gap-1 overflow-y-auto pr-1"
+            >
+              {filteredIcons.map((name) => {
+                const selected = glyph === name;
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-label={`Icon ${name}`}
+                    title={name}
+                    aria-pressed={selected}
+                    onClick={() => onGlyphChange(name)}
+                    className={`flex h-9 items-center justify-center rounded-md border transition-colors ${
+                      selected
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--text)]'
+                        : 'border-transparent text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
+                    }`}
+                  >
+                    <PlainLucideGlyph glyph={name} size={16} />
+                  </button>
+                );
+              })}
+              {filteredIcons.length === 0 && (
+                <div className="col-span-6 py-4 text-center text-xs text-[var(--muted-foreground)]">
+                  No icons match &ldquo;{iconQuery}&rdquo;
+                </div>
+              )}
+            </div>
+          )}
         </PopoverContent>
       </PopoverPortal>
     </Popover>
