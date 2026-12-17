@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pipette, Search } from 'lucide-react';
 import { ernesteApi, type Agent, type Sandbox, type Skill } from '../lib/api';
 import {
   Dialog,
@@ -13,9 +12,8 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Badge } from './ui/badge';
 import { MultiSelect, type MultiSelectGroup } from './ui/multi-select';
-import { allHatIconNames, HatIcon } from './HatIcon';
+import { IconPickerPopover } from './IconPickerPopover';
 import { ComposerPicker } from './ComposerPicker';
-import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
 import { Textarea } from './ui/textarea';
 import type { MetaCapability } from '../../../../packages/shared/src/index';
 const permissionActions = ['allow', 'ask', 'deny'] as const;
@@ -102,43 +100,7 @@ export function AgentProfileModal({
   );
   const [busy, setBusy] = useState(false);
   const [loadingRules, setLoadingRules] = useState(Boolean(agent));
-  const [iconQuery, setIconQuery] = useState('');
   const agentId = agent?.id;
-
-  const filteredIcons = useMemo(() => {
-    const query = iconQuery.trim().toLowerCase();
-    if (!query) {
-      return [
-        'mustache',
-        'search',
-        'home',
-        'book',
-        'code',
-        'terminal',
-        'sparkles',
-        'Bot',
-        'Cpu',
-        'Rocket',
-        'Globe',
-        'Shield',
-        'Database',
-        'Wrench',
-        'Brain',
-        'Zap',
-        'Layers',
-        'Compass',
-      ];
-    }
-    const matches: string[] = [];
-    if ('mustache'.includes(query)) matches.push('mustache');
-    for (const iconName of allHatIconNames) {
-      if (iconName.toLowerCase().includes(query)) {
-        matches.push(iconName);
-        if (matches.length >= 60) break;
-      }
-    }
-    return matches;
-  }, [iconQuery]);
 
   useEffect(() => {
     let active = true;
@@ -298,86 +260,13 @@ export function AgentProfileModal({
             <fieldset disabled={busy}>
               <div className="profile-identity-row">
               <div className="hat-editor">
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <button type="button" className="hat-editor-trigger" aria-label="Choose hat color and icon">
-                      <HatIcon color={hatColor} glyph={hatGlyph} size={40} />
-                    </button>
-                  </PopoverTrigger>
-                  <PopoverPortal>
-                    <PopoverContent className="hat-editor-popover w-80!" sideOffset={8} align="start">
-                      <div className="hat-editor-heading" id="hat-color-label">Color</div>
-                      <div role="group" aria-labelledby="hat-color-label" className="hat-editor-options items-center">
-                        {['#d9622b', '#2f855a', '#3182ce', '#805ad5', '#d69e2e'].map((color) => (
-                          <button key={color} type="button" aria-label={`Hat color ${color}`}
-                            aria-pressed={hatColor === color} onClick={() => setColor(color)}
-                            className="hat-color-option" style={{ background: color }} />
-                        ))}
-                        <label
-                          className="hat-color-option relative inline-flex cursor-pointer items-center justify-center border border-[var(--border)] bg-[var(--card)]"
-                          title="Pick custom color"
-                          style={{ background: hatColor }}
-                        >
-                          <Pipette size={13} className="text-white drop-shadow" />
-                          <input
-                            type="color"
-                            aria-label="Custom hat color"
-                            value={/^#[0-9a-fA-F]{6}$/.test(hatColor) ? hatColor : '#d9622b'}
-                            onChange={(e) => setColor(e.target.value)}
-                            className="sr-only"
-                          />
-                        </label>
-                        <Input
-                          aria-label="Custom hat color hex"
-                          value={hatColor}
-                          onChange={(e) => setColor(e.target.value)}
-                          placeholder="#d9622b"
-                          className="h-7 w-24 font-mono text-xs"
-                        />
-                      </div>
-                      <div className="hat-editor-heading flex items-center justify-between" id="hat-icon-label">
-                        <span>Icon</span>
-                        <span className="text-[11px] text-[var(--muted-foreground)]">
-                          {iconQuery.trim() ? `${filteredIcons.length}${filteredIcons.length === 60 ? '+' : ''} matches` : `${allHatIconNames.length + 1} icons`}
-                        </span>
-                      </div>
-                      <div className="relative mb-2">
-                        <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)]" />
-                        <Input
-                          aria-label="Search icons"
-                          value={iconQuery}
-                          onChange={(e) => setIconQuery(e.target.value)}
-                          placeholder="Search icons (e.g. bot, rocket, cloud)..."
-                          className="h-8 pl-7 text-xs"
-                        />
-                      </div>
-                      <div
-                        role="group"
-                        aria-labelledby="hat-icon-label"
-                        className="grid max-h-48 grid-cols-6 gap-1 overflow-y-auto pr-1"
-                      >
-                        {filteredIcons.map((glyph) => (
-                          <button
-                            key={glyph}
-                            type="button"
-                            aria-label={`Hat icon ${glyph}`}
-                            title={glyph}
-                            aria-pressed={hatGlyph === glyph}
-                            onClick={() => setGlyph(glyph)}
-                            className="hat-icon-option justify-center"
-                          >
-                            <HatIcon color={hatColor} glyph={glyph} size={30} />
-                          </button>
-                        ))}
-                        {filteredIcons.length === 0 && (
-                          <div className="col-span-6 py-4 text-center text-xs text-[var(--muted-foreground)]">
-                            No icons match "{iconQuery}"
-                          </div>
-                        )}
-                      </div>
-                    </PopoverContent>
-                  </PopoverPortal>
-                </Popover>
+                <IconPickerPopover
+                  hatMode="required"
+                  color={hatColor}
+                  onColorChange={setColor}
+                  glyph={hatGlyph}
+                  onGlyphChange={setGlyph}
+                />
               </div>
               <label>
                 {!agent && 'Name'}

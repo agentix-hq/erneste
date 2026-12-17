@@ -100,6 +100,7 @@ export class McpGateway {
   async search_tools(
     ctx: GatewayContext,
     query = '',
+    names?: string[],
   ): Promise<ToolDefinition[]> {
     const settled = await Promise.allSettled(
       this.sources.map((s) =>
@@ -119,25 +120,51 @@ export class McpGateway {
       }
     }
     const allowed = tools.filter((t) => evaluatePolicy(ctx.policy, t.name) !== 'deny');
+    const normalizedNames = (names ?? [])
+      .map((n) => n.trim().toLowerCase())
+      .filter(Boolean);
     const q = query.trim().toLowerCase();
     const tokens = q ? q.split(/\s+/).filter((tok) => tok.length >= 2) : [];
-    const matched = !q
-      ? allowed
-      : (() => {
-          const exact = allowed.filter((t) =>
-            `${t.name} ${t.description ?? ''}`.toLowerCase().includes(q),
-          );
-          if (exact.length > 0 || tokens.length <= 1) return exact;
-          return allowed
-            .map((t) => {
-              const hay = `${t.name} ${t.description ?? ''}`.toLowerCase();
-              const score = tokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0);
-              return { t, score };
-            })
-            .filter((entry) => entry.score > 0)
-            .sort((a, b) => b.score - a.score)
-            .map((entry) => entry.t);
-        })();
+
+    const matchedByNames =
+      normalizedNames.length > 0
+        ? allowed.filter((t) => {
+            const lower = t.name.toLowerCase();
+            return normalizedNames.some(
+              (n) => lower === n || lower.endsWith(`.${n}`),
+            );
+          })
+        : [];
+
+    const matchedByQuery =
+      !q && normalizedNames.length > 0
+        ? []
+        : !q
+          ? allowed
+          : (() => {
+              const exact = allowed.filter((t) =>
+                `${t.name} ${t.description ?? ''}`.toLowerCase().includes(q),
+              );
+              if (exact.length > 0 || tokens.length <= 1) return exact;
+              return allowed
+                .map((t) => {
+                  const hay = `${t.name} ${t.description ?? ''}`.toLowerCase();
+                  const score = tokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0);
+                  return { t, score };
+                })
+                .filter((entry) => entry.score > 0)
+                .sort((a, b) => b.score - a.score)
+                .map((entry) => entry.t);
+            })();
+
+    const seen = new Set<string>();
+    const matched: ToolDefinition[] = [];
+    for (const t of [...matchedByNames, ...matchedByQuery]) {
+      if (!seen.has(t.name)) {
+        seen.add(t.name);
+        matched.push(t);
+      }
+    }
     return matched
       .map((t) => ({
         ...t,

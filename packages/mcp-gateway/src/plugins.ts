@@ -11,10 +11,27 @@ import { caldavPlugin } from './starter-plugins/caldav';
 import { opencodeBrowsePlugin } from './starter-plugins/opencode-browse';
 import type { ConnectorToolTransport } from './remote-mcp';
 
+export interface ToolAnnotations {
+  title?: string;
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
+
 export interface ToolDefinition {
   name: string;
   description?: string;
   inputSchema: Record<string, unknown>;
+  annotations?: ToolAnnotations;
+}
+
+export function deriveToolAccessKind(
+  annotations?: ToolAnnotations,
+): 'read' | 'write' | 'destructive' {
+  if (annotations?.readOnlyHint === true) return 'read';
+  if (annotations?.destructiveHint === true) return 'destructive';
+  return 'write';
 }
 export interface PluginFieldSpec {
   name: string;

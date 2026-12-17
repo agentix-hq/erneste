@@ -86,6 +86,23 @@ CREATE TABLE IF NOT EXISTS permission_rules (
   action TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tool_policies (
+  id TEXT PRIMARY KEY,
+  agent_profile_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  icon TEXT,
+  parent_policy_id TEXT,
+  fallback_action TEXT NOT NULL DEFAULT 'allow',
+  is_default INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tool_policy_rules (
+  id TEXT PRIMARY KEY,
+  policy_id TEXT NOT NULL,
+  tool_pattern TEXT NOT NULL,
+  action_override TEXT
+);
 CREATE TABLE IF NOT EXISTS approval_requests (
   id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL,

@@ -93,11 +93,39 @@ export type ApprovalRequest = z.infer<typeof ApprovalRequestSchema>;
 export const PermissionRuleSchema = z.object({ id, agentProfileId: id, toolPattern: z.string(), action: z.enum(['allow', 'ask', 'deny']), createdAt: timestamp });
 export type PermissionRule = z.infer<typeof PermissionRuleSchema>;
 
+export const ToolAccessKindSchema = z.enum(['read', 'write', 'destructive']);
+export type ToolAccessKind = z.infer<typeof ToolAccessKindSchema>;
+
+export const ToolPolicyQuickModeSchema = z.enum(['read-only', 'ask', 'write']);
+export type ToolPolicyQuickMode = z.infer<typeof ToolPolicyQuickModeSchema>;
+
+export const ToolPolicyRuleSchema = z.object({
+  id,
+  policyId: id,
+  toolPattern: z.string(),
+  actionOverride: z.enum(['allow', 'ask', 'deny']).nullable().optional(),
+});
+export type ToolPolicyRule = z.infer<typeof ToolPolicyRuleSchema>;
+
+export const ToolPolicySchema = z.object({
+  id,
+  agentProfileId: id,
+  name: z.string(),
+  icon: z.string().nullable().optional(),
+  parentPolicyId: z.string().nullable().optional(),
+  fallbackAction: z.enum(['allow', 'ask', 'deny']),
+  isDefault: z.boolean(),
+  rules: z.array(ToolPolicyRuleSchema).default([]),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+export type ToolPolicy = z.infer<typeof ToolPolicySchema>;
+
 export const AuditLogEntrySchema = z.object({ id, agentProfileId: id, sessionId: id.optional(), toolName: z.string(), action: z.string(), createdAt: timestamp });
 export type AuditLogEntry = z.infer<typeof AuditLogEntrySchema>;
-export const RemoteMcpConfigSchema = z.object({ id, name: z.string(), url: z.string(), enabled: z.boolean() });
+export const RemoteMcpConfigSchema = z.object({ id, name: z.string(), url: z.string(), enabled: z.boolean(), icon: z.string().nullable().optional() });
 export type RemoteMcpConfig = z.infer<typeof RemoteMcpConfigSchema>;
-export const PluginConfigSchema = z.object({ id, name: z.string(), enabled: z.boolean(), config: z.record(z.string(), z.unknown()) });
+export const PluginConfigSchema = z.object({ id, name: z.string(), enabled: z.boolean(), icon: z.string().nullable().optional(), config: z.record(z.string(), z.unknown()) });
 export type PluginConfig = z.infer<typeof PluginConfigSchema>;
 export const WebSearchConfigSchema = z.object({ id, name: z.string(), provider: z.enum(['searxng', 'firecrawl', 'exa']), enabled: z.boolean(), config: z.record(z.string(), z.unknown()) });
 export type WebSearchConfig = z.infer<typeof WebSearchConfigSchema>;

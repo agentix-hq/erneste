@@ -1,4 +1,14 @@
-import type { MultiSelectGroup } from '../../../components/ui/multi-select';
+export interface MockMultiSelectOption {
+  label: string;
+  value: string;
+  hint?: string;
+}
+
+export interface MockMultiSelectGroup {
+  heading: string;
+  badge?: string;
+  options: MockMultiSelectOption[];
+}
 
 export type ToolAccessKind = 'read' | 'write' | 'destructive';
 
@@ -98,7 +108,7 @@ export const MOCK_TOOL_CATALOG_SOURCES: MockToolCatalogSource[] = [
   },
 ];
 
-export const MOCK_PERMISSION_SELECT_GROUPS: MultiSelectGroup[] =
+export const MOCK_PERMISSION_SELECT_GROUPS: MockMultiSelectGroup[] =
   MOCK_TOOL_CATALOG_SOURCES.map((src) => ({
     heading: src.name,
     badge: src.kind,
