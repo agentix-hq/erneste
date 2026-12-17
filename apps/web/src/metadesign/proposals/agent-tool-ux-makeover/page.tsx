@@ -1556,6 +1556,22 @@ const QUICK_DEFAULT_MODES = [
   },
 ];
 
+function policyHasNonReadOnlyTools(policy: MockPolicy): boolean {
+  for (const pat of policy.patterns) {
+    const src = MOCK_TOOL_CATALOG_SOURCES.find(
+      (s) => s.wildcard === pat || pat.startsWith(`${s.name}.`),
+    );
+    if (!src) continue;
+    if (pat === src.wildcard) {
+      if (src.tools.some((t) => t.access !== 'read')) return true;
+    } else {
+      const tool = src.tools.find((t) => t.name === pat);
+      if (tool && tool.access !== 'read') return true;
+    }
+  }
+  return false;
+}
+
 function ComposerOptionAToolbarPill() {
   const [activeId, setActiveId] = useState('p-1');
   const [open, setOpen] = useState(false);
@@ -1650,38 +1666,40 @@ function ComposerOptionAToolbarPill() {
                           )}
                         </button>
 
-                        {/* Tree-indented quick overrides layered on top of the default policy */}
-                        <div className="ml-3 flex flex-col gap-0.5 border-l border-[var(--border)] pl-2">
-                          {QUICK_DEFAULT_MODES.map((m) => {
-                            const isActive = m.id === activeId;
-                            return (
-                              <button
-                                key={m.id}
-                                type="button"
-                                onClick={() => {
-                                  setActiveId(m.id);
-                                  setOpen(false);
-                                }}
-                                className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors ${
-                                  isActive
-                                    ? 'bg-[var(--card)] font-medium text-[var(--text)]'
-                                    : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
-                                }`}
-                              >
-                                <span className="flex min-w-0 items-center gap-1.5">
-                                  <PermissionActionIcon action={m.action} size={11} />
-                                  <span className="truncate">{m.name}</span>
-                                </span>
-                                {isActive && (
-                                  <CheckIcon
-                                    size={12}
-                                    className="shrink-0 text-[var(--accent)]"
-                                  />
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
+                        {/* Tree-indented quick overrides layered on top of the default policy (hidden when default only has read-only tools) */}
+                        {policyHasNonReadOnlyTools(defaultPolicy) && (
+                          <div className="ml-3 flex flex-col gap-0.5 border-l border-[var(--border)] pl-2">
+                            {QUICK_DEFAULT_MODES.map((m) => {
+                              const isActive = m.id === activeId;
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveId(m.id);
+                                    setOpen(false);
+                                  }}
+                                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors ${
+                                    isActive
+                                      ? 'bg-[var(--card)] font-medium text-[var(--text)]'
+                                      : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
+                                  }`}
+                                >
+                                  <span className="flex min-w-0 items-center gap-1.5">
+                                    <PermissionActionIcon action={m.action} size={11} />
+                                    <span className="truncate">{m.name}</span>
+                                  </span>
+                                  {isActive && (
+                                    <CheckIcon
+                                      size={12}
+                                      className="shrink-0 text-[var(--accent)]"
+                                    />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
 
                         {otherPolicies.length > 0 && (
                           <>

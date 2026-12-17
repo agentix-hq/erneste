@@ -39,10 +39,11 @@ Add **Tool Policy** to `GLOSSARY.md`:
 - In Tool Policy cards and edit-card tool chips, render `[ProviderAvatar]` on the left + the short tool name (stripping the `Provider.` prefix) on the right, keeping multi-tool badges compact and scannable.
 
 ### Composer (`ChatInputBar`)
-- Add a **Tool Policy switcher** trigger to the **right of the model selector** in `.composer-actions`, showing the active policy's icon and name.
-- Clicking opens a popover with two sections:
-  1. **Default overrides** (always available, applied on top of the agent's default Tool Policy): **Read-Only**, **Ask**, and **Write**.
-  2. **Agent Tool Policies**: the named Tool Policies configured on the current Agent Profile (with default star and fork icon indicators).
+- Add an icon-only **Tool Policy switcher** trigger to the **right of the model selector** in `.composer-actions`, showing the active policy's icon (with a hover tooltip for the policy name).
+- Clicking opens a portaled popover:
+  1. The agent's **default Tool Policy** is pinned at the top (with a star indicator).
+  2. Directly nested underneath it in a tree branch: **Read-Only**, **Ask**, and **Write** quick overrides (layered on top of the default policy) — **hidden if the default policy only contains read-only tools**.
+  3. Below a divider: the agent's other named Tool Policies (with fork icon indicators).
 - Selecting an entry updates the Session's active Tool Policy / quick-override mode (sticky for that Session).
 
 ## 3. Backend, Storage & MCP Gateway Changes
