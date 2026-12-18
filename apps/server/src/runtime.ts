@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import {
   createRemoteMcpTokenProvider,
   decryptRemoteMcpAuthConfig,
@@ -658,6 +658,65 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   }
   syncConnectionsFromDb();
 
+  async function executeSessionTurn(opts: {
+    sessionId?: string | null;
+    harness: string;
+    model?: string | null;
+    prompt: string;
+  }): Promise<string> {
+    const adapter = adapters.get(opts.harness);
+    if (!adapter) {
+      throw new Error(`No adapter registered for harness "${opts.harness}"`);
+    }
+
+    const parts: string[] = [];
+    if (opts.sessionId) {
+      const session = db
+        .select()
+        .from(schema.chatSessions)
+        .where(eq(schema.chatSessions.id, opts.sessionId))
+        .get();
+      if (session?.agentProfileId) {
+        const profile = db
+          .select()
+          .from(schema.agentProfiles)
+          .where(eq(schema.agentProfiles.id, session.agentProfileId))
+          .get();
+        if (profile?.instructions?.trim()) {
+          parts.push(`<agent-instructions>\n${profile.instructions.trim()}\n</agent-instructions>`);
+        }
+      }
+      const priorMessages = db
+        .select()
+        .from(schema.messages)
+        .where(eq(schema.messages.sessionId, opts.sessionId))
+        .orderBy(asc(schema.messages.createdAt))
+        .all();
+      if (priorMessages.length > 0) {
+        const recent = priorMessages.slice(-20);
+        const transcript = recent
+          .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`)
+          .join('\n\n');
+        parts.push(`<conversation-history>\n${transcript}\n</conversation-history>`);
+      }
+    }
+    parts.push(opts.prompt);
+
+    const acpSessionId = await adapter.startSession('/home/agent');
+    if (opts.model && adapter.setModel) {
+      await adapter.setModel(acpSessionId, opts.model).catch(() => {});
+    }
+    let assistantText = '';
+    for await (const ev of adapter.sendPrompt(acpSessionId, parts.join('\n\n'))) {
+      if (ev.type === 'text_delta' && typeof ev.text === 'string') {
+        assistantText += ev.text;
+      } else if (ev.type === 'error') {
+        throw new Error(ev.message || 'Harness execution error');
+      }
+    }
+    return assistantText.trim();
+  }
+
   const scheduler = new TaskScheduler({
     db,
     broadcast,
@@ -675,8 +734,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
         ? db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, ctx.sessionId)).get()
         : undefined;
       const harnessKey = session?.harness || 'opencode';
-      const adapter = adapters.get(harnessKey);
-      if (!adapter) {
+      if (!adapters.get(harnessKey)) {
         return {
           status: 'failed',
           outputSummary: `No adapter registered for harness "${harnessKey}"`,
@@ -686,42 +744,33 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
         };
       }
 
-      const nowIso = new Date().toISOString();
-      if (ctx.sessionId) {
-        db.insert(schema.messages)
-          .values({
-            id: randomUUID(),
-            sessionId: ctx.sessionId,
-            role: 'user',
-            content: prompt,
-            createdAt: nowIso,
-          })
-          .run();
-      }
-
       try {
-        const acpSessionId = await adapter.startSession('/home/agent');
-        if (session?.model && adapter.setModel) {
-          await adapter.setModel(acpSessionId, session.model).catch(() => {});
-        }
-        let assistantText = '';
-        for await (const ev of adapter.sendPrompt(acpSessionId, prompt)) {
-          if (ev.type === 'text_delta' && typeof ev.text === 'string') {
-            assistantText += ev.text;
-          } else if (ev.type === 'error') {
-            throw new Error(ev.message || 'Harness execution error');
-          }
-        }
-        const finalText = assistantText.trim() || `Completed "${ctx.task.title}"`;
+        const replyText = await executeSessionTurn({
+          sessionId: ctx.sessionId,
+          harness: harnessKey,
+          model: session?.model,
+          prompt,
+        });
+        const nowIso = new Date().toISOString();
+        const finalText = replyText || `Completed "${ctx.task.title}"`;
         if (ctx.sessionId) {
           db.insert(schema.messages)
-            .values({
-              id: randomUUID(),
-              sessionId: ctx.sessionId,
-              role: 'assistant',
-              content: finalText,
-              createdAt: new Date().toISOString(),
-            })
+            .values([
+              {
+                id: randomUUID(),
+                sessionId: ctx.sessionId,
+                role: 'user',
+                content: prompt,
+                createdAt: nowIso,
+              },
+              {
+                id: randomUUID(),
+                sessionId: ctx.sessionId,
+                role: 'assistant',
+                content: finalText,
+                createdAt: new Date(Date.now() + 1).toISOString(),
+              },
+            ])
             .run();
         }
         return {
@@ -750,6 +799,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     webSearchRouter,
     gateway,
     scheduler,
+    executeSessionTurn,
     setActiveProfileId(id: string | null) {
       activeMetaProfileId = id;
     },

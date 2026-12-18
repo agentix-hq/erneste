@@ -4813,24 +4813,14 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       db,
       broadcast,
       runTask: (taskId, opts) => runtime.scheduler.runTask(taskId, opts),
-      executeTurn: async ({ harness, model, prompt }) => {
-        const adapter = runtime.adapters.get(harness);
-        if (!adapter) {
-          throw new Error(`No adapter registered for harness "${harness}"`);
-        }
-        const acpSessionId = await adapter.startSession('/home/agent');
-        if (model && adapter.setModel) {
-          await adapter.setModel(acpSessionId, model).catch(() => {});
-        }
-        let reply = '';
-        for await (const ev of adapter.sendPrompt(acpSessionId, prompt)) {
-          if (ev.type === 'text_delta' && typeof ev.text === 'string') {
-            reply += ev.text;
-          } else if (ev.type === 'error') {
-            throw new Error(ev.message || 'Harness execution error');
-          }
-        }
-        return reply.trim() || 'Completed.';
+      executeTurn: async ({ harness, model, sessionId, prompt }) => {
+        const reply = await runtime.executeSessionTurn({
+          sessionId,
+          harness,
+          model,
+          prompt,
+        });
+        return reply || 'Completed.';
       },
     }),
   );
