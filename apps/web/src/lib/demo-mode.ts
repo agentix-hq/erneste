@@ -172,7 +172,7 @@ const demoSandboxes = [
   },
 ];
 
-const demoRouters = [
+const demoRouters: Array<Record<string, unknown>> = [
   {
     id: 'demo-router-1',
     name: 'Default Smart Router',
