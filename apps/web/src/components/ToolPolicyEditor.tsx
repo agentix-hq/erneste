@@ -603,37 +603,54 @@ export function ToolPolicyEditor({
           </span>
           <div className="inline-flex gap-0.5 rounded-md border border-[var(--border)] bg-[var(--bg)] p-0.5">
             {parentPolicyId && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={defaultContextTier === null}
-                onClick={() => setDefaultContextTier(null)}
-                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-all ${
-                  defaultContextTier === null
-                    ? 'bg-white/15 font-medium text-[var(--text)] shadow-sm ring-1 ring-white/15'
-                    : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
-                }`}
-              >
-                Inherit
-              </button>
-            )}
-            {(['compact', 'standard', 'full'] as const).map((tier) => {
-              const active = defaultContextTier === tier;
-              return (
+              <div className="group relative">
                 <button
-                  key={tier}
                   type="button"
                   role="tab"
-                  aria-selected={active}
-                  onClick={() => setDefaultContextTier(tier)}
-                  className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] capitalize transition-all ${
-                    active
+                  aria-selected={defaultContextTier === null}
+                  title="Inherit context tier from parent policy (or Standard if unset)"
+                  onClick={() => setDefaultContextTier(null)}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-all ${
+                    defaultContextTier === null
                       ? 'bg-white/15 font-medium text-[var(--text)] shadow-sm ring-1 ring-white/15'
                       : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
                   }`}
                 >
-                  {tier}
+                  Inherit
                 </button>
+                <div className="pointer-events-none absolute bottom-full right-0 z-40 mb-1.5 w-52 rounded-md border border-[var(--border)] bg-[var(--side)] px-2.5 py-1.5 text-[10px] leading-snug text-[var(--text)] opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+                  Inherit context tier from parent policy (or Standard if unset).
+                </div>
+              </div>
+            )}
+            {(
+              [
+                ['compact', 'Tool names only upfront · bare JSON types on search_tools · 4 KB output cap.'],
+                ['standard', 'Built-in tool schemas upfront · descriptions without examples · 16 KB output cap.'],
+                ['full', 'Full tool schemas including examples · 64 KB output cap.'],
+              ] as const
+            ).map(([tier, desc]) => {
+              const active = defaultContextTier === tier;
+              return (
+                <div key={tier} className="group relative">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    title={desc}
+                    onClick={() => setDefaultContextTier(tier)}
+                    className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] capitalize transition-all ${
+                      active
+                        ? 'bg-white/15 font-medium text-[var(--text)] shadow-sm ring-1 ring-white/15'
+                        : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
+                    }`}
+                  >
+                    {tier}
+                  </button>
+                  <div className="pointer-events-none absolute bottom-full right-0 z-40 mb-1.5 w-56 rounded-md border border-[var(--border)] bg-[var(--side)] px-2.5 py-1.5 text-[10px] leading-snug text-[var(--text)] opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+                    {desc}
+                  </div>
+                </div>
               );
             })}
           </div>
