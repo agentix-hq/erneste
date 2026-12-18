@@ -511,10 +511,10 @@ function RouterModalAfter() {
                                   : `Model: Agent default (${agent.defaultModel})`
                               }
                               aria-label={`Override model for ${agent.name}`}
-                              className={`inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
+                              className={`inline-flex h-6 w-6 items-center justify-center rounded !border-0 !bg-transparent transition-colors ${
                                 ov.model || isModelOpen
-                                  ? 'bg-[#d9622b]/15 text-[#d9622b]'
-                                  : 'text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--text)]'
+                                  ? '!text-[var(--accent)]'
+                                  : '!text-[var(--muted)] hover:!text-[var(--accent)]'
                               }`}
                             >
                               <Cpu className="h-3.5 w-3.5" />
@@ -595,10 +595,10 @@ function RouterModalAfter() {
                                   : `Tool Policy: Agent default (${agent.policies[0].name})`
                               }
                               aria-label={`Override tool policy for ${agent.name}`}
-                              className={`inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
+                              className={`inline-flex h-6 w-6 items-center justify-center rounded !border-0 !bg-transparent transition-colors ${
                                 ov.toolPolicyId || isPolicyOpen
-                                  ? 'bg-[#d9622b]/15 text-[#d9622b]'
-                                  : 'text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--text)]'
+                                  ? '!text-[var(--accent)]'
+                                  : '!text-[var(--muted)] hover:!text-[var(--accent)]'
                               }`}
                             >
                               <Shield className="h-3.5 w-3.5" />
