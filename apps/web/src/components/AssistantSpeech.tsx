@@ -271,13 +271,25 @@ export function useAssistantSpeech(text: string, complete: boolean) {
   }
 
   function read(override?: SpeechOverride) {
+    if (!complete) {
+      speech.startStream(extractReadableText(), override);
+      return;
+    }
     speech.speak(extractReadableText(), override);
   }
+
+  useEffect(() => {
+    if (!speech.active) return;
+    speech.updateStreamText(extractReadableText());
+    if (complete) {
+      speech.finishStream();
+    }
+  }, [text, complete, speech.active]);
 
   const hasServerOutput = speech.outputProviders.some((p) => p.provider === 'openai' || p.provider === 'gemini');
   const canSpeak =
     (speechSupported || hasServerOutput) &&
-    ((complete && Boolean(text.trim())) || speech.active);
+    (Boolean(text.trim()) || speech.active);
 
   const pickerModal = (
     <VoicePickerDialog
