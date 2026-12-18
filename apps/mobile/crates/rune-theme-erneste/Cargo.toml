@@ -1,0 +1,8 @@
+[package]
+name = "rune-theme-erneste"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rune.workspace = true
+rune-kit.workspace = true
