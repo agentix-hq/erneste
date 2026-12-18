@@ -542,27 +542,72 @@ export function ToolPolicyEditor({
                     </span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (hasSelection) {
-                        const toolSet = new Set(src.tools);
-                        setSelectedPatterns((prev) =>
-                          prev.filter((v) => v !== src.wildcard && !toolSet.has(v)),
-                        );
-                      } else {
-                        toggleValue(src.wildcard);
-                      }
-                    }}
-                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)] transition-opacity hover:bg-white/10 hover:text-[var(--text)] focus-visible:opacity-100 ${
-                      hasSelection
-                        ? 'opacity-100'
-                        : 'opacity-0 group-hover:opacity-100'
-                    }`}
-                  >
-                    {hasSelection ? 'Deselect all' : 'Select all'}
-                  </button>
+                  {src.id === 'erneste-meta' ? (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const toolSet = new Set(src.tools);
+                          setSelectedPatterns((prev) =>
+                            prev.filter((v) => v !== src.wildcard && !toolSet.has(v)),
+                          );
+                        }}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)] hover:bg-white/10 hover:text-[var(--text)]"
+                      >
+                        None
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const toolSet = new Set(src.tools);
+                          const readOnlyTools = src.tools.filter((t) =>
+                            /\.list_/.test(t),
+                          );
+                          setSelectedPatterns((prev) => [
+                            ...prev.filter((v) => v !== src.wildcard && !toolSet.has(v)),
+                            ...readOnlyTools,
+                          ]);
+                        }}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)] hover:bg-white/10 hover:text-[var(--text)]"
+                      >
+                        Read-only
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleValue(src.wildcard);
+                        }}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)] hover:bg-white/10 hover:text-[var(--text)]"
+                      >
+                        All (Omni)
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (hasSelection) {
+                          const toolSet = new Set(src.tools);
+                          setSelectedPatterns((prev) =>
+                            prev.filter((v) => v !== src.wildcard && !toolSet.has(v)),
+                          );
+                        } else {
+                          toggleValue(src.wildcard);
+                        }
+                      }}
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)] transition-opacity hover:bg-white/10 hover:text-[var(--text)] focus-visible:opacity-100 ${
+                        hasSelection
+                          ? 'opacity-100'
+                          : 'opacity-0 group-hover:opacity-100'
+                      }`}
+                    >
+                      {hasSelection ? 'Deselect all' : 'Select all'}
+                    </button>
+                  )}
                 </div>
 
                 <AnimatedCollapse open={isExpanded}>

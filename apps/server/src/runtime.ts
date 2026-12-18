@@ -151,12 +151,55 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
           .where(eq(schema.agentProfiles.id, activeMetaProfileId))
           .get();
         if (!row) return [];
+        const caps = new Set<string>();
         try {
           const parsed = JSON.parse(row.metaCapabilitiesJson || '[]');
-          return Array.isArray(parsed) ? parsed : [];
-        } catch {
-          return [];
+          if (Array.isArray(parsed)) {
+            for (const c of parsed) if (typeof c === 'string') caps.add(c);
+          }
+        } catch {}
+
+        // Also derive capabilities from the agent's Tool Policies
+        const toolToCap: Record<string, string> = {
+          'erneste-meta.list_profiles': 'profiles.read',
+          'erneste-meta.upsert_profile': 'profiles.write',
+          'erneste-meta.list_tools': 'tools.read',
+          'erneste-meta.manage_tools': 'tools.write',
+          'erneste-meta.list_connectors': 'connectors.read',
+          'erneste-meta.list_permissions': 'permissions.read',
+          'erneste-meta.manage_permissions': 'permissions.write',
+        };
+        const policies = db
+          .select()
+          .from(schema.toolPolicies)
+          .where(eq(schema.toolPolicies.agentProfileId, activeMetaProfileId))
+          .all();
+        const defaultPolicy = policies.find((p) => p.isDefault) ?? policies[0];
+        if (defaultPolicy) {
+          const rules = db
+            .select()
+            .from(schema.toolPolicyRules)
+            .where(eq(schema.toolPolicyRules.policyId, defaultPolicy.id))
+            .all();
+          for (const rule of rules) {
+            const effective = rule.actionOverride ?? defaultPolicy.fallbackAction;
+            if (effective === 'deny') continue;
+            if (rule.toolPattern === 'erneste-meta.*' || rule.toolPattern === '*') {
+              for (const cap of Object.values(toolToCap)) caps.add(cap);
+            } else if (toolToCap[rule.toolPattern]) {
+              caps.add(toolToCap[rule.toolPattern]);
+            }
+          }
         }
+        return [...caps] as Array<
+          | 'profiles.read'
+          | 'profiles.write'
+          | 'tools.read'
+          | 'tools.write'
+          | 'connectors.read'
+          | 'permissions.read'
+          | 'permissions.write'
+        >;
       },
       listProfiles: async () => db.select().from(schema.agentProfiles).all(),
       upsertProfile: async (profile) => {

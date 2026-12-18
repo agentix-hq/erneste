@@ -101,7 +101,7 @@ export function ErnesteMetaToolProviderProposalPage() {
     <div className="mx-auto max-w-4xl space-y-8 p-6">
       <div className="space-y-2">
         <div className="flex items-center gap-2">
-          <Badge variant="outline">Proposal</Badge>
+          <Badge>Proposal</Badge>
           <span className="text-xs text-[var(--muted-foreground)]">
             Target: AgentProfileModal.tsx &amp; ToolPolicyEditor.tsx
           </span>
@@ -263,7 +263,7 @@ export function ErnesteMetaToolProviderProposalPage() {
                   <span className="text-[11px] text-[var(--muted-foreground)]">
                     ({selectedTools.length}/{ERNESTE_META_TOOLS.length})
                   </span>
-                  <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                  <Badge className="px-1.5 py-0 text-[10px]">
                     BUILT-IN
                   </Badge>
                 </button>
@@ -377,7 +377,7 @@ export function ErnesteMetaToolProviderProposalPage() {
                   <span className="text-[11px] text-[var(--muted-foreground)]">
                     (0/12)
                   </span>
-                  <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                  <Badge className="px-1.5 py-0 text-[10px]">
                     MCP
                   </Badge>
                 </div>

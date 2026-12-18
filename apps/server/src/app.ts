@@ -2192,6 +2192,21 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         ...pluginSources,
         ...connectorSources,
         {
+          id: 'erneste-meta',
+          kind: 'builtin' as const,
+          name: 'Erneste Meta',
+          wildcard: 'erneste-meta.*',
+          tools: [
+            'erneste-meta.list_profiles',
+            'erneste-meta.upsert_profile',
+            'erneste-meta.list_tools',
+            'erneste-meta.manage_tools',
+            'erneste-meta.list_connectors',
+            'erneste-meta.list_permissions',
+            'erneste-meta.manage_permissions',
+          ],
+        },
+        {
           id: 'web-search',
           kind: 'web-search' as const,
           name: 'Web Search',
