@@ -81,9 +81,39 @@ const tools = (json?: string): string[] => {
   }
 };
 
+export const SETTINGS_TABS = [
+  'Account',
+  'Appearance',
+  'Voice',
+  'Sessions',
+  'Routers',
+  'Direct API',
+  'Harnesses',
+  'Tools',
+  'Skills',
+  'Connectors',
+  'Developer',
+  'More',
+] as const;
+
+export function settingsTabToSlug(tab: string): string {
+  return tab.toLowerCase().replace(/\s+/g, '-');
+}
+
+export function resolveSettingsTab(raw?: string | null): string {
+  if (!raw) return 'Account';
+  const normalized = decodeURIComponent(raw).trim().toLowerCase().replace(/[\s_]+/g, '-');
+  const found = SETTINGS_TABS.find(
+    (t) => settingsTabToSlug(t) === normalized || t.toLowerCase() === normalized,
+  );
+  return found ?? 'Account';
+}
+
 export function SettingsModal({
   agents,
   sandboxes,
+  initialTab,
+  onTabChange,
   onClose,
   onRefresh,
   onError,
@@ -91,6 +121,8 @@ export function SettingsModal({
 }: {
   agents: Agent[];
   sandboxes: Sandbox[];
+  initialTab?: string;
+  onTabChange?: (tab: string) => void;
   onClose: () => void;
   onRefresh: () => void;
   onError: (s: string) => void;
@@ -122,7 +154,7 @@ export function SettingsModal({
   const [defaultModel, setDefaultModel] = useState(
     () => localStorage.getItem('erneste:default-model') || '',
   );
-  const [activeTab, setActiveTab] = useState('Account');
+  const [activeTab, setActiveTab] = useState(() => resolveSettingsTab(initialTab));
   const [selectedHarness, setSelectedHarness] = useState<string | null>(null);
   const [addingHarness, setAddingHarness] = useState(false);
   const [importingOwui, setImportingOwui] = useState(false);
@@ -757,7 +789,10 @@ export function SettingsModal({
           <style>{`.settingsnav [role=tab][data-state=active] { background:var(--card); }`}</style>
           <Tabs
             value={activeTab}
-            onValueChange={setActiveTab}
+            onValueChange={(next) => {
+              setActiveTab(next);
+              onTabChange?.(next);
+            }}
             style={{ display: 'flex', width: '100%', minWidth: 0, height: '100%' }}
           >
             <div className="settingsnav">
