@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -652,7 +652,88 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   }
   syncConnectionsFromDb();
 
-  const scheduler = new TaskScheduler({ db, broadcast });
+  const scheduler = new TaskScheduler({
+    db,
+    broadcast,
+    executor: async (ctx) => {
+      const prompt = ctx.task.instructions.trim() || `Run scheduled task: ${ctx.task.title}`;
+      if (ctx.dryRun) {
+        return {
+          status: 'succeeded',
+          outputSummary: `[Dry Run] Would run "${ctx.task.title}"`,
+          supportsCompaction: false,
+        };
+      }
+
+      const session = ctx.sessionId
+        ? db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, ctx.sessionId)).get()
+        : undefined;
+      const harnessKey = session?.harness || 'opencode';
+      const adapter = adapters.get(harnessKey);
+      if (!adapter) {
+        return {
+          status: 'failed',
+          outputSummary: `No adapter registered for harness "${harnessKey}"`,
+          blockerKind: 'reconnect',
+          blockerMessage: `No adapter registered for harness "${harnessKey}"`,
+          supportsCompaction: false,
+        };
+      }
+
+      const nowIso = new Date().toISOString();
+      if (ctx.sessionId) {
+        db.insert(schema.messages)
+          .values({
+            id: randomUUID(),
+            sessionId: ctx.sessionId,
+            role: 'user',
+            content: prompt,
+            createdAt: nowIso,
+          })
+          .run();
+      }
+
+      try {
+        const acpSessionId = await adapter.startSession('/home/agent');
+        if (session?.model && adapter.setModel) {
+          await adapter.setModel(acpSessionId, session.model).catch(() => {});
+        }
+        let assistantText = '';
+        for await (const ev of adapter.sendPrompt(acpSessionId, prompt)) {
+          if (ev.type === 'text_delta' && typeof ev.text === 'string') {
+            assistantText += ev.text;
+          } else if (ev.type === 'error') {
+            throw new Error(ev.message || 'Harness execution error');
+          }
+        }
+        const finalText = assistantText.trim() || `Completed "${ctx.task.title}"`;
+        if (ctx.sessionId) {
+          db.insert(schema.messages)
+            .values({
+              id: randomUUID(),
+              sessionId: ctx.sessionId,
+              role: 'assistant',
+              content: finalText,
+              createdAt: new Date().toISOString(),
+            })
+            .run();
+        }
+        return {
+          status: 'succeeded',
+          outputSummary: finalText.slice(0, 500),
+          supportsCompaction: false,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return {
+          status: 'failed',
+          outputSummary: msg,
+          blockerMessage: msg,
+          supportsCompaction: false,
+        };
+      }
+    },
+  });
 
   return {
     skillsService,
