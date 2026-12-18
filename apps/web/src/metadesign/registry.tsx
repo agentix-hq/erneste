@@ -121,8 +121,8 @@ export const activeProposals: MetadesignProposalEntry[] = [
     title: 'Tool Policy Default Context Tier',
     description:
       'Move default Context Tier into Tool Policy above Default Permission, remove session override from ComposerPicker, and add per-agent Model & Tool Policy overrides in RouterModal.',
-    targetComponent: 'ToolPolicyEditor · ComposerPicker · RouterModal',
-    variantCount: 7,
+    targetComponent: 'ToolPolicyEditor · RouterModal',
+    variantCount: 3,
     component: ToolPolicyContextTierProposalPage,
   },
 ];

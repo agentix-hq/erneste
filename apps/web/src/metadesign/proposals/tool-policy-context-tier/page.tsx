@@ -547,17 +547,6 @@ export function ToolPolicyContextTierProposalPage() {
         variants={editorVariants}
       />
       <ProposalShell
-        title="ComposerPicker — Remove Session Context Tier Override"
-        sourcePath="src/components/ComposerPicker.tsx"
-        whereUsed="ChatWorkspace → Composer toolbar"
-        summary="Remove the per-session Context Tier override from ComposerPicker so tier is governed cleanly by Tool Policy, Harness, and Model."
-        issues={[
-          'Per-session Context Tier override adds clutter and conflicts with Tool Policy / Harness / Model defaults.',
-        ]}
-        before={<ComposerPickerBefore />}
-        variants={composerVariants}
-      />
-      <ProposalShell
         title="RouterModal — Per-Agent Model & Tool Policy Overrides"
         sourcePath="src/components/RouterModal.tsx"
         whereUsed="SettingsModal → Routers → Edit Router"
