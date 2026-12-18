@@ -415,7 +415,7 @@ export function ChatWorkspace({
   async function send(overrideText?: string) {
     const value = overrideText ?? text;
     const trimmed = value.trim();
-    if (!trimmed || sending || busy) return;
+    if ((!trimmed && attachments.length === 0) || sending || busy) return;
     setCompactNotice(null);
     if (trimmed === '/compact') {
       if (!session?.id) {
@@ -455,7 +455,8 @@ export function ChatWorkspace({
             .map((a) => `- ${a.name} (${a.relativePath ?? a.name})`)
             .join('\n')}]`
         : '';
-    const finalMessage = `${value}${attachmentContext}`;
+    const basePrompt = trimmed ? value : 'Please review the attached workspace file(s).';
+    const finalMessage = `${basePrompt}${attachmentContext}`;
     setText('');
     setCursorPos(0);
     setPopoverDismissed(false);
