@@ -3306,6 +3306,29 @@ export function SettingsModal({
                 )}
               </TabsContent>
               <TabsContent value="Developer" className="space-y-4">
+                {import.meta.env.DEV && (
+                  <section className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="m-0 text-sm font-semibold text-[var(--text)]">
+                          Metadesign &amp; UI Proposals
+                        </h3>
+                        <p className="mt-1 text-xs text-[var(--muted-foreground)]">
+                          Browse component showcases and active Before/After UI proposals (dev only).
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => {
+                          window.location.href = '/metadesign';
+                        }}
+                      >
+                        Open /metadesign
+                      </Button>
+                    </div>
+                  </section>
+                )}
                 <section className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
