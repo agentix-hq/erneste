@@ -1125,6 +1125,8 @@ export default function App() {
         agents={agents}
         onSelectAgent={(profile) => createSession(profile, true, session?.projectId ?? null)}
         session={session}
+        sessions={sessions}
+        onSelectSession={selectSession}
         routers={routers}
         routingState={routingStates[sessionId]}
         editedFilesByMessage={currentDetail?.editedFilesByMessage}

@@ -107,6 +107,7 @@ export interface Session {
   guardianReview?: boolean;
   routerId?: string | null;
   routedToAgentId?: string | null;
+  lastMessagePreview?: string | null;
   createdAt: string;
   updatedAt: string;
 }

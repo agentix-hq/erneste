@@ -23,6 +23,7 @@ import { ComposerPicker } from './ComposerPicker';
 import { ToolPolicySwitcher } from './ToolPolicySwitcher';
 import type { ToolPolicyDraft } from './ToolPolicyEditor';
 import { HatIcon } from './HatIcon';
+import { RecentSessionsGrid } from './RecentSessionsGrid';
 import { SessionActions } from './SessionActions';
 export type { RoutingStatus };
 export function ChatWorkspace({
@@ -30,6 +31,8 @@ export function ChatWorkspace({
   agents = [],
   onSelectAgent,
   session,
+  sessions = [],
+  onSelectSession,
   messages,
   approvals,
   sandboxes,
@@ -53,6 +56,8 @@ export function ChatWorkspace({
   agents?: Agent[];
   onSelectAgent?: (agent: Agent) => void;
   session?: Session & { presetId?: string | null };
+  sessions?: Session[];
+  onSelectSession?: (id: string) => void;
   messages: Message[];
   approvals: Approval[];
   sandboxes: Sandbox[];
@@ -862,6 +867,15 @@ export function ChatWorkspace({
               );
             })()}
             {composer}
+            {onSelectSession && (
+              <RecentSessionsGrid
+                sessions={sessions}
+                agentProfileId={session?.agentProfileId ?? agent?.id}
+                routerId={session?.routerId}
+                excludeSessionId={session?.id}
+                onSelectSession={onSelectSession}
+              />
+            )}
           </div>
         </section>
       ) : <>

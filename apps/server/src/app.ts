@@ -984,6 +984,26 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         .all();
       const waitingApprovalIds = new Set(pendingApprovals.map((a) => a.sessionId));
 
+      const latestMessages = db
+        .select({
+          sessionId: schema.messages.sessionId,
+          role: schema.messages.role,
+          content: schema.messages.content,
+        })
+        .from(schema.messages)
+        .orderBy(desc(schema.messages.createdAt))
+        .all();
+      const lastMessagePreviewBySession = new Map<string, string>();
+      for (const msg of latestMessages) {
+        if (msg.role === 'system' || lastMessagePreviewBySession.has(msg.sessionId)) continue;
+        const normalized = msg.content.replace(/\s+/g, ' ').trim();
+        if (!normalized) continue;
+        lastMessagePreviewBySession.set(
+          msg.sessionId,
+          normalized.length > 180 ? `${normalized.slice(0, 177)}...` : normalized,
+        );
+      }
+
       const computeStatus = (s: typeof schema.chatSessions.$inferSelect): SessionStatus => {
         if (s.archived) return 'archived';
         if (waitingApprovalIds.has(s.id)) return 'waiting_approval';
@@ -997,6 +1017,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           projectId: s.projectId ?? null,
           archived: Boolean(s.archived),
           status: computeStatus(s),
+          lastMessagePreview: lastMessagePreviewBySession.get(s.id) ?? null,
         }))
         .filter((s) => {
           if (projectIds.length > 0) {

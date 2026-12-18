@@ -15,6 +15,7 @@ import { WorkspaceFileTabProposalPage } from './proposals/workspace-file-tab/pag
 import { AgentToolUxMakeoverProposalPage } from './proposals/agent-tool-ux-makeover/page';
 import { ToolPolicyContextTierProposalPage } from './proposals/tool-policy-context-tier/page';
 import { HarnessLifecycleHooksProposalPage } from './proposals/harness-lifecycle-hooks/page';
+import { NewSessionPreviousSessionsGridProposalPage } from './proposals/new-session-previous-sessions-grid/page';
 
 export interface MetadesignComponentEntry {
   slug: string;
@@ -106,7 +107,18 @@ export const componentShowcases: MetadesignComponentEntry[] = [
   },
 ];
 
-export const activeProposals: MetadesignProposalEntry[] = [
+export const activeProposals: MetadesignProposalEntry[] = [];
+
+export const archivedProposals: MetadesignProposalEntry[] = [
+  {
+    slug: 'new-session-previous-sessions-grid',
+    title: 'New Session: Previous Sessions Grid',
+    description:
+      'Show previous sessions for the currently selected agent in a grid directly under the chat input bar on the New Session tab.',
+    targetComponent: 'ChatWorkspace · New Session',
+    variantCount: 4,
+    component: NewSessionPreviousSessionsGridProposalPage,
+  },
   {
     slug: 'harness-lifecycle-hooks',
     title: 'Harness Lifecycle Hooks & Model Preloading',
@@ -125,9 +137,6 @@ export const activeProposals: MetadesignProposalEntry[] = [
     variantCount: 3,
     component: ToolPolicyContextTierProposalPage,
   },
-];
-
-export const archivedProposals: MetadesignProposalEntry[] = [
   {
     slug: 'agent-tool-ux-makeover',
     title: 'Agent Tool UX Makeover',
