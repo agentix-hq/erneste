@@ -9,6 +9,7 @@ import { NotificationsViewShowcase } from './components/NotificationsViewShowcas
 import { TaskCardShowcase } from './components/TaskCardShowcase';
 import { VoiceComposerStripShowcase } from './components/VoiceComposerStripShowcase';
 import { HarnessCardShowcase } from './components/HarnessCardShowcase';
+import { SidebarShowcase } from './components/SidebarShowcase';
 import { EditedFilesGridProposalPage } from './proposals/edited-files-grid/page';
 import { ModelContextTierProposalPage } from './proposals/model-context-tier/page';
 import { WorkspaceFileTabProposalPage } from './proposals/workspace-file-tab/page';
@@ -16,6 +17,7 @@ import { AgentToolUxMakeoverProposalPage } from './proposals/agent-tool-ux-makeo
 import { ToolPolicyContextTierProposalPage } from './proposals/tool-policy-context-tier/page';
 import { HarnessLifecycleHooksProposalPage } from './proposals/harness-lifecycle-hooks/page';
 import { NewSessionPreviousSessionsGridProposalPage } from './proposals/new-session-previous-sessions-grid/page';
+import { SidebarGeneratingSpinnerProposalPage } from './proposals/sidebar-generating-spinner/page';
 
 export interface MetadesignComponentEntry {
   slug: string;
@@ -105,11 +107,27 @@ export const componentShowcases: MetadesignComponentEntry[] = [
     sourcePath: 'src/components/SettingsModal.tsx',
     component: HarnessCardShowcase,
   },
+  {
+    slug: 'sidebar',
+    title: 'Sidebar',
+    description: 'Workspace navigation sidebar with pinned agents, projects, recent sessions with status markers, and utility controls.',
+    sourcePath: 'src/components/Sidebar.tsx',
+    component: SidebarShowcase,
+  },
 ];
 
 export const activeProposals: MetadesignProposalEntry[] = [];
 
 export const archivedProposals: MetadesignProposalEntry[] = [
+  {
+    slug: 'sidebar-generating-spinner',
+    title: 'Sidebar Generating Spinner',
+    description:
+      'Replace the blinking/pulsing status dot on generating sidebar threads with a spinner animation (5 selectable spinner styles).',
+    targetComponent: 'Sidebar · Marker',
+    variantCount: 5,
+    component: SidebarGeneratingSpinnerProposalPage,
+  },
   {
     slug: 'new-session-previous-sessions-grid',
     title: 'New Session: Previous Sessions Grid',

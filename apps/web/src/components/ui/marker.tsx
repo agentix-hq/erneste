@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { AlertCircle, Bell, Check } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
 export type MarkerStatus = 'idle' | 'waiting' | 'streaming' | 'error' | 'done';
@@ -27,6 +28,86 @@ const variantStyles: Record<MarkerVariant, string> = {
     'flex w-full items-center gap-3 text-sm text-[var(--muted-foreground)] select-none before:h-px before:flex-1 before:bg-[var(--border)] after:h-px after:flex-1 after:bg-[var(--border)]',
 };
 
+function StatusGlyph({ status }: { status: MarkerStatus }) {
+  if (status === 'streaming') {
+    return (
+      <span
+        data-slot="marker-spinner"
+        aria-hidden="true"
+        className="inline-flex size-3.5 shrink-0 items-center justify-center text-[var(--muted)]"
+      >
+        <svg
+          viewBox="0 0 16 16"
+          fill="none"
+          className="size-3.5 animate-spin"
+          style={{ animationDuration: '800ms' }}
+        >
+          <circle
+            cx="8"
+            cy="8"
+            r="5.5"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeOpacity="0.2"
+          />
+          <path
+            d="M13.5 8a5.5 5.5 0 1 1-5.5-5.5"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        </svg>
+      </span>
+    );
+  }
+
+  if (status === 'waiting') {
+    return (
+      <span
+        data-slot="marker-icon"
+        aria-hidden="true"
+        className="inline-flex size-3.5 shrink-0 items-center justify-center text-yellow-500"
+      >
+        <Bell size={13} strokeWidth={1.9} />
+      </span>
+    );
+  }
+
+  if (status === 'error') {
+    return (
+      <span
+        data-slot="marker-icon"
+        aria-hidden="true"
+        className="inline-flex size-3.5 shrink-0 items-center justify-center text-orange-500"
+      >
+        <AlertCircle size={13} strokeWidth={1.9} />
+      </span>
+    );
+  }
+
+  if (status === 'done') {
+    return (
+      <span
+        data-slot="marker-icon"
+        aria-hidden="true"
+        className="inline-flex size-3.5 shrink-0 items-center justify-center text-blue-500"
+      >
+        <Check size={13} strokeWidth={2.1} />
+      </span>
+    );
+  }
+
+  return (
+    <span
+      data-slot="marker-dot"
+      aria-hidden="true"
+      className="inline-flex size-3.5 shrink-0 items-center justify-center text-[var(--muted)]"
+    >
+      <span className="size-1.5 rounded-full bg-current opacity-35" />
+    </span>
+  );
+}
+
 export function Marker({
   variant = 'default',
   status,
@@ -41,7 +122,7 @@ export function Marker({
   label?: string;
   compact?: boolean;
 }) {
-  // Legacy dot/pill usage when `status` is passed without composable children
+  // Status indicator usage when `status` is passed without composable children
   if (status && !children) {
     return (
       <span
@@ -55,11 +136,15 @@ export function Marker({
         )}
         {...props}
       >
-        <span
-          data-slot="marker-dot"
-          aria-hidden="true"
-          className={cn('size-2 shrink-0 rounded-full', dotStyles[status])}
-        />
+        {compact ? (
+          <StatusGlyph status={status} />
+        ) : (
+          <span
+            data-slot="marker-dot"
+            aria-hidden="true"
+            className={cn('size-2 shrink-0 rounded-full', dotStyles[status])}
+          />
+        )}
         {label ? <span data-slot="marker-label">{label}</span> : null}
       </span>
     );
