@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Check, ChevronDown, Cpu, GitFork, Layers, Shield, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, Cpu, GitFork, Layers, Shield, Sparkles, X } from 'lucide-react';
 import { ProposalShell, type ProposalVariant } from '../../components/ProposalShell';
 import {
   ToolPolicyEditor,

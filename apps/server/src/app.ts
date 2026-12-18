@@ -226,7 +226,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   function resolveSessionContextTier(
     harnessId: string,
     modelId: string,
-    sessionOverride: ContextTier | null | undefined,
+    toolPolicyDefault?: ContextTier | null,
   ) {
     const conn = db
       .select({ defaultContextTier: schema.harnessConnections.defaultContextTier })
@@ -246,9 +246,9 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           .get()
       : undefined;
     return resolveEffectiveContextTier({
-      sessionOverride: validTier(sessionOverride) ? sessionOverride : null,
       modelPreference: validTier(modelPref?.contextTier) ? modelPref.contextTier : null,
       harnessDefault: validTier(conn?.defaultContextTier) ? conn.defaultContextTier : null,
+      toolPolicyDefault: validTier(toolPolicyDefault) ? toolPolicyDefault : null,
     });
   }
   function resolveConnection(id: string) {

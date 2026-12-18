@@ -8,36 +8,36 @@ import {
 } from '../src/context-tier';
 
 describe('resolveEffectiveContextTier', () => {
-  test('follows session_override -> model_preference -> harness_default -> default', () => {
+  test('follows model_preference -> harness_default -> tool_policy_default -> default', () => {
     expect(
       resolveEffectiveContextTier({
-        sessionOverride: 'full',
-        modelPreference: 'compact',
-        harnessDefault: 'standard',
-      }),
-    ).toEqual({ tier: 'full', source: 'session_override' });
-
-    expect(
-      resolveEffectiveContextTier({
-        sessionOverride: null,
         modelPreference: 'compact',
         harnessDefault: 'full',
+        toolPolicyDefault: 'standard',
       }),
     ).toEqual({ tier: 'compact', source: 'model_preference' });
 
     expect(
       resolveEffectiveContextTier({
-        sessionOverride: null,
         modelPreference: null,
         harnessDefault: 'full',
+        toolPolicyDefault: 'compact',
       }),
     ).toEqual({ tier: 'full', source: 'harness_default' });
 
     expect(
       resolveEffectiveContextTier({
-        sessionOverride: null,
         modelPreference: null,
         harnessDefault: null,
+        toolPolicyDefault: 'compact',
+      }),
+    ).toEqual({ tier: 'compact', source: 'tool_policy_default' });
+
+    expect(
+      resolveEffectiveContextTier({
+        modelPreference: null,
+        harnessDefault: null,
+        toolPolicyDefault: null,
       }),
     ).toEqual({ tier: 'standard', source: 'default' });
   });

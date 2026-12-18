@@ -1,9 +1,9 @@
 import type { ContextTier } from '@erneste/sandbox';
 
 export type ContextTierSource =
-  | 'session_override'
   | 'model_preference'
   | 'harness_default'
+  | 'tool_policy_default'
   | 'default';
 
 export const CONTEXT_TIER_RANK: Record<ContextTier, number> = {
@@ -17,18 +17,18 @@ export function isValidContextTier(value: unknown): value is ContextTier {
 }
 
 export function resolveEffectiveContextTier(params: {
-  sessionOverride?: ContextTier | null;
   modelPreference?: ContextTier | null;
   harnessDefault?: ContextTier | null;
+  toolPolicyDefault?: ContextTier | null;
 }): { tier: ContextTier; source: ContextTierSource } {
-  if (isValidContextTier(params.sessionOverride)) {
-    return { tier: params.sessionOverride, source: 'session_override' };
-  }
   if (isValidContextTier(params.modelPreference)) {
     return { tier: params.modelPreference, source: 'model_preference' };
   }
   if (isValidContextTier(params.harnessDefault)) {
     return { tier: params.harnessDefault, source: 'harness_default' };
+  }
+  if (isValidContextTier(params.toolPolicyDefault)) {
+    return { tier: params.toolPolicyDefault, source: 'tool_policy_default' };
   }
   return { tier: 'standard', source: 'default' };
 }
