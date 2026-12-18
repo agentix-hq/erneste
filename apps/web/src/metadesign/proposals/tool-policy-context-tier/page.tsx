@@ -394,12 +394,56 @@ function RouterModalAfter() {
           </PopoverTrigger>
           <PopoverContent
             align="start"
-            className="w-[320px] max-w-[90vw] border border-[var(--border)] bg-[var(--side)] p-0 shadow-lg"
+            side="bottom"
+            sideOffset={-36}
+            avoidCollisions={false}
+            className="w-[var(--radix-popover-trigger-width)] min-w-[300px] border border-[var(--border)] bg-[var(--side)] p-0 shadow-lg"
           >
-            <div className="border-b border-[var(--border)] px-3 py-2">
+            <div className="m-2 space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 focus-within:border-[var(--accent)]/60">
+              {whitelist.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  {whitelist.map((id) => {
+                    const ag = MOCK_ROUTER_AGENTS.find((a) => a.id === id);
+                    if (!ag) return null;
+                    const ov = overrides[id];
+                    const hasOv = Boolean(ov?.model || ov?.toolPolicyId);
+                    return (
+                      <span
+                        key={id}
+                        className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--card)] px-1.5 py-0.5 text-[11px] text-[var(--text)]"
+                      >
+                        {ag.name}
+                        {hasOv && (
+                          <span
+                            className="h-1.5 w-1.5 rounded-full bg-[#d9622b]"
+                            title="Has model or policy override"
+                          />
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleAgent(id);
+                          }}
+                          className="text-[var(--muted)] hover:text-[var(--text)]"
+                          aria-label={`Remove ${ag.name}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
               <input
+                autoFocus
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Backspace' && search === '' && whitelist.length > 0) {
+                    setWhitelist((prev) => prev.slice(0, -1));
+                  }
+                }}
                 placeholder="Search agents..."
                 className="w-full bg-transparent text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
               />
