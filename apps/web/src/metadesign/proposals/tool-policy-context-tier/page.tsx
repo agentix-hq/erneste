@@ -347,73 +347,74 @@ function RouterModalAfter() {
 export function ToolPolicyContextTierProposalPage() {
   const editorVariants: ProposalVariant[] = [
     {
-      id: 'before',
-      label: 'Before',
-      description: 'ToolPolicyEditor only configures Default Permission; Context Tier is a session override.',
-      render: () => <ToolPolicyEditorBefore />,
-    },
-    {
       id: 'after-root',
-      label: 'After (Root Policy)',
-      description: 'Default Context Tier placed directly above Default Permission with inline tier hints.',
+      label: 'Root Policy',
+      note: 'Default Context Tier placed directly above Default Permission with inline tier hints.',
+      preferred: true,
       render: () => <ToolPolicyEditorAfter forked={false} />,
     },
     {
       id: 'after-fork',
-      label: 'After (Forked Policy)',
-      description: 'Forked Tool Policies default to Inherit (null) and can override the parent tier.',
+      label: 'Forked Policy',
+      note: 'Forked Tool Policies default to Inherit (null) and can override the parent tier.',
       render: () => <ToolPolicyEditorAfter forked={true} />,
     },
   ];
 
   const composerVariants: ProposalVariant[] = [
     {
-      id: 'before',
-      label: 'Before',
-      description: 'ComposerPicker exposes a per-session Context Tier override.',
-      render: () => <ComposerPickerComparison showContextTier={true} />,
-    },
-    {
       id: 'after',
-      label: 'After',
-      description: 'Context Tier removed from ComposerPicker; governed by Tool Policy / Harness / Model.',
+      label: 'After (No Session Override)',
+      note: 'Context Tier removed from ComposerPicker; governed by Model > Harness > Tool Policy > Standard.',
+      preferred: true,
       render: () => <ComposerPickerComparison showContextTier={false} />,
     },
   ];
 
   const routerVariants: ProposalVariant[] = [
     {
-      id: 'before',
-      label: 'Before',
-      description: 'Edit Router modal only configures Whitelist/Blacklist; routed agents always use their default model and Tool Policy.',
-      render: () => <RouterModalBefore />,
-    },
-    {
       id: 'after',
-      label: 'After',
-      description: 'Per-agent Model and Tool Policy overrides inside Edit Router modal, with live effective Context Tier preview.',
+      label: 'After (Per-Agent Overrides)',
+      note: 'Each eligible agent can override Model and Tool Policy, with live effective Context Tier preview.',
+      preferred: true,
       render: () => <RouterModalAfter />,
     },
   ];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-10">
       <ProposalShell
         title="ToolPolicyEditor — Default Context Tier"
-        description="Adds Default Context Tier above Default Permission on Tool Policies (precedence: Model > Harness > Tool Policy > Standard)."
-        targetComponent="src/components/ToolPolicyEditor.tsx"
+        sourcePath="src/components/ToolPolicyEditor.tsx"
+        whereUsed="AgentProfileModal → Tool Policies"
+        summary="Move default Context Tier into Tool Policy directly above Default Permission (precedence: Model > Harness > Tool Policy > Standard)."
+        issues={[
+          'ToolPolicyEditor only configures Default Permission; Context Tier is disconnected from the policy.',
+          'Forked policies cannot inherit or override a baseline Context Tier.',
+        ]}
+        before={<ToolPolicyEditorBefore />}
         variants={editorVariants}
       />
       <ProposalShell
         title="ComposerPicker — Remove Session Context Tier Override"
-        description="Removes the per-session Context Tier control from ComposerPicker."
-        targetComponent="src/components/ComposerPicker.tsx"
+        sourcePath="src/components/ComposerPicker.tsx"
+        whereUsed="ChatWorkspace → Composer toolbar"
+        summary="Remove the per-session Context Tier override from ComposerPicker so tier is governed cleanly by Tool Policy, Harness, and Model."
+        issues={[
+          'Per-session Context Tier override adds clutter and conflicts with Tool Policy / Harness / Model defaults.',
+        ]}
+        before={<ComposerPickerComparison showContextTier={true} />}
         variants={composerVariants}
       />
       <ProposalShell
         title="RouterModal — Per-Agent Model & Tool Policy Overrides"
-        description="Lets each router specify per-agent Model and Tool Policy overrides, showing the resulting effective Context Tier."
-        targetComponent="src/components/RouterModal.tsx"
+        sourcePath="src/components/RouterModal.tsx"
+        whereUsed="SettingsModal → Routers → Edit Router"
+        summary="Allow each router to set per-agent Model and Tool Policy overrides, showing the resulting effective Context Tier."
+        issues={[
+          'Edit Router modal only configures Whitelist/Blacklist; routed agents always use their default model and Tool Policy.',
+        ]}
+        before={<RouterModalBefore />}
         variants={routerVariants}
       />
     </div>
