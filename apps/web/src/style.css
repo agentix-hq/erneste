@@ -1,5 +1,6 @@
 @import url('https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Inter:wght@400;500;600;700&family=JetBrains+Mono&display=swap');
 @import 'tailwindcss';
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, [data-resolved-theme="dark"], [data-resolved-theme="dark"] *));
 
 :root {
   font-family: Inter,sans-serif;
@@ -13,6 +14,16 @@
   --text: #f5f0e8;
   --muted: #89867f;
   --accent: #d9622b;
+  --muted-foreground: var(--muted);
+  --surface: var(--card);
+  --panel: var(--side);
+  --surface-hover: color-mix(in srgb, var(--text) 7%, var(--card));
+  --surface-subtle: color-mix(in srgb, var(--text) 4%, var(--bg));
+  --border-strong: color-mix(in srgb, var(--text) 18%, var(--border));
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 36%, transparent);
+  --accent-text: var(--accent);
+  --code-bg: color-mix(in srgb, var(--text) 6%, var(--bg));
 }
 
 :root[data-theme=light] {
@@ -199,10 +210,6 @@ button {
   cursor: pointer;
   background: none;
   border: 0;
-}
-
-button:hover {
-  filter: brightness(1.2);
 }
 
 .app {
