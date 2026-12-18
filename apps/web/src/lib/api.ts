@@ -300,6 +300,7 @@ export interface Skill {
   sourcePath: string | null;
   minContextTier: 'compact' | 'standard' | 'full';
   pinnedCommit: string | null;
+  isBuiltin?: boolean;
   createdAt: string;
   updatedAt: string;
 }

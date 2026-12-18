@@ -39,6 +39,12 @@ export const DEFAULT_SLASH_COMMANDS: SlashCommandItem[] = [
     label: '/compact',
     description: 'Compact working context without deleting transcript',
   },
+  {
+    id: 'document',
+    command: '/document',
+    label: '/document',
+    description: 'Create or update a Markdown document in the workspace',
+  },
 ];
 
 /**

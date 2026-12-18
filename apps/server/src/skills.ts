@@ -16,12 +16,61 @@ import type {
   SkillUpdateCheck,
 } from '@erneste/shared';
 import type { ErnesteDb } from './db';
-import { skillAssignments, skills, skillSources } from './db/schema';
+import { skillAssignments, skillOptOuts, skills, skillSources } from './db/schema';
 
 const execFileAsync = promisify(execFile);
 
 const MANUAL_SOURCE_ID = 'source-manual';
+export const BUILTIN_SOURCE_ID = 'source-builtin';
+export const BUILTIN_CREATE_DOCUMENT_SKILL_ID = 'builtin:create_document';
 const VALID_TIERS = new Set<ContextTier>(['compact', 'standard', 'full']);
+const BUILTIN_TIMESTAMP = '2026-01-01T00:00:00.000Z';
+
+const CREATE_DOCUMENT_CONTENT = `---
+name: Create Document
+slug: create_document
+description: Create and edit Markdown (.md) documents in the session workspace using workspace_file.
+minContextTier: compact
+---
+
+# Create Document
+
+When creating a standalone document, report, note, spec, or draft for the user:
+
+1. Create a Markdown (\`.md\`) file in the current session workspace using \`workspace_file\` with \`operationType: "new"\` instead of pasting the entire document only into chat.
+2. Create one file per document with a descriptive kebab-case filename (for example, \`architecture-overview.md\` or \`meeting-notes.md\`) and clear Markdown headings.
+3. When updating or referencing an existing workspace document, use \`workspace_file\` with \`operationType: "read"\`, \`"edit"\` (search-and-replace), \`"searchFilename"\`, or \`"searchFileContents"\`.
+4. In your chat response, briefly summarize what you created or updated and cite the workspace file path(s).
+`;
+
+export const BUILTIN_SKILLS: readonly Skill[] = [
+  {
+    id: BUILTIN_CREATE_DOCUMENT_SKILL_ID,
+    sourceId: BUILTIN_SOURCE_ID,
+    slug: 'create_document',
+    name: 'Create Document',
+    description: 'Create and edit Markdown (.md) documents in the session workspace using workspace_file.',
+    content: CREATE_DOCUMENT_CONTENT,
+    sourcePath: null,
+    minContextTier: 'compact',
+    pinnedCommit: null,
+    isBuiltin: true,
+    createdAt: BUILTIN_TIMESTAMP,
+    updatedAt: BUILTIN_TIMESTAMP,
+  },
+];
+
+const BUILTIN_SKILL_IDS = new Set(BUILTIN_SKILLS.map((s) => s.id));
+
+export function isBuiltinSkillId(id: string): boolean {
+  return BUILTIN_SKILL_IDS.has(id);
+}
+
+export function isSkillEligibleForTier(skillTier: ContextTier, sessionTier: ContextTier): boolean {
+  if (sessionTier === 'full') return true;
+  if (sessionTier === 'standard') return skillTier === 'compact' || skillTier === 'standard';
+  return skillTier === 'compact';
+}
 
 export interface ParsedSkillMarkdown {
   name: string;
@@ -600,7 +649,8 @@ export class SkillsService {
   }
 
   listSkills(): Skill[] {
-    return this.db.select().from(skills).all().map(toSkill);
+    const dbSkills = this.db.select().from(skills).all().map(toSkill);
+    return [...BUILTIN_SKILLS, ...dbSkills];
   }
 
   private ensureManualSource(): string {
@@ -679,37 +729,89 @@ export class SkillsService {
   }
 
   deleteSkill(id: string): void {
+    if (isBuiltinSkillId(id)) {
+      throw new Error('Built-in skills cannot be deleted');
+    }
     this.db.delete(skillAssignments).where(eq(skillAssignments.skillId, id)).run();
     this.db.delete(skills).where(eq(skills.id, id)).run();
   }
 
   getAssignedSkills(ownerType: SkillAssignmentOwnerType, ownerId: string): Skill[] {
+    const optOuts = new Set(
+      this.db
+        .select()
+        .from(skillOptOuts)
+        .where(and(eq(skillOptOuts.ownerType, ownerType), eq(skillOptOuts.ownerId, ownerId)))
+        .all()
+        .map((row) => row.skillId),
+    );
+    const enabledBuiltins = BUILTIN_SKILLS.filter((s) => !optOuts.has(s.id));
+
     const assignments = this.db
       .select()
       .from(skillAssignments)
       .where(and(eq(skillAssignments.ownerType, ownerType), eq(skillAssignments.ownerId, ownerId)))
       .all();
 
-    const skillIds = assignments.map((a) => a.skillId);
-    if (skillIds.length === 0) return [];
+    const skillIds = assignments.map((a) => a.skillId).filter((id) => !isBuiltinSkillId(id));
+    if (skillIds.length === 0) return enabledBuiltins;
 
-    return this.db
+    const assignedDbSkills = this.db
       .select()
       .from(skills)
       .where(inArray(skills.id, skillIds))
       .all()
       .map(toSkill);
+
+    return [...enabledBuiltins, ...assignedDbSkills];
+  }
+
+  getSkillForOwner(
+    ownerType: SkillAssignmentOwnerType,
+    ownerId: string,
+    slug: string,
+    tier: ContextTier,
+  ): Skill | null {
+    const normalized = slug.trim().replace(/^\$/, '').toLowerCase();
+    if (!normalized) return null;
+    const assigned = this.getAssignedSkills(ownerType, ownerId);
+    const match = assigned.find((s) => s.slug.toLowerCase() === normalized);
+    if (!match) return null;
+    if (!isSkillEligibleForTier(match.minContextTier, tier)) return null;
+    return match;
   }
 
   setAssignedSkills(ownerType: SkillAssignmentOwnerType, ownerId: string, skillIds: string[]): Skill[] {
+    const uniqueIds = new Set(skillIds);
+    const now = new Date().toISOString();
+
+    this.db
+      .delete(skillOptOuts)
+      .where(and(eq(skillOptOuts.ownerType, ownerType), eq(skillOptOuts.ownerId, ownerId)))
+      .run();
+
+    for (const builtin of BUILTIN_SKILLS) {
+      if (!uniqueIds.has(builtin.id)) {
+        this.db
+          .insert(skillOptOuts)
+          .values({
+            id: `optout-${randomUUID()}`,
+            ownerType,
+            ownerId,
+            skillId: builtin.id,
+            createdAt: now,
+          })
+          .run();
+      }
+    }
+
     this.db
       .delete(skillAssignments)
       .where(and(eq(skillAssignments.ownerType, ownerType), eq(skillAssignments.ownerId, ownerId)))
       .run();
 
-    const uniqueIds = Array.from(new Set(skillIds));
-    const now = new Date().toISOString();
     for (const skillId of uniqueIds) {
+      if (isBuiltinSkillId(skillId)) continue;
       this.db
         .insert(skillAssignments)
         .values({

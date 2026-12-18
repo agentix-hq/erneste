@@ -78,13 +78,17 @@ describe('detectTrigger', () => {
 describe('filterUnifiedItems', () => {
   test('returns only / commands for / trigger with case-insensitive filtering', () => {
     const all = filterUnifiedItems('/', '', DEFAULT_SLASH_COMMANDS, sampleSkills);
-    expect(all.length).toBe(1);
-    expect(all[0].kind).toBe('command');
-    expect(all[0].label).toBe('/compact');
+    expect(all.length).toBe(2);
+    expect(all.map((i) => i.label)).toEqual(['/compact', '/document']);
+    expect(all.every((i) => i.kind === 'command')).toBe(true);
 
     const matched = filterUnifiedItems('/', 'COMP', DEFAULT_SLASH_COMMANDS, sampleSkills);
     expect(matched.length).toBe(1);
     expect(matched[0].id).toBe('compact');
+
+    const docMatched = filterUnifiedItems('/', 'doc', DEFAULT_SLASH_COMMANDS, sampleSkills);
+    expect(docMatched.length).toBe(1);
+    expect(docMatched[0].id).toBe('document');
 
     const unmatched = filterUnifiedItems('/', 'nonexistent', DEFAULT_SLASH_COMMANDS, sampleSkills);
     expect(unmatched).toEqual([]);

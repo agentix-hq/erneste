@@ -72,3 +72,44 @@ test('gateway dispatches plugin', async () => {
   ]);
   expect((await gateway.search_tools(ctx)).length).toBe(2);
 });
+test('gateway get_skill returns assigned skill, rejects unknown, and honors deny policy', async () => {
+  const gateway = new McpGateway(
+    [],
+    new ApprovalManager(),
+    { search: async () => [] },
+    undefined,
+    undefined,
+    {
+      async getSkill(_ctx, slug) {
+        if (slug === 'create_document') {
+          return {
+            slug: 'create_document',
+            name: 'Create Document',
+            content: '# Create Document\nUse workspace_file.',
+          };
+        }
+        return null;
+      },
+    },
+  );
+  const ctx = {
+    profileId: 'p',
+    sessionId: 's',
+    tier: 'compact' as const,
+    policy: { rules: [] },
+  };
+  expect(await gateway.get_skill(ctx, 'create_document')).toEqual({
+    slug: 'create_document',
+    name: 'Create Document',
+    content: '# Create Document\nUse workspace_file.',
+  });
+  await expect(gateway.get_skill(ctx, 'missing')).rejects.toThrow(
+    'Skill not found or not available: missing',
+  );
+  await expect(
+    gateway.get_skill(
+      { ...ctx, policy: { rules: [{ pattern: 'get_skill', decision: 'deny' as const }] } },
+      'create_document',
+    ),
+  ).rejects.toThrow('Permission denied');
+});

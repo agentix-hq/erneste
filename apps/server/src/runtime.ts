@@ -239,6 +239,13 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     webSearchRouter,
     botMetaProvider,
     workspaceFileService,
+    {
+      async getSkill(ctx, slug) {
+        const skill = skillsService.getSkillForOwner('agent', ctx.profileId, slug, ctx.tier);
+        if (!skill) return null;
+        return { slug: skill.slug, name: skill.name, content: skill.content };
+      },
+    },
   );
   const proxyRouter = new ProxyRouter();
 
