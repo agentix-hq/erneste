@@ -950,6 +950,7 @@ export function VoiceSettings() {
 
       <VoicePlayground
         inputProviders={inputProviders}
+        outputProviders={outputProviders}
         voices={voices}
         canConfigureStt={Boolean(status?.canConfigure)}
       />

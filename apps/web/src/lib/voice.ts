@@ -127,6 +127,14 @@ export function isRemoteInputProvider(provider: VoiceInputProvider): boolean {
   return isRemoteHost(provider.host);
 }
 
+export function isRemoteOutputProvider(provider: VoiceOutputProvider): boolean {
+  if (provider.provider === 'browser') return false;
+  if (provider.provider === 'openai' || provider.provider === 'gemini') {
+    return provider.baseUrl ? isRemoteHost(provider.baseUrl) : true;
+  }
+  return isRemoteHost(provider.host);
+}
+
 export async function voiceRequest<T>(operation: string, init?: RequestInit): Promise<T> {
   const response = await fetch('/api/voice/' + operation, {
     ...init, credentials: 'same-origin', headers: { 'X-Erneste-Voice': '1', ...init?.headers },
