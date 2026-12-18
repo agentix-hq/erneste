@@ -539,12 +539,14 @@ export function Sidebar({
                               status={sessionStatuses?.[s.id] ?? 'idle'}
                               title={
                                 sessionStatuses?.[s.id] === 'waiting'
-                                  ? 'Waiting to send...'
+                                  ? 'Waiting for tool approval'
                                   : sessionStatuses?.[s.id] === 'streaming'
-                                    ? 'Streaming...'
+                                    ? 'Generating...'
                                     : sessionStatuses?.[s.id] === 'error'
-                                      ? 'Error'
-                                      : 'Ready'
+                                      ? 'Failed'
+                                      : sessionStatuses?.[s.id] === 'done'
+                                        ? 'Done'
+                                        : 'Idle'
                               }
                               className="mr-2"
                             />
@@ -647,12 +649,14 @@ export function Sidebar({
                         status={sessionStatuses?.[s.id] ?? 'idle'}
                         title={
                           sessionStatuses?.[s.id] === 'waiting'
-                            ? 'Waiting to send...'
+                            ? 'Waiting for tool approval'
                             : sessionStatuses?.[s.id] === 'streaming'
-                              ? 'Streaming...'
+                              ? 'Generating...'
                               : sessionStatuses?.[s.id] === 'error'
-                                ? 'Error'
-                                : 'Ready'
+                                ? 'Failed'
+                                : sessionStatuses?.[s.id] === 'done'
+                                  ? 'Done'
+                                  : 'Idle'
                         }
                       />
                     </span>
