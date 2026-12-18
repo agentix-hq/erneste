@@ -479,6 +479,7 @@ function RouterModalAfter() {
                             align="start"
                             sideOffset={14}
                             alignOffset={-6}
+                            avoidCollisions={false}
                             className="w-[260px] border border-[var(--border)] bg-[var(--side)] p-0 shadow-xl"
                           >
                             <div className="border-b border-[var(--border)] px-3 py-2">
@@ -555,6 +556,7 @@ function RouterModalAfter() {
                             align="start"
                             sideOffset={14}
                             alignOffset={-6}
+                            avoidCollisions={false}
                             className="w-[260px] border border-[var(--border)] bg-[var(--side)] p-0 shadow-xl"
                           >
                             <div className="border-b border-[var(--border)] px-3 py-2">
