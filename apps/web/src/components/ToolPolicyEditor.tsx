@@ -4,6 +4,7 @@ import {
   CheckIcon,
   ChevronDown,
   ChevronRight,
+  Eye,
   GitFork,
   HelpCircle,
   MoreVertical,
@@ -45,6 +46,51 @@ export interface ToolPolicyDraft {
 }
 
 const PERMISSION_ACTIONS: PermissionAction[] = ['allow', 'ask', 'deny'];
+
+type ToolAccessKind = 'read' | 'write' | 'destructive';
+
+function inferToolAccessKind(toolName: string): ToolAccessKind {
+  const short = toolName.includes('.') ? toolName.slice(toolName.indexOf('.') + 1) : toolName;
+  const lower = short.toLowerCase();
+  if (/(^|_)(delete|remove|drop|destroy|merge|restart|purge|wipe|revoke)(_|$)/.test(lower)) {
+    return 'destructive';
+  }
+  if (/(^|_)(create|upsert|update|set|manage|write|append|call|trigger|send|post|put|patch|edit|add)(_|$)/.test(lower)) {
+    return 'write';
+  }
+  return 'read';
+}
+
+function AccessKindIcon({ access }: { access: ToolAccessKind }) {
+  if (access === 'read') {
+    return (
+      <span
+        title="Read-only"
+        className="flex shrink-0 items-center text-[var(--muted-foreground)]/80"
+      >
+        <Eye size={12} />
+      </span>
+    );
+  }
+  if (access === 'write') {
+    return (
+      <span
+        title="Modifies state"
+        className="flex shrink-0 items-center text-amber-400/80"
+      >
+        <Pencil size={12} />
+      </span>
+    );
+  }
+  return (
+    <span
+      title="Destructive"
+      className="flex shrink-0 items-center text-rose-400/85"
+    >
+      <Trash2 size={12} />
+    </span>
+  );
+}
 
 export function PermissionActionIcon({
   action,
@@ -614,7 +660,12 @@ export function ToolPolicyEditor({
                   <div className="py-0.5 space-y-0.5">
                     {src.tools.map((toolName) => {
                       const isSelected = selectedPatterns.includes(toolName);
-                      const shortName = stripProviderPrefix(toolName, src.name);
+                      const strippedByName = stripProviderPrefix(toolName, src.name);
+                      const shortName =
+                        strippedByName === toolName
+                          ? stripProviderPrefix(toolName, src.id)
+                          : strippedByName;
+                      const accessKind = inferToolAccessKind(toolName);
                       return (
                         <button
                           key={toolName}
@@ -630,6 +681,7 @@ export function ToolPolicyEditor({
                           >
                             {shortName}
                           </span>
+                          <AccessKindIcon access={accessKind} />
                         </button>
                       );
                     })}
