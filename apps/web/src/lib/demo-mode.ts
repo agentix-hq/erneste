@@ -388,6 +388,20 @@ export async function demoFetch(
   if (pathname === '/api/settings/theme') {
     return jsonResponse({ scheme: 'Dark', theme: 'erneste' });
   }
+  if (pathname === '/api/system/version' || pathname === '/api/system/check-update') {
+    return jsonResponse({
+      currentVersion: '0.1.0',
+      gitSha: 'demo123',
+      channel: 'dev',
+      latestVersion: '0.2.0-dev',
+      updateAvailable: true,
+      releaseNotes: '## What’s New in v0.2.0-dev\n- Named, forkable per-agent **Tool Policies**\n- Composer Tool Policy switcher\n- In-app update support & changelog viewer',
+      releaseUrl: 'https://github.com/agentix-hq/erneste/releases/tag/v0.2.0-dev',
+      publishedAt: new Date().toISOString(),
+      canSelfUpdate: false,
+      checkedAt: new Date().toISOString(),
+    });
+  }
   if (pathname.match(/^\/api\/agents\/[^/]+\/tool-policies$/)) {
     return jsonResponse({
       policies: [

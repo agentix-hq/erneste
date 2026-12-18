@@ -15,10 +15,12 @@ import {
   CalendarClock,
   Bot as BotIcon,
   Settings,
+  CircleArrowUp,
 } from 'lucide-react';
 import { HatIcon } from './HatIcon';
 import { SessionActions } from './SessionActions';
 import { SessionFiltersBar } from './SessionFiltersBar';
+import { UpdateModal, type UpdateVersionState } from './UpdateModal';
 import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
 import { Marker, type MarkerStatus } from './ui/marker';
 import {
@@ -178,6 +180,23 @@ export function Sidebar({
   );
   const [recentPopoverOpen, setRecentPopoverOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [versionInfo, setVersionInfo] = useState<UpdateVersionState | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    ernesteApi.system
+      .version()
+      .then((info) => {
+        if (active) setVersionInfo(info);
+      })
+      .catch(() => {
+        // ignore version check error
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   function toggleCollapsed() {
     setCollapsed((current) => {
@@ -745,8 +764,24 @@ export function Sidebar({
               )}
             </button>
           )}
+          {versionInfo?.updateAvailable && (
+            <button
+              type="button"
+              aria-label={`Update available: v${versionInfo.latestVersion}`}
+              title={`Update available: v${versionInfo.latestVersion}`}
+              onClick={() => setUpdateModalOpen(true)}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--text)] transition-colors hover:border-[var(--accent)]/60"
+            >
+              <CircleArrowUp size={15} />
+            </button>
+          )}
         </div>
       </div>
+      <UpdateModal
+        open={updateModalOpen}
+        onOpenChange={setUpdateModalOpen}
+        info={versionInfo}
+      />
     </aside>
   );
 }
