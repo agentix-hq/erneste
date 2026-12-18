@@ -67,14 +67,20 @@ interface RuntimeOptions {
 }
 
 export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
-  const workspaceRoot = options.workspace ?? process.cwd();
-  const dataDir = options.dataDir ?? process.env.ERNESTE_DATA_DIR ?? path.join(workspaceRoot, '.erneste-data');
+  const workspaceRoot = options.workspace ?? process.env.ERNESTE_WORKSPACE ?? process.cwd();
+  const dataDir =
+    options.dataDir ??
+    process.env.ERNESTE_DATA_DIR ??
+    (process.env.ERNESTE_WORKSPACE
+      ? process.env.ERNESTE_WORKSPACE
+      : path.join(workspaceRoot, '.erneste-data'));
   const workspaceManager = new WorkspaceManager({ dataDir });
   const resolveSessionWorkspaceDir = (session: { id: string; projectId?: string | null }) =>
     session.projectId
       ? workspaceManager.ensureWorkspace('project', session.projectId)
       : workspaceManager.ensureWorkspace('session', session.id);
-  const agentWorkspaceRoot = path.join(workspaceRoot, 'agents');
+  const agentWorkspaceRoot =
+    process.env.ERNESTE_AGENT_WORKSPACE_ROOT ?? path.join(workspaceRoot, 'agents');
   const getAgentWorkspaceDir = (agentProfileId: string) => {
     if (!/^[a-zA-Z0-9_-]+$/.test(agentProfileId)) throw new Error('Invalid agent ID');
     return path.join(agentWorkspaceRoot, agentProfileId);
