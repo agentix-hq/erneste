@@ -18,6 +18,7 @@ import { ToolPolicyContextTierProposalPage } from './proposals/tool-policy-conte
 import { HarnessLifecycleHooksProposalPage } from './proposals/harness-lifecycle-hooks/page';
 import { NewSessionPreviousSessionsGridProposalPage } from './proposals/new-session-previous-sessions-grid/page';
 import { SidebarGeneratingSpinnerProposalPage } from './proposals/sidebar-generating-spinner/page';
+import { ErnesteMetaToolProviderProposalPage } from './proposals/erneste-meta-tool-provider/page';
 
 export interface MetadesignComponentEntry {
   slug: string;
@@ -116,7 +117,17 @@ export const componentShowcases: MetadesignComponentEntry[] = [
   },
 ];
 
-export const activeProposals: MetadesignProposalEntry[] = [];
+export const activeProposals: MetadesignProposalEntry[] = [
+  {
+    slug: 'erneste-meta-tool-provider',
+    title: 'Erneste-Meta inside Tool Provider Display',
+    description:
+      'Moves standalone Erneste-Meta capabilities into the unified Tool Provider list inside ToolPolicyEditor and migrates legacy agent tools/rules into a Default Tool Policy.',
+    targetComponent: 'src/components/ToolPolicyEditor.tsx',
+    variantCount: 1,
+    component: ErnesteMetaToolProviderProposalPage,
+  },
+];
 
 export const archivedProposals: MetadesignProposalEntry[] = [
   {

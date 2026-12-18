@@ -707,7 +707,105 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   }
   const db = drizzle(sqlite, { schema });
   seedDefaults(db);
+  migrateLegacyPermissionsToDefaultPolicy(sqlite);
   return db;
+}
+
+export const META_CAPABILITY_TO_TOOL: Record<string, string> = {
+  'profiles.read': 'erneste-meta.list_profiles',
+  'profiles.write': 'erneste-meta.upsert_profile',
+  'tools.read': 'erneste-meta.list_tools',
+  'tools.write': 'erneste-meta.manage_tools',
+  'connectors.read': 'erneste-meta.list_connectors',
+  'permissions.read': 'erneste-meta.list_permissions',
+  'permissions.write': 'erneste-meta.manage_permissions',
+};
+
+/**
+ * Idempotently converts legacy per-agent `permission_rules` and
+ * `meta_capabilities_json` into a default Tool Policy named "Default"
+ * for any Agent Profile that does not yet have any Tool Policies.
+ */
+export function migrateLegacyPermissionsToDefaultPolicy(sqlite: Database): number {
+  const agentsWithoutPolicies = sqlite
+    .query(
+      `SELECT ap.id, ap.meta_capabilities_json
+       FROM agent_profiles ap
+       WHERE NOT EXISTS (
+         SELECT 1 FROM tool_policies tp WHERE tp.agent_profile_id = ap.id
+       )`,
+    )
+    .all() as Array<{ id: string; meta_capabilities_json: string | null }>;
+
+  if (agentsWithoutPolicies.length === 0) return 0;
+
+  const selectRules = sqlite.query(
+    'SELECT tool_pattern, action FROM permission_rules WHERE agent_profile_id = ?',
+  );
+  const insertPolicy = sqlite.query(
+    `INSERT OR IGNORE INTO tool_policies
+      (id, agent_profile_id, name, icon, parent_policy_id, default_context_tier, fallback_action, is_default, created_at, updated_at)
+     VALUES (?, ?, 'Default', NULL, NULL, NULL, ?, 1, ?, ?)`,
+  );
+  const insertRule = sqlite.query(
+    `INSERT OR IGNORE INTO tool_policy_rules (id, policy_id, tool_pattern, action_override)
+     VALUES (?, ?, ?, ?)`,
+  );
+
+  const now = new Date().toISOString();
+  let migratedCount = 0;
+
+  sqlite.transaction(() => {
+    for (const agent of agentsWithoutPolicies) {
+      const legacyRules = selectRules.all(agent.id) as Array<{
+        tool_pattern: string;
+        action: string;
+      }>;
+
+      let metaCaps: string[] = [];
+      try {
+        const parsed = JSON.parse(agent.meta_capabilities_json || '[]');
+        if (Array.isArray(parsed)) {
+          metaCaps = parsed.filter((c): c is string => typeof c === 'string');
+        }
+      } catch {
+        metaCaps = [];
+      }
+
+      const combined = new Map<string, 'allow' | 'ask' | 'deny'>();
+      for (const r of legacyRules) {
+        const action =
+          r.action === 'allow' || r.action === 'ask' || r.action === 'deny'
+            ? r.action
+            : 'ask';
+        combined.set(r.tool_pattern, action);
+      }
+      for (const cap of metaCaps) {
+        const toolPattern = META_CAPABILITY_TO_TOOL[cap];
+        if (toolPattern && !combined.has(toolPattern)) {
+          combined.set(toolPattern, 'allow');
+        }
+      }
+
+      if (combined.size === 0) continue;
+
+      const actions = new Set(combined.values());
+      const fallbackAction: 'allow' | 'ask' | 'deny' =
+        actions.size === 1 ? [...actions][0] : 'ask';
+
+      const policyId = `tp-default-${agent.id}`;
+      insertPolicy.run(policyId, agent.id, fallbackAction, now, now);
+
+      let idx = 0;
+      for (const [toolPattern, action] of combined.entries()) {
+        const override = action === fallbackAction ? null : action;
+        insertRule.run(`${policyId}-r${idx++}`, policyId, toolPattern, override);
+      }
+      migratedCount++;
+    }
+  })();
+
+  return migratedCount;
 }
 
 export type ErnesteDb = ReturnType<typeof createDb>;

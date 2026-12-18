@@ -445,6 +445,21 @@ export async function demoFetch(
           tools: ['GitHub.list_issues', 'GitHub.create_issue', 'GitHub.get_pull_request', 'GitHub.merge_pull_request'],
         },
         {
+          id: 'erneste-meta',
+          name: 'Erneste Meta',
+          kind: 'builtin',
+          wildcard: 'erneste-meta.*',
+          tools: [
+            'erneste-meta.list_profiles',
+            'erneste-meta.upsert_profile',
+            'erneste-meta.list_tools',
+            'erneste-meta.manage_tools',
+            'erneste-meta.list_connectors',
+            'erneste-meta.list_permissions',
+            'erneste-meta.manage_permissions',
+          ],
+        },
+        {
           id: 'web-search',
           name: 'Web Search',
           kind: 'Plugin',

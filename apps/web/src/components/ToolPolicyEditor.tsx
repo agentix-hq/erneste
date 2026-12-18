@@ -4,6 +4,7 @@ import {
   CheckIcon,
   ChevronDown,
   ChevronRight,
+  Eye,
   GitFork,
   HelpCircle,
   MoreVertical,
@@ -45,6 +46,51 @@ export interface ToolPolicyDraft {
 }
 
 const PERMISSION_ACTIONS: PermissionAction[] = ['allow', 'ask', 'deny'];
+
+type ToolAccessKind = 'read' | 'write' | 'destructive';
+
+function inferToolAccessKind(toolName: string): ToolAccessKind {
+  const short = toolName.includes('.') ? toolName.slice(toolName.indexOf('.') + 1) : toolName;
+  const lower = short.toLowerCase();
+  if (/(^|_)(delete|remove|drop|destroy|merge|restart|purge|wipe|revoke)(_|$)/.test(lower)) {
+    return 'destructive';
+  }
+  if (/(^|_)(create|upsert|update|set|manage|write|append|call|trigger|send|post|put|patch|edit|add)(_|$)/.test(lower)) {
+    return 'write';
+  }
+  return 'read';
+}
+
+function AccessKindIcon({ access }: { access: ToolAccessKind }) {
+  if (access === 'read') {
+    return (
+      <span
+        title="Read-only"
+        className="flex shrink-0 items-center text-[var(--muted-foreground)]/80"
+      >
+        <Eye size={12} />
+      </span>
+    );
+  }
+  if (access === 'write') {
+    return (
+      <span
+        title="Modifies state"
+        className="flex shrink-0 items-center text-amber-400/80"
+      >
+        <Pencil size={12} />
+      </span>
+    );
+  }
+  return (
+    <span
+      title="Destructive"
+      className="flex shrink-0 items-center text-rose-400/85"
+    >
+      <Trash2 size={12} />
+    </span>
+  );
+}
 
 export function PermissionActionIcon({
   action,
@@ -542,34 +588,84 @@ export function ToolPolicyEditor({
                     </span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (hasSelection) {
-                        const toolSet = new Set(src.tools);
-                        setSelectedPatterns((prev) =>
-                          prev.filter((v) => v !== src.wildcard && !toolSet.has(v)),
-                        );
-                      } else {
-                        toggleValue(src.wildcard);
-                      }
-                    }}
-                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)] transition-opacity hover:bg-white/10 hover:text-[var(--text)] focus-visible:opacity-100 ${
-                      hasSelection
-                        ? 'opacity-100'
-                        : 'opacity-0 group-hover:opacity-100'
-                    }`}
-                  >
-                    {hasSelection ? 'Deselect all' : 'Select all'}
-                  </button>
+                  {src.id === 'erneste-meta' ? (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const toolSet = new Set(src.tools);
+                          setSelectedPatterns((prev) =>
+                            prev.filter((v) => v !== src.wildcard && !toolSet.has(v)),
+                          );
+                        }}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)] hover:bg-white/10 hover:text-[var(--text)]"
+                      >
+                        None
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const toolSet = new Set(src.tools);
+                          const readOnlyTools = src.tools.filter((t) =>
+                            /\.list_/.test(t),
+                          );
+                          setSelectedPatterns((prev) => [
+                            ...prev.filter((v) => v !== src.wildcard && !toolSet.has(v)),
+                            ...readOnlyTools,
+                          ]);
+                        }}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)] hover:bg-white/10 hover:text-[var(--text)]"
+                      >
+                        Read-only
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleValue(src.wildcard);
+                        }}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)] hover:bg-white/10 hover:text-[var(--text)]"
+                      >
+                        All (Omni)
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (hasSelection) {
+                          const toolSet = new Set(src.tools);
+                          setSelectedPatterns((prev) =>
+                            prev.filter((v) => v !== src.wildcard && !toolSet.has(v)),
+                          );
+                        } else {
+                          toggleValue(src.wildcard);
+                        }
+                      }}
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted-foreground)] transition-opacity hover:bg-white/10 hover:text-[var(--text)] focus-visible:opacity-100 ${
+                        hasSelection
+                          ? 'opacity-100'
+                          : 'opacity-0 group-hover:opacity-100'
+                      }`}
+                    >
+                      {hasSelection ? 'Deselect all' : 'Select all'}
+                    </button>
+                  )}
                 </div>
 
                 <AnimatedCollapse open={isExpanded}>
                   <div className="py-0.5 space-y-0.5">
                     {src.tools.map((toolName) => {
                       const isSelected = selectedPatterns.includes(toolName);
-                      const shortName = stripProviderPrefix(toolName, src.name);
+                      const strippedByName = stripProviderPrefix(toolName, src.name);
+                      const shortName =
+                        strippedByName === toolName
+                          ? stripProviderPrefix(toolName, src.id)
+                          : strippedByName;
+                      const accessKind = inferToolAccessKind(toolName);
                       return (
                         <button
                           key={toolName}
@@ -585,6 +681,7 @@ export function ToolPolicyEditor({
                           >
                             {shortName}
                           </span>
+                          <AccessKindIcon access={accessKind} />
                         </button>
                       );
                     })}
