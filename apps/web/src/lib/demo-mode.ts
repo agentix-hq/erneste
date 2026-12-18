@@ -490,9 +490,47 @@ export async function demoFetch(
   if (pathname === '/api/notifications') return jsonResponse({ notifications: [] });
   if (pathname === '/api/bots') return jsonResponse({ bots: [] });
   if (pathname === '/api/skills') return jsonResponse({ skills: demoSkills });
-  if (pathname === '/api/remote-mcps') return jsonResponse({ mcps: demoRemoteMcps });
-  if (pathname === '/api/plugins') return jsonResponse({ plugins: demoPlugins });
+  if (pathname === '/api/remote-mcps' || pathname === '/api/tools/remote-mcps') {
+    return jsonResponse({ remoteMcps: demoRemoteMcps, mcps: demoRemoteMcps });
+  }
+  if (pathname === '/api/plugins' || pathname === '/api/tools/plugins') {
+    return jsonResponse({ plugins: demoPlugins, available: [] });
+  }
   if (pathname === '/api/approvals') return jsonResponse({ approvals: [] });
+  if (
+    pathname === '/api/settings/tokens' ||
+    pathname === '/api/bearer-tokens' ||
+    pathname === '/api/auth/bearer-tokens'
+  ) {
+    return jsonResponse({ tokens: [] });
+  }
+  if (pathname === '/api/tools/web-search') {
+    return jsonResponse({ providers: [] });
+  }
+  if (pathname === '/api/audit-logs') {
+    return jsonResponse({ logs: [] });
+  }
+  if (pathname === '/api/plugin-registries' || pathname === '/api/tools/registries') {
+    return jsonResponse({ registries: [] });
+  }
+  if (pathname === '/api/plugin-trust/keys') {
+    return jsonResponse({ keys: [] });
+  }
+  if (pathname === '/api/plugin-trust/approvals') {
+    return jsonResponse({ approvals: [] });
+  }
+  if (pathname === '/api/tools/proxies') {
+    return jsonResponse({ proxies: [], groups: [] });
+  }
+  if (pathname === '/api/connectors') {
+    return jsonResponse({ connectors: [] });
+  }
+  if (pathname === '/api/settings/title-generation') {
+    return jsonResponse({
+      primary: 'harness-default',
+      fallback: '',
+    });
+  }
 
   return jsonResponse({ ok: true });
 }
