@@ -705,6 +705,23 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
         .run(id, id, name, '[]', 5, addedList.includes(id) ? 1 : 0, 1, now, now);
     }
   }
+  const toolPolicyCols = sqlite.query('PRAGMA table_info(tool_policies)').all() as Array<{ name: string }>;
+  if (!toolPolicyCols.some((c) => c.name === 'icon')) {
+    sqlite.exec('ALTER TABLE tool_policies ADD COLUMN icon TEXT');
+  }
+  if (!toolPolicyCols.some((c) => c.name === 'parent_policy_id')) {
+    sqlite.exec('ALTER TABLE tool_policies ADD COLUMN parent_policy_id TEXT');
+  }
+  if (!toolPolicyCols.some((c) => c.name === 'default_context_tier')) {
+    sqlite.exec('ALTER TABLE tool_policies ADD COLUMN default_context_tier TEXT');
+  }
+  if (!toolPolicyCols.some((c) => c.name === 'fallback_action')) {
+    sqlite.exec("ALTER TABLE tool_policies ADD COLUMN fallback_action TEXT NOT NULL DEFAULT 'allow'");
+  }
+  if (!toolPolicyCols.some((c) => c.name === 'is_default')) {
+    sqlite.exec('ALTER TABLE tool_policies ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0');
+  }
+
   const db = drizzle(sqlite, { schema });
   seedDefaults(db);
   migrateLegacyPermissionsToDefaultPolicy(sqlite);
