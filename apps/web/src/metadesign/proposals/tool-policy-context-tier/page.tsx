@@ -105,6 +105,7 @@ function ToolPolicyEditorBefore() {
     <ToolPolicyEditor
       policies={policies}
       catalogSources={FIXTURE_CATALOG_SOURCES}
+      initialExpandedPolicyId="pol-default"
       onSavePolicy={(saved) => {
         setPolicies((prev) => {
           if (saved.id) {
@@ -124,99 +125,29 @@ function ToolPolicyEditorBefore() {
 }
 
 function ToolPolicyEditorAfter({ forked }: { forked: boolean }) {
-  const parentTier: ContextTier = 'standard';
-  const [tier, setTier] = useState<ContextTier | null>(forked ? null : 'standard');
-  const [fallback, setFallback] = useState<FallbackAction>('ask');
-  const effectiveTier: ContextTier = tier ?? parentTier;
+  const [policies, setPolicies] = useState<ToolPolicyDraft[]>(FIXTURE_POLICIES);
 
   return (
-    <div className="mx-auto max-w-md rounded-xl border border-border bg-card p-4 text-xs shadow-sm">
-      <div className="mb-3 flex items-center justify-between">
-        <span className="font-semibold text-foreground">
-          {forked ? 'GitHub Contributor' : 'Default Policy'}
-        </span>
-        {forked && (
-          <span className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-            <GitFork className="h-3 w-3" /> Forked from Default
-          </span>
-        )}
-      </div>
-
-      <div className="space-y-3.5">
-        {/* Default Context Tier — placed directly above Default Permission */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-              <Layers className="h-3.5 w-3.5" />
-              Default Context Tier
-            </label>
-            <span className="text-[10px] text-muted-foreground">
-              {TIER_INFO[effectiveTier].hint}
-            </span>
-          </div>
-          <div
-            className={`grid gap-1 rounded-lg bg-muted/60 p-1 ${
-              forked ? 'grid-cols-4' : 'grid-cols-3'
-            }`}
-          >
-            {forked && (
-              <button
-                type="button"
-                onClick={() => setTier(null)}
-                className={`rounded-md py-1 text-[11px] font-medium transition-colors ${
-                  tier === null
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                Inherit
-              </button>
-            )}
-            {(['compact', 'standard', 'full'] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTier(t)}
-                className={`rounded-md py-1 text-[11px] font-medium transition-colors ${
-                  tier === t
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {TIER_INFO[t].label}
-              </button>
-            ))}
-          </div>
-          <p className="text-[10px] text-muted-foreground">
-            Baseline tier for this policy. Harness default &amp; Model preferences still override it.
-          </p>
-        </div>
-
-        {/* Default Permission */}
-        <div className="space-y-1.5">
-          <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-            <Shield className="h-3.5 w-3.5" />
-            Default Permission
-          </label>
-          <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted/60 p-1">
-            {(['allow', 'ask', 'deny'] as const).map((action) => (
-              <button
-                key={action}
-                type="button"
-                onClick={() => setFallback(action)}
-                className={`rounded-md py-1 text-[11px] font-medium capitalize transition-colors ${
-                  fallback === action
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {action}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-    </div>
+    <ToolPolicyEditor
+      policies={policies}
+      catalogSources={FIXTURE_CATALOG_SOURCES}
+      initialExpandedPolicyId={forked ? 'pol-gh' : 'pol-default'}
+      showContextTier
+      onSavePolicy={(saved) => {
+        setPolicies((prev) => {
+          if (saved.id) {
+            return prev.map((p) => (p.id === saved.id ? { ...p, ...saved, id: p.id } : p));
+          }
+          return [...prev, { ...saved, id: `pol-${Date.now()}` }];
+        });
+      }}
+      onSetDefault={(policyId) => {
+        setPolicies((prev) => prev.map((p) => ({ ...p, isDefault: p.id === policyId })));
+      }}
+      onDeletePolicy={(policyId) => {
+        setPolicies((prev) => prev.filter((p) => p.id !== policyId));
+      }}
+    />
   );
 }
 

@@ -21,6 +21,7 @@ import {
 } from './IconPickerPopover';
 
 export type PermissionAction = 'allow' | 'ask' | 'deny';
+export type PolicyContextTier = 'compact' | 'standard' | 'full';
 
 export interface ToolCatalogSourceItem {
   id: string;
@@ -36,6 +37,7 @@ export interface ToolPolicyDraft {
   name: string;
   icon?: string | null;
   parentPolicyId?: string | null;
+  defaultContextTier?: PolicyContextTier | null;
   fallbackAction: PermissionAction;
   isDefault: boolean;
   patterns: string[];
@@ -179,6 +181,8 @@ export function ToolPolicyEditor({
   onSetDefault,
   onDeletePolicy,
   disabled = false,
+  initialExpandedPolicyId,
+  showContextTier = false,
 }: {
   policies: ToolPolicyDraft[];
   catalogSources: ToolCatalogSourceItem[];
@@ -186,14 +190,30 @@ export function ToolPolicyEditor({
   onSetDefault: (policyId: string) => Promise<void> | void;
   onDeletePolicy: (policyId: string) => Promise<void> | void;
   disabled?: boolean;
+  initialExpandedPolicyId?: string;
+  showContextTier?: boolean;
 }) {
-  const [editingPolicyId, setEditingPolicyId] = useState<string | 'new' | null>(null);
-  const [policyName, setPolicyName] = useState('');
-  const [policyIcon, setPolicyIcon] = useState('');
-  const [parentPolicyId, setParentPolicyId] = useState<string | undefined>(undefined);
-  const [selectedPatterns, setSelectedPatterns] = useState<string[]>([]);
+  const initialPolicy = initialExpandedPolicyId
+    ? policies.find((p) => p.id === initialExpandedPolicyId)
+    : undefined;
+  const [editingPolicyId, setEditingPolicyId] = useState<string | 'new' | null>(
+    initialPolicy?.id ?? null,
+  );
+  const [policyName, setPolicyName] = useState(initialPolicy?.name ?? '');
+  const [policyIcon, setPolicyIcon] = useState(initialPolicy?.icon ?? '');
+  const [parentPolicyId, setParentPolicyId] = useState<string | undefined>(
+    initialPolicy?.parentPolicyId ?? undefined,
+  );
+  const [defaultContextTier, setDefaultContextTier] = useState<PolicyContextTier | null>(
+    initialPolicy?.defaultContextTier ?? (initialPolicy?.parentPolicyId ? null : 'standard'),
+  );
+  const [selectedPatterns, setSelectedPatterns] = useState<string[]>(
+    initialPolicy ? [...initialPolicy.patterns] : [],
+  );
   const [focusedPatterns, setFocusedPatterns] = useState<string[]>([]);
-  const [fallbackAction, setFallbackAction] = useState<PermissionAction>('allow');
+  const [fallbackAction, setFallbackAction] = useState<PermissionAction>(
+    initialPolicy?.fallbackAction ?? 'allow',
+  );
   const [overrides, setOverrides] = useState<Record<string, PermissionAction>>({});
   const [query, setQuery] = useState('');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
@@ -575,6 +595,50 @@ export function ToolPolicyEditor({
           })
         )}
       </div>
+
+      {showContextTier && (
+        <div className="flex items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--bg)]/40 px-3 py-2">
+          <span className="text-[11px] font-medium text-[var(--muted-foreground)]">
+            Default context tier
+          </span>
+          <div className="inline-flex gap-0.5 rounded-md border border-[var(--border)] bg-[var(--bg)] p-0.5">
+            {parentPolicyId && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={defaultContextTier === null}
+                onClick={() => setDefaultContextTier(null)}
+                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-all ${
+                  defaultContextTier === null
+                    ? 'bg-white/15 font-medium text-[var(--text)] shadow-sm ring-1 ring-white/15'
+                    : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
+                }`}
+              >
+                Inherit
+              </button>
+            )}
+            {(['compact', 'standard', 'full'] as const).map((tier) => {
+              const active = defaultContextTier === tier;
+              return (
+                <button
+                  key={tier}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setDefaultContextTier(tier)}
+                  className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] capitalize transition-all ${
+                    active
+                      ? 'bg-white/15 font-medium text-[var(--text)] shadow-sm ring-1 ring-white/15'
+                      : 'text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]'
+                  }`}
+                >
+                  {tier}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="flex items-center justify-between gap-3 border-t border-[var(--border)] bg-[var(--bg)]/40 px-3 py-2">
         <span className="text-[11px] font-medium text-[var(--muted-foreground)]">
