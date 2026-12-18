@@ -361,12 +361,28 @@ function RouterModalBefore() {
 }
 
 function RouterModalAfter() {
+  const [whitelist, setWhitelist] = useState<string[]>(['agent-dev', 'agent-home', 'agent-research']);
+  const [blacklist, setBlacklist] = useState<string[]>([]);
+  const [fallbackAgentId, setFallbackAgentId] = useState('agent-dev');
   const [overrides, setOverrides] = useState<
     Record<string, { model: string; toolPolicyId: string }>
   >({
     'agent-dev': { model: '', toolPolicyId: 'pol-gh' },
     'agent-home': { model: 'qwen3-14b-local', toolPolicyId: 'pol-ha-ctrl' },
     'agent-research': { model: '', toolPolicyId: '' },
+  });
+
+  const agentGroups = [
+    {
+      heading: 'Agents',
+      options: FIXTURE_AGENTS.map((a) => ({ label: a.name, value: a.id, hint: a.id })),
+    },
+  ];
+
+  const eligibleAgents = MOCK_ROUTER_AGENTS.filter((a) => {
+    if (blacklist.includes(a.id)) return false;
+    if (whitelist.length > 0 && !whitelist.includes(a.id)) return false;
+    return true;
   });
 
   function updateOverride(agentId: string, patch: Partial<{ model: string; toolPolicyId: string }>) {
@@ -377,14 +393,61 @@ function RouterModalAfter() {
   }
 
   return (
-    <div className="mx-auto max-w-xl rounded-xl border border-border bg-card p-4 text-xs shadow-sm">
-      <div className="mb-3 flex items-center justify-between border-b border-border/60 pb-2">
-        <span className="font-semibold text-foreground">Edit Router — Default Smart Router</span>
-        <span className="text-[10px] text-muted-foreground">Per-Agent Overrides</span>
+    <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--side)] p-4">
+      <div className="space-y-1.5">
+        <span className="text-xs text-[var(--muted)]">
+          Allowed Agents (Whitelist — if set, only these agents are visible to the router)
+        </span>
+        <MultiSelect
+          groups={agentGroups}
+          value={whitelist}
+          onValueChange={setWhitelist}
+          placeholder="All agents (no whitelist)"
+        />
       </div>
 
-      <div className="space-y-2">
-        {MOCK_ROUTER_AGENTS.map((agent) => {
+      <div className="space-y-1.5">
+        <span className="text-xs text-[var(--muted)]">
+          Excluded Agents (Blacklist — recommended: agents never passed to the router)
+        </span>
+        <MultiSelect
+          groups={agentGroups}
+          value={blacklist}
+          onValueChange={setBlacklist}
+          placeholder="None excluded"
+        />
+      </div>
+
+      <div className="my-3 flex items-center justify-between gap-4 text-[var(--muted)]">
+        <label htmlFor="proposal-router-fallback-after" className="m-0! text-sm">
+          Fallback Agent
+        </label>
+        <select
+          id="proposal-router-fallback-after"
+          className="mt-0! w-auto!"
+          value={fallbackAgentId}
+          onChange={(e) => setFallbackAgentId(e.target.value)}
+        >
+          <option value="">First eligible agent</option>
+          {FIXTURE_AGENTS.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="space-y-2 border-t border-[var(--border)] pt-3">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium text-[var(--text)]">
+            Per-Agent Model &amp; Tool Policy Overrides
+          </span>
+          <span className="text-[10px] text-[var(--muted)]">
+            {eligibleAgents.length} eligible
+          </span>
+        </div>
+
+        {eligibleAgents.map((agent) => {
           const ov = overrides[agent.id] ?? { model: '', toolPolicyId: '' };
           const selectedPolicy =
             agent.policies.find((p) => p.id === ov.toolPolicyId) ?? agent.policies[0];
@@ -397,26 +460,26 @@ function RouterModalAfter() {
           return (
             <div
               key={agent.id}
-              className="rounded-lg border border-border/70 bg-muted/20 p-2.5"
+              className="rounded-md border border-[var(--border)] bg-[var(--card)] p-2.5 text-xs"
             >
               <div className="mb-2 flex items-center justify-between">
-                <span className="font-medium text-foreground">{agent.name}</span>
-                <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                <span className="font-medium text-[var(--text)]">{agent.name}</span>
+                <span className="inline-flex items-center gap-1 rounded bg-[var(--bg)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
                   <Layers className="h-3 w-3" />
-                  Effective: <strong className="capitalize text-foreground">{effectiveTier}</strong>
+                  Effective: <strong className="capitalize text-[var(--text)]">{effectiveTier}</strong>
                   {isModelCompact ? ' (model)' : ' (policy)'}
                 </span>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
-                <label className="space-y-1">
-                  <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                <label className="m-0! space-y-1">
+                  <span className="inline-flex items-center gap-1 text-[10px] text-[var(--muted)]">
                     <Cpu className="h-3 w-3" /> Model
                   </span>
                   <select
                     value={ov.model}
                     onChange={(e) => updateOverride(agent.id, { model: e.target.value })}
-                    className="w-full rounded-md border border-border bg-background px-2 py-1 text-[11px] text-foreground"
+                    className="mt-0! w-full text-[11px]"
                   >
                     {MOCK_MODEL_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -426,14 +489,14 @@ function RouterModalAfter() {
                   </select>
                 </label>
 
-                <label className="space-y-1">
-                  <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                <label className="m-0! space-y-1">
+                  <span className="inline-flex items-center gap-1 text-[10px] text-[var(--muted)]">
                     <Shield className="h-3 w-3" /> Tool Policy
                   </span>
                   <select
                     value={ov.toolPolicyId}
                     onChange={(e) => updateOverride(agent.id, { toolPolicyId: e.target.value })}
-                    className="w-full rounded-md border border-border bg-background px-2 py-1 text-[11px] text-foreground"
+                    className="mt-0! w-full text-[11px]"
                   >
                     <option value="">Agent default ({agent.policies[0].name})</option>
                     {agent.policies.map((pol) => (
