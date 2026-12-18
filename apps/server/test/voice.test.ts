@@ -691,3 +691,95 @@ test('Gemini TTS output provider persists encrypted key and /api/voice/speak ret
   const failBody = await failRes.json();
   expect(failBody.error).toContain('Unsupported voice');
 });
+
+test('POST /api/voice/speak streams raw PCM with X-Sample-Rate/X-Channels/X-Bit-Depth and supports WAV fallback', async () => {
+  const seenFormats: string[] = [];
+  const chunk1 = new Uint8Array([1, 2, 3, 4]);
+  const chunk2 = new Uint8Array([5, 6, 7, 8]);
+
+  const airServer = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname === '/v1/audio/speech') {
+        const body = (await req.json()) as { response_format?: string };
+        seenFormats.push(body.response_format ?? '');
+        if (body.response_format === 'pcm') {
+          const stream = new ReadableStream<Uint8Array>({
+            async start(controller) {
+              controller.enqueue(chunk1);
+              await Bun.sleep(10);
+              controller.enqueue(chunk2);
+              controller.close();
+            },
+          });
+          return new Response(stream, {
+            status: 200,
+            headers: {
+              'Content-Type': 'audio/pcm',
+              'X-Sample-Rate': '24000',
+              'X-Channels': '1',
+              'X-Bit-Depth': '16',
+            },
+          });
+        }
+        return new Response(new Uint8Array([82, 73, 70, 70]), {
+          status: 200,
+          headers: { 'Content-Type': 'audio/wav' },
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    },
+  });
+
+  try {
+    const { request } = await setup();
+    const saveRes = await request(
+      'settings',
+      'PUT',
+      JSON.stringify({
+        providers: [],
+        outputProviders: [
+          {
+            id: 'air-tts-kokoro',
+            name: 'AIR Voice · kokoro',
+            active: true,
+            provider: 'openai',
+            baseUrl: `http://127.0.0.1:${airServer.port}`,
+            model: 'kokoro',
+            voice: 'af_heart',
+          },
+        ],
+      }),
+    );
+    expect(saveRes.status).toBe(200);
+
+    // Streaming PCM request
+    const pcmRes = await request(
+      'speak',
+      'POST',
+      JSON.stringify({ text: 'Streaming PCM test.', responseFormat: 'pcm' }),
+    );
+    expect(pcmRes.status).toBe(200);
+    expect(pcmRes.headers.get('content-type')).toBe('audio/pcm');
+    expect(pcmRes.headers.get('x-sample-rate')).toBe('24000');
+    expect(pcmRes.headers.get('x-channels')).toBe('1');
+    expect(pcmRes.headers.get('x-bit-depth')).toBe('16');
+    const receivedBytes = new Uint8Array(await pcmRes.arrayBuffer());
+    expect(Array.from(receivedBytes)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+
+    // Buffered WAV fallback request
+    const wavRes = await request(
+      'speak',
+      'POST',
+      JSON.stringify({ text: 'Buffered WAV test.', responseFormat: 'wav' }),
+    );
+    expect(wavRes.status).toBe(200);
+    expect(wavRes.headers.get('content-type')).toBe('audio/wav');
+    expect(Array.from(new Uint8Array(await wavRes.arrayBuffer()))).toEqual([82, 73, 70, 70]);
+
+    expect(seenFormats).toEqual(['pcm', 'wav']);
+  } finally {
+    airServer.stop(true);
+  }
+});

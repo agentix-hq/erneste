@@ -1,4 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import {
+  canPlayPcmStream,
+  isPcmResponse,
+  parsePcmHeaders,
+  StreamingPcmPlayer,
+} from './pcm-player';
+import { SentencePipelineBuffer, splitTextIntoSentences } from './sentence-splitter';
 
 export type VoiceSettings =
   | { provider: 'off' }
@@ -266,6 +273,8 @@ export function useDictation(onText: (text: string) => void, seconds = 55) {
     const controller = new AbortController();
     activeDictation = controller;
     current.current = controller;
+    // Barge-in: starting voice input immediately stops any active TTS playback.
+    window.dispatchEvent(new Event('erneste:speech-start'));
     setError('');
 
     if (activeProvider === 'browser') {
@@ -472,11 +481,29 @@ export function useSpeech() {
   const playing = useRef<SpeechSynthesisUtterance | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
+  const pcmPlayerRef = useRef<StreamingPcmPlayer | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const streamSessionRef = useRef<{
+    splitter: SentencePipelineBuffer;
+    queue: string[];
+    ended: boolean;
+    notify: (() => void) | null;
+  } | null>(null);
 
   const cleanupAudio = () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    if (streamSessionRef.current) {
+      streamSessionRef.current.ended = true;
+      streamSessionRef.current.queue = [];
+      streamSessionRef.current.notify?.();
+      streamSessionRef.current.notify = null;
+      streamSessionRef.current = null;
+    }
+    if (pcmPlayerRef.current) {
+      pcmPlayerRef.current.stop();
+      pcmPlayerRef.current = null;
+    }
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.src = '';
@@ -523,6 +550,137 @@ export function useSpeech() {
     };
   }, []);
 
+  async function playAudioBlob(blob: Blob, controller: AbortController): Promise<void> {
+    if (controller.signal.aborted) return;
+    const url = URL.createObjectURL(blob);
+    audioUrlRef.current = url;
+    const audio = new Audio(url);
+    audioRef.current = audio;
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        audio.pause();
+        resolve();
+      };
+      controller.signal.addEventListener('abort', onAbort, { once: true });
+      audio.onended = () => {
+        controller.signal.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      audio.onerror = () => {
+        controller.signal.removeEventListener('abort', onAbort);
+        reject(new Error('Audio playback failed.'));
+      };
+      void audio.play().catch((err) => {
+        controller.signal.removeEventListener('abort', onAbort);
+        reject(err);
+      });
+    });
+    if (audioRef.current === audio) {
+      audioRef.current = null;
+    }
+    if (audioUrlRef.current === url) {
+      URL.revokeObjectURL(url);
+      audioUrlRef.current = null;
+    }
+  }
+
+  async function speakServerWav(
+    text: string,
+    provider: Extract<VoiceOutputProvider, { provider: 'openai' | 'gemini' }>,
+    voice: string | undefined,
+    controller: AbortController,
+  ): Promise<void> {
+    const response = await fetch('/api/voice/speak', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'X-Erneste-Voice': '1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        text,
+        providerId: provider.id,
+        responseFormat: 'wav',
+        ...(voice ? { voice } : {}),
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ error: 'Speech synthesis failed.' }));
+      throw new Error(err.error || 'Speech synthesis failed.');
+    }
+    const blob = await response.blob();
+    if (controller.signal.aborted) return;
+    await playAudioBlob(blob, controller);
+  }
+
+  async function streamSentencePcm(
+    sentence: string,
+    provider: Extract<VoiceOutputProvider, { provider: 'openai' }>,
+    voice: string | undefined,
+    player: StreamingPcmPlayer,
+    controller: AbortController,
+  ): Promise<'pcm' | 'fallback-wav'> {
+    const response = await fetch('/api/voice/speak', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'X-Erneste-Voice': '1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        text: sentence,
+        providerId: provider.id,
+        responseFormat: 'pcm',
+        ...(voice ? { voice } : {}),
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403 || response.status === 404) {
+        const err = await response.json().catch(() => ({ error: 'Speech synthesis failed.' }));
+        throw new Error(err.error || 'Speech synthesis failed.');
+      }
+      return 'fallback-wav';
+    }
+
+    if (!response.body || !isPcmResponse(response.headers)) {
+      const blob = await response.blob();
+      if (!controller.signal.aborted) {
+        await playAudioBlob(blob, controller);
+      }
+      return 'pcm';
+    }
+
+    player.configure(parsePcmHeaders(response.headers));
+    const reader = response.body.getReader();
+    const onAbort = () => {
+      void reader.cancel().catch(() => {});
+    };
+    controller.signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      while (true) {
+        if (controller.signal.aborted) break;
+        const { value, done } = await reader.read();
+        if (done || controller.signal.aborted) break;
+        if (value && value.byteLength > 0) {
+          player.push(value);
+        }
+      }
+    } finally {
+      controller.signal.removeEventListener('abort', onAbort);
+      try {
+        reader.releaseLock();
+      } catch {
+        // Ignore
+      }
+    }
+    if (!controller.signal.aborted) {
+      player.flushSegment();
+    }
+    return 'pcm';
+  }
+
   async function speakServer(
     text: string,
     provider: Extract<VoiceOutputProvider, { provider: 'openai' | 'gemini' }>,
@@ -535,46 +693,36 @@ export function useSpeech() {
     abortRef.current = controller;
     setError('');
     setActive(true);
+    const voice = voiceOverride?.trim() || provider.voice;
     try {
-      const voice = voiceOverride?.trim() || provider.voice;
-      const response = await fetch('/api/voice/speak', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'X-Erneste-Voice': '1',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          text,
-          providerId: provider.id,
-          ...(voice ? { voice } : {}),
-        }),
-        signal: controller.signal,
-      });
-      if (!response.ok) {
-        const err = await response.json().catch(() => ({ error: 'Speech synthesis failed.' }));
-        throw new Error(err.error || 'Speech synthesis failed.');
+      if (provider.provider === 'openai' && canPlayPcmStream()) {
+        const sentences = splitTextIntoSentences(text);
+        const player = new StreamingPcmPlayer({ jitterBufferMs: 150 });
+        pcmPlayerRef.current = player;
+        let usedFallback = false;
+        for (let i = 0; i < sentences.length; i++) {
+          if (controller.signal.aborted) break;
+          const result = await streamSentencePcm(sentences[i]!, provider, voice, player, controller);
+          if (result === 'fallback-wav') {
+            player.stop();
+            if (pcmPlayerRef.current === player) pcmPlayerRef.current = null;
+            const remaining = sentences.slice(i).join(' ');
+            await speakServerWav(remaining, provider, voice, controller);
+            usedFallback = true;
+            break;
+          }
+        }
+        if (!usedFallback && !controller.signal.aborted) {
+          player.end();
+          await player.waitUntilDone();
+        }
+      } else {
+        await speakServerWav(text, provider, voice, controller);
       }
-      const blob = await response.blob();
-      if (controller.signal.aborted) return;
-      const url = URL.createObjectURL(blob);
-      audioUrlRef.current = url;
-      const audio = new Audio(url);
-      audioRef.current = audio;
-      audio.onended = () => {
-        if (audioRef.current === audio) {
-          cleanupAudio();
-          setActive(false);
-        }
-      };
-      audio.onerror = () => {
-        if (audioRef.current === audio) {
-          cleanupAudio();
-          setActive(false);
-          setError('Audio playback failed.');
-        }
-      };
-      await audio.play();
+      if (!controller.signal.aborted) {
+        cleanupAudio();
+        setActive(false);
+      }
     } catch (err) {
       if (!controller.signal.aborted) {
         cleanupAudio();
@@ -582,6 +730,96 @@ export function useSpeech() {
         setError(err instanceof Error ? err.message : 'Speech playback failed.');
       }
     }
+  }
+
+  function startStream(initialText: string, override?: SpeechOverride) {
+    const target = override?.providerId
+      ? outputProviders.find((p) => p.id === override.providerId)
+      : outputProviders.find((p) => p.active);
+
+    if (!target || target.provider !== 'openai' || !canPlayPcmStream()) {
+      if (initialText.trim()) {
+        speak(initialText, override);
+      }
+      return;
+    }
+
+    cleanupAudio();
+    if (speechSupported) speechSynthesis.cancel();
+    window.dispatchEvent(new Event('erneste:speech-start'));
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const player = new StreamingPcmPlayer({ jitterBufferMs: 150 });
+    pcmPlayerRef.current = player;
+    const splitter = new SentencePipelineBuffer();
+    const session = {
+      splitter,
+      queue: splitter.updateFullText(initialText),
+      ended: false,
+      notify: null as (() => void) | null,
+    };
+    streamSessionRef.current = session;
+    setError('');
+    setActive(true);
+    const voice = override?.voice?.trim() || target.voice;
+
+    void (async () => {
+      try {
+        while (!controller.signal.aborted) {
+          if (session.queue.length === 0) {
+            if (session.ended) break;
+            await new Promise<void>((resolve) => {
+              session.notify = resolve;
+            });
+            session.notify = null;
+            continue;
+          }
+          const sentence = session.queue.shift()!;
+          const result = await streamSentencePcm(sentence, target, voice, player, controller);
+          if (result === 'fallback-wav') {
+            player.stop();
+            if (pcmPlayerRef.current === player) pcmPlayerRef.current = null;
+            await speakServerWav(sentence, target, voice, controller);
+          }
+        }
+        if (!controller.signal.aborted && pcmPlayerRef.current === player) {
+          player.end();
+          await player.waitUntilDone();
+        }
+        if (!controller.signal.aborted) {
+          cleanupAudio();
+          setActive(false);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          cleanupAudio();
+          setActive(false);
+          setError(err instanceof Error ? err.message : 'Speech playback failed.');
+        }
+      }
+    })();
+  }
+
+  function updateStreamText(fullText: string) {
+    const session = streamSessionRef.current;
+    if (!session || session.ended) return;
+    const nextSentences = session.splitter.updateFullText(fullText);
+    if (nextSentences.length > 0) {
+      session.queue.push(...nextSentences);
+      session.notify?.();
+    }
+  }
+
+  function finishStream() {
+    const session = streamSessionRef.current;
+    if (!session || session.ended) return;
+    const tail = session.splitter.flush();
+    if (tail.length > 0) {
+      session.queue.push(...tail);
+    }
+    session.ended = true;
+    session.notify?.();
   }
 
   function speak(text: string, override?: SpeechOverride) {
@@ -655,6 +893,9 @@ export function useSpeech() {
     outputProviders,
     canConfigure,
     speak,
+    startStream,
+    updateStreamText,
+    finishStream,
     stop,
   };
 }

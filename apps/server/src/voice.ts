@@ -968,7 +968,7 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
       const authResult = await authenticate(c);
       if ('error' in authResult) return authResult.error;
       const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(60_000)]);
-      let parsed: { text: string; providerId?: string; voice?: string; language?: string };
+      let parsed: { text: string; providerId?: string; voice?: string; language?: string; responseFormat?: 'pcm' | 'wav' };
       try {
         const raw = await read(c.req.raw.body, 32768, signal);
         parsed = z.object({
@@ -976,6 +976,7 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
           providerId: field.optional(),
           voice: field.optional(),
           language: z.string().trim().max(32).optional(),
+          responseFormat: z.enum(['pcm', 'wav']).optional(),
         }).parse(JSON.parse(raw.toString()));
       } catch {
         return c.json({ error: 'Invalid speech request' }, 400);
@@ -1016,6 +1017,7 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
         'Content-Type': 'application/json',
         ...(target.keyEnc ? { Authorization: 'Bearer ' + decryptSecret(target.keyEnc, getOAuthSecretKey()) } : {}),
       };
+      const requestedFormat = parsed.responseFormat ?? 'wav';
       try {
         const response = await fetch(`${base}/v1/audio/speech`, {
           method: 'POST',
@@ -1026,12 +1028,26 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
             model: target.model,
             input: parsed.text,
             voice: parsed.voice ?? target.voice ?? 'default',
-            response_format: 'wav',
+            response_format: requestedFormat,
             ...(parsed.language ? { language: parsed.language } : {}),
           }),
         });
         if (!response.ok) {
           throw new Error(await readAirError(response, signal));
+        }
+        if (requestedFormat === 'pcm' && response.body) {
+          const contentType = response.headers.get('content-type') || 'audio/pcm';
+          const outHeaders: Record<string, string> = {
+            'Content-Type': contentType,
+            'Cache-Control': 'no-store',
+            'X-Sample-Rate': response.headers.get('x-sample-rate') || '24000',
+            'X-Channels': response.headers.get('x-channels') || '1',
+            'X-Bit-Depth': response.headers.get('x-bit-depth') || '16',
+          };
+          return new Response(response.body, {
+            status: 200,
+            headers: outHeaders,
+          });
         }
         const audioBytes = await read(response.body, 16 * 1024 * 1024, signal);
         const contentType = response.headers.get('content-type') || 'audio/wav';
