@@ -227,17 +227,6 @@ export class DockerHarnessManager {
     });
     await this.docker(...runArgs);
     this.touch(connectionId);
-    if (harness === "codex" && !this.options.runner) {
-      const localCodexAuth = join(os.homedir(), ".codex", "auth.json");
-      if (existsSync(localCodexAuth)) {
-        try {
-          await this.docker("exec", name, "mkdir", "-p", "/home/agent/.codex");
-          await this.docker("cp", localCodexAuth, `${name}:/home/agent/.codex/auth.json`);
-        } catch {
-          // Best-effort auto-sync of local Codex auth token
-        }
-      }
-    }
     return name;
   }
   async stopInstance(connectionId: string) {
