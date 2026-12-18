@@ -714,6 +714,60 @@ function mcpHeaders(token: string, sessionId?: string) {
 
 export const ernesteApi = {
   health: () => readSuccess(rpc.api.health.$get()),
+  system: {
+    version: () =>
+      requestJson<{
+        currentVersion: string;
+        gitSha: string;
+        channel: 'stable' | 'dev';
+        latestVersion: string | null;
+        updateAvailable: boolean;
+        releaseNotes: string | null;
+        releaseUrl: string | null;
+        publishedAt: string | null;
+        canSelfUpdate: boolean;
+        checkedAt: string | null;
+      }>('/api/system/version'),
+    checkUpdate: () =>
+      requestJson<{
+        currentVersion: string;
+        gitSha: string;
+        channel: 'stable' | 'dev';
+        latestVersion: string | null;
+        updateAvailable: boolean;
+        releaseNotes: string | null;
+        releaseUrl: string | null;
+        publishedAt: string | null;
+        canSelfUpdate: boolean;
+        checkedAt: string | null;
+      }>('/api/system/check-update', { method: 'POST' }),
+    setUpdateChannel: (channel: 'stable' | 'dev') =>
+      requestJson<{
+        currentVersion: string;
+        gitSha: string;
+        channel: 'stable' | 'dev';
+        latestVersion: string | null;
+        updateAvailable: boolean;
+        releaseNotes: string | null;
+        releaseUrl: string | null;
+        publishedAt: string | null;
+        canSelfUpdate: boolean;
+        checkedAt: string | null;
+      }>('/api/system/update-channel', {
+        method: 'PATCH',
+        body: JSON.stringify({ channel }),
+      }),
+    applyUpdate: (version: string) =>
+      requestJson<{
+        started: boolean;
+        backupPath: string | null;
+        command: string;
+        message: string;
+      }>('/api/system/apply-update', {
+        method: 'POST',
+        body: JSON.stringify({ version }),
+      }),
+  },
   onboarding: {
     status: () => readSuccess(rpc.api.onboarding.status.$get()),
     complete: () => readSuccess(rpc.api.onboarding.complete.$post()),

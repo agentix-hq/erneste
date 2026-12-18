@@ -36,6 +36,7 @@ import { accountChangedEvent } from './Sidebar';
 import { ConnectHarnessModal } from './ConnectHarnessModal';
 import { HarnessProviderLogins } from './HarnessProviderLogins';
 import { OpenWebUiImportModal } from './OpenWebUiImportModal';
+import { UpdateModal, type UpdateVersionState } from './UpdateModal';
 import { RouterModal } from './RouterModal';
 import { PluginInstallDialog } from './PluginInstallDialog';
 import { applyTheme, builtInThemes, parseTheme, saveThemes, selectTheme, selectedTheme, storedThemes } from '../lib/themes';
@@ -126,6 +127,24 @@ export function SettingsModal({
   const [selectedHarness, setSelectedHarness] = useState<string | null>(null);
   const [addingHarness, setAddingHarness] = useState(false);
   const [importingOwui, setImportingOwui] = useState(false);
+  const [versionInfo, setVersionInfo] = useState<UpdateVersionState | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    ernesteApi.system
+      .version()
+      .then((info) => {
+        if (active) setVersionInfo(info);
+      })
+      .catch(() => {
+        // ignore
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [editingSearch, setEditingSearch] = useState<Item | null>(null);
   const [editSearchEndpoint, setEditSearchEndpoint] = useState('');
   const [editSearchToken, setEditSearchToken] = useState('');
@@ -3296,6 +3315,76 @@ export function SettingsModal({
                 <TestPipelinesSettings />
               </TabsContent>
               <TabsContent value="More">
+                <h3>Version &amp; Updates</h3>
+                <div className="mb-4 rounded-lg border border-[var(--border)] bg-[var(--card)] p-3.5 text-xs space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-medium text-[var(--text)]">
+                        Erneste{' '}
+                        <span className="font-mono">
+                          v{versionInfo?.currentVersion ?? '0.1.0'}
+                        </span>
+                        {versionInfo?.gitSha && (
+                          <span className="ml-1.5 font-mono text-[11px] text-[var(--muted-foreground)]">
+                            ({versionInfo.gitSha})
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--muted-foreground)]">
+                        {versionInfo?.updateAvailable && versionInfo.latestVersion
+                          ? `Update available: v${versionInfo.latestVersion}`
+                          : 'Up to date'}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <select
+                        aria-label="Update channel"
+                        value={versionInfo?.channel ?? 'stable'}
+                        onChange={(e) => {
+                          const next = e.target.value === 'dev' ? 'dev' : 'stable';
+                          setCheckingUpdate(true);
+                          void ernesteApi.system
+                            .setUpdateChannel(next)
+                            .then((info) => setVersionInfo(info))
+                            .finally(() => setCheckingUpdate(false));
+                        }}
+                        className="!m-0 h-8 !w-auto rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 text-xs text-[var(--text)]"
+                      >
+                        <option value="stable">Stable</option>
+                        <option value="dev">Dev (prerelease)</option>
+                      </select>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={checkingUpdate}
+                        onClick={() => {
+                          setCheckingUpdate(true);
+                          void ernesteApi.system
+                            .checkUpdate()
+                            .then((info) => setVersionInfo(info))
+                            .finally(() => setCheckingUpdate(false));
+                        }}
+                      >
+                        {checkingUpdate ? 'Checking…' : 'Check for updates'}
+                      </Button>
+                      {versionInfo?.updateAvailable && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => setUpdateModalOpen(true)}
+                        >
+                          View update
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <UpdateModal
+                  open={updateModalOpen}
+                  onOpenChange={setUpdateModalOpen}
+                  info={versionInfo}
+                />
                 <h3>Import from Open WebUI</h3>
                 <p className="text-sm text-[var(--muted-foreground)]">
                   Connect to your Open WebUI API with a token and pick specific agents and MCP servers to import.

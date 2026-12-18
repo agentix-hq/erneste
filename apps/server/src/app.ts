@@ -23,6 +23,7 @@ import {
   type AdvertisedToolDef,
 } from './context-tier';
 import { createRuntime, type ErnesteRuntime } from './runtime';
+import { UpdateService, type UpdateChannel } from './update-service';
 import { createAuth, createAuthHandler } from './auth';
 import { createDb, type ErnesteDb } from './db';
 import * as schema from './db/schema';
@@ -207,6 +208,15 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   runtime.harnessAuth.setAntigravityPollIntervalMinutes(getAntigravityPollMinutes());
 
   const handleAuth = createAuthHandler(db, auth);
+  const updateService = new UpdateService({ dbPath: process.env.ERNESTE_DB_PATH });
+  const savedChannelRow = db
+    .select()
+    .from(schema.appSettings)
+    .where(eq(schema.appSettings.key, 'update_channel'))
+    .get();
+  if (savedChannelRow?.value === 'dev' || savedChannelRow?.value === 'stable') {
+    updateService.setChannel(savedChannelRow.value);
+  }
   const serializeSearchProvider = ({ tokenEnc, ...provider }: typeof schema.webSearchProviders.$inferSelect) => ({ ...provider, hasToken: Boolean(tokenEnc) });
   function listConnections() {
     return db.select().from(schema.harnessConnections).all().map((row) => {
@@ -291,6 +301,34 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   const routes = app
     .use('*', cors())
     .get('/api/health', (c) => c.json({ status: 'ok' as const, service: 'erneste-server' as const }))
+    .get('/api/system/version', async (c) => {
+      const info = await updateService.getVersionInfo(false);
+      return c.json(info);
+    })
+    .post('/api/system/check-update', async (c) => {
+      const info = await updateService.getVersionInfo(true);
+      return c.json(info);
+    })
+    .patch('/api/system/update-channel', async (c) => {
+      const body = await c.req.json();
+      const channel: UpdateChannel = body.channel === 'dev' ? 'dev' : 'stable';
+      updateService.setChannel(channel);
+      db.insert(schema.appSettings)
+        .values({ key: 'update_channel', value: channel, updatedAt: new Date().toISOString() })
+        .onConflictDoUpdate({
+          target: schema.appSettings.key,
+          set: { value: channel, updatedAt: new Date().toISOString() },
+        })
+        .run();
+      const info = await updateService.getVersionInfo(true);
+      return c.json(info);
+    })
+    .post('/api/system/apply-update', async (c) => {
+      const body = await c.req.json().catch(() => ({}));
+      const targetVersion = String(body.version ?? '');
+      const result = await updateService.applyUpdate(targetVersion);
+      return c.json(result);
+    })
     .get('/api/onboarding/status', (c) => {
       const hasOwner = db.select({ id: schema.user.id }).from(schema.user).all().length > 0;
       const doneRow = db
