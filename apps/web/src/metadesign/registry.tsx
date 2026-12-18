@@ -19,6 +19,7 @@ import { HarnessLifecycleHooksProposalPage } from './proposals/harness-lifecycle
 import { NewSessionPreviousSessionsGridProposalPage } from './proposals/new-session-previous-sessions-grid/page';
 import { SidebarGeneratingSpinnerProposalPage } from './proposals/sidebar-generating-spinner/page';
 import { ErnesteMetaToolProviderProposalPage } from './proposals/erneste-meta-tool-provider/page';
+import { VoicePipelinesTtsCleanupProposalPage } from './proposals/voice-pipelines-tts-cleanup/page';
 
 export interface MetadesignComponentEntry {
   slug: string;
@@ -118,6 +119,15 @@ export const componentShowcases: MetadesignComponentEntry[] = [
 ];
 
 export const activeProposals: MetadesignProposalEntry[] = [
+  {
+    slug: 'voice-pipelines-tts-cleanup',
+    title: 'Voice Pipelines & TTS Text Cleanup',
+    description:
+      'Chain an optional Direct API or tool-free ACP text-cleanup pass before handing messages to a TTS output provider for natural spoken numbers, dates, and phrasing.',
+    targetComponent: 'src/components/VoiceSettings.tsx',
+    variantCount: 2,
+    component: VoicePipelinesTtsCleanupProposalPage,
+  },
   {
     slug: 'erneste-meta-tool-provider',
     title: 'Erneste-Meta inside Tool Provider Display',
