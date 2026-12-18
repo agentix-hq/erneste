@@ -1,6 +1,15 @@
 import { useState } from 'react';
 import { Cpu, GitFork, Layers, Shield, Sparkles } from 'lucide-react';
 import { ProposalShell, type ProposalVariant } from '../../components/ProposalShell';
+import {
+  ToolPolicyEditor,
+  type ToolCatalogSourceItem,
+  type ToolPolicyDraft,
+} from '../../../components/ToolPolicyEditor';
+import { ComposerPicker } from '../../../components/ComposerPicker';
+import { RouterModal } from '../../../components/RouterModal';
+import { Button } from '../../../components/ui/button';
+import type { Agent, DirectApiProvider, RouterConfig, Sandbox, Session } from '../../../lib/api';
 
 type ContextTier = 'compact' | 'standard' | 'full';
 type FallbackAction = 'allow' | 'ask' | 'deny';
@@ -11,40 +20,181 @@ const TIER_INFO: Record<ContextTier, { label: string; hint: string }> = {
   full: { label: 'Full', hint: 'Full schemas + examples · 64 KB cap' },
 };
 
+const FIXTURE_CATALOG_SOURCES: ToolCatalogSourceItem[] = [
+  {
+    id: 'github',
+    name: 'GitHub',
+    kind: 'mcp',
+    wildcard: 'github.*',
+    tools: ['github.list_issues', 'github.get_pr', 'github.create_issue', 'github.merge_pr'],
+  },
+  {
+    id: 'workspace',
+    name: 'Workspace Files',
+    kind: 'builtin',
+    wildcard: 'workspace.*',
+    tools: ['workspace.read_file', 'workspace.list_files', 'workspace.write_file'],
+  },
+];
+
+const FIXTURE_POLICIES: ToolPolicyDraft[] = [
+  {
+    id: 'pol-default',
+    name: 'Read-Only Safe',
+    icon: 'ShieldCheck',
+    parentPolicyId: null,
+    fallbackAction: 'allow',
+    isDefault: true,
+    patterns: ['github.list_issues', 'github.get_pr', 'workspace.read_file', 'workspace.list_files'],
+    overrides: {},
+  },
+  {
+    id: 'pol-gh',
+    name: 'GitHub Contributor',
+    icon: 'GitPullRequest',
+    parentPolicyId: 'pol-default',
+    fallbackAction: 'ask',
+    isDefault: false,
+    patterns: ['github.create_issue', 'workspace.write_file'],
+    overrides: { 'github.create_issue': 'ask', 'github.merge_pr': 'deny' },
+  },
+];
+
+const FIXTURE_SANDBOXES: Sandbox[] = [
+  {
+    harness: 'antigravity',
+    kind: 'antigravity',
+    name: 'Antigravity',
+    status: 'running',
+    added: true,
+    models: [
+      { id: 'gemini-3-pro', name: 'Gemini 3 Pro' },
+      { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' },
+    ],
+  },
+  {
+    harness: 'codex',
+    kind: 'codex',
+    name: 'Codex',
+    status: 'stopped',
+    added: true,
+    models: [
+      { id: 'gpt-5.4-mini', name: 'GPT-5.4 Mini' },
+      { id: 'o4-mini', name: 'o4-mini' },
+    ],
+  },
+];
+
+const FIXTURE_AGENTS: Agent[] = [
+  {
+    id: 'agent-dev',
+    name: 'Dev Assistant',
+    description: 'General coding & GitHub workflows',
+    hatColor: '#d9622b',
+    hatGlyph: 'Code',
+    defaultHarness: 'antigravity',
+    defaultModel: 'claude-sonnet-4-6',
+    contextTier: 'standard',
+    instructions: '',
+    pinned: true,
+  } as Agent,
+  {
+    id: 'agent-home',
+    name: 'Smart Home',
+    description: 'Home Assistant & IoT control',
+    hatColor: '#18bcf2',
+    hatGlyph: 'Home',
+    defaultHarness: 'codex',
+    defaultModel: 'gpt-5.4-mini',
+    contextTier: 'compact',
+    instructions: '',
+    pinned: false,
+  } as Agent,
+  {
+    id: 'agent-research',
+    name: 'Researcher',
+    description: 'Deep web & docs research',
+    hatColor: '#7c3aed',
+    hatGlyph: 'Search',
+    defaultHarness: 'antigravity',
+    defaultModel: 'gemini-3-pro',
+    contextTier: 'full',
+    instructions: '',
+    pinned: false,
+  } as Agent,
+];
+
+const FIXTURE_ROUTER: RouterConfig = {
+  id: 'router-default',
+  name: 'Default Smart Router',
+  description: 'Routes incoming prompts to the best specialized agent',
+  instructions: '',
+  engineType: 'harness',
+  harness: 'codex',
+  model: 'gpt-5.4-mini',
+  directProviderId: null,
+  whitelistAgentIds: ['agent-dev', 'agent-home', 'agent-research'],
+  blacklistAgentIds: [],
+  fallbackAgentId: 'agent-dev',
+  enabled: true,
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+} as RouterConfig;
+
+const FIXTURE_DIRECT_PROVIDERS: DirectApiProvider[] = [];
+
 function ToolPolicyEditorBefore() {
-  const [fallback, setFallback] = useState<FallbackAction>('ask');
+  const [policies, setPolicies] = useState<ToolPolicyDraft[]>(FIXTURE_POLICIES);
+
   return (
-    <div className="mx-auto max-w-md rounded-xl border border-border bg-card p-4 text-xs shadow-sm">
-      <div className="mb-3 flex items-center justify-between">
-        <span className="font-semibold text-foreground">GitHub Contributor</span>
-        <span className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-          <GitFork className="h-3 w-3" /> Forked from Default
-        </span>
-      </div>
-      <div className="space-y-3">
-        <div className="space-y-1.5">
-          <label className="text-[11px] font-medium text-muted-foreground">Default Permission</label>
-          <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted/60 p-1">
-            {(['allow', 'ask', 'deny'] as const).map((action) => (
-              <button
-                key={action}
-                type="button"
-                onClick={() => setFallback(action)}
-                className={`rounded-md py-1 text-[11px] font-medium capitalize transition-colors ${
-                  fallback === action
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {action}
-              </button>
-            ))}
-          </div>
-        </div>
-        <p className="text-[11px] text-muted-foreground">
-          Context Tier is not configurable here — it lives in ComposerPicker as a per-session override.
-        </p>
-      </div>
+    <ToolPolicyEditor
+      policies={policies}
+      catalogSources={FIXTURE_CATALOG_SOURCES}
+      onSavePolicy={(saved) => {
+        setPolicies((prev) => {
+          if (saved.id) {
+            return prev.map((p) => (p.id === saved.id ? { ...p, ...saved, id: p.id } : p));
+          }
+          return [...prev, { ...saved, id: `pol-${Date.now()}` }];
+        });
+      }}
+      onSetDefault={(policyId) => {
+        setPolicies((prev) => prev.map((p) => ({ ...p, isDefault: p.id === policyId })));
+      }}
+      onDeletePolicy={(policyId) => {
+        setPolicies((prev) => prev.filter((p) => p.id !== policyId));
+      }}
+    />
+  );
+}
+
+function ComposerPickerBefore() {
+  const [session, setSession] = useState<
+    Pick<
+      Session,
+      'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId' | 'routedToAgentId'
+    >
+  >({
+    harness: 'antigravity',
+    model: 'claude-sonnet-4-6',
+    thinkingLevel: 'medium',
+    contextTier: 'standard',
+    guardianReview: false,
+    routerId: null,
+    routedToAgentId: null,
+  });
+
+  return (
+    <div className="flex flex-col items-center justify-center gap-3 py-6">
+      <ComposerPicker
+        session={session}
+        sandboxes={FIXTURE_SANDBOXES}
+        routers={[FIXTURE_ROUTER]}
+        onChange={(patch) => setSession((prev) => ({ ...prev, ...patch }))}
+      />
+      <p className="text-[11px] text-muted-foreground">
+        Click the production ComposerPicker above to see the per-session Context Tier selector.
+      </p>
     </div>
   );
 }
@@ -228,26 +378,27 @@ const MOCK_MODEL_OPTIONS = [
 ];
 
 function RouterModalBefore() {
+  const [open, setOpen] = useState(false);
+
   return (
-    <div className="mx-auto max-w-lg rounded-xl border border-border bg-card p-4 text-xs shadow-sm">
-      <div className="mb-3 flex items-center justify-between border-b border-border/60 pb-2">
-        <span className="font-semibold text-foreground">Edit Router — Default Smart Router</span>
-      </div>
-      <div className="space-y-3">
-        <div className="rounded-md border border-border/60 bg-muted/30 px-2.5 py-2">
-          <div className="text-[10px] text-muted-foreground">Allowed Agents (Whitelist)</div>
-          <div className="mt-1 flex flex-wrap gap-1">
-            {MOCK_ROUTER_AGENTS.map((a) => (
-              <span key={a.id} className="rounded bg-muted px-2 py-0.5 text-[11px] text-foreground">
-                {a.name}
-              </span>
-            ))}
-          </div>
-        </div>
-        <p className="text-[11px] text-muted-foreground">
-          Each routed agent always uses its own default model and default Tool Policy — no per-agent overrides in the Edit Router modal.
-        </p>
-      </div>
+    <div className="flex flex-col items-center justify-center gap-3 py-6 text-center">
+      <Button type="button" variant="secondary" onClick={() => setOpen(true)}>
+        Open Production Edit Router Modal
+      </Button>
+      <p className="max-w-xs text-[11px] text-muted-foreground">
+        Opens the actual production <code>RouterModal</code> — only Whitelist/Blacklist &amp; Fallback Agent are configurable, with no per-agent Model or Tool Policy overrides.
+      </p>
+      {open && (
+        <RouterModal
+          router={FIXTURE_ROUTER}
+          agents={FIXTURE_AGENTS}
+          sandboxes={FIXTURE_SANDBOXES}
+          directProviders={FIXTURE_DIRECT_PROVIDERS}
+          onClose={() => setOpen(false)}
+          onSaved={() => setOpen(false)}
+          onError={() => {}}
+        />
+      )}
     </div>
   );
 }
@@ -403,7 +554,7 @@ export function ToolPolicyContextTierProposalPage() {
         issues={[
           'Per-session Context Tier override adds clutter and conflicts with Tool Policy / Harness / Model defaults.',
         ]}
-        before={<ComposerPickerComparison showContextTier={true} />}
+        before={<ComposerPickerBefore />}
         variants={composerVariants}
       />
       <ProposalShell
