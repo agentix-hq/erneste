@@ -259,9 +259,7 @@ function RouterModalBefore() {
       </div>
 
       <div className="space-y-1.5">
-        <span className="text-xs text-[var(--muted)]">
-          Excluded Agents (Blacklist — recommended: agents never passed to the router)
-        </span>
+        <span className="text-xs text-[var(--muted)]">Excluded Agents</span>
         <MultiSelect
           groups={agentGroups}
           value={blacklist}
@@ -347,9 +345,7 @@ function RouterModalAfter() {
   return (
     <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--side)] p-4">
       <div className="space-y-1.5">
-        <span className="text-xs text-[var(--muted)]">
-          Allowed Agents (Whitelist — click icons on any row to override Model or Tool Policy)
-        </span>
+        <span className="text-xs text-[var(--muted)]">Allowed Agents</span>
         <Popover open={open} onOpenChange={handleOpenChange}>
           <PopoverTrigger asChild>
             <button
@@ -654,9 +650,7 @@ function RouterModalAfter() {
       </div>
 
       <div className="space-y-1.5">
-        <span className="text-xs text-[var(--muted)]">
-          Excluded Agents (Blacklist — recommended: agents never passed to the router)
-        </span>
+        <span className="text-xs text-[var(--muted)]">Excluded Agents</span>
         <MultiSelect
           groups={blacklistGroups}
           value={blacklist}
