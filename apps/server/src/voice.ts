@@ -54,7 +54,7 @@ const outputProviderSchema = z.discriminatedUnion('provider', [
   }),
   z.object({
     id: field, name: field, active: z.boolean(),
-    provider: z.literal('openai'), model: field, voice: field.optional(), voices: z.array(field).max(64).optional(), baseUrl: httpUrl, apiKey: apiKeyField,
+    provider: z.literal('openai'), model: field, voice: field.optional(), voices: z.array(field).max(512).optional(), baseUrl: httpUrl, apiKey: apiKeyField,
     pluginId: field.optional(),
   }),
   z.object({
@@ -380,18 +380,22 @@ export async function syncAirVoicePlugin(
 
     // Reconcile voice output providers
     const existingOutputs = loadStoredOutputs(db);
-    const prevPluginOutputs = new Map(
-      existingOutputs
-        .filter((p) => p.provider === 'openai' && p.pluginId === plugin.id)
-        .map((p) => [p.id, p]),
-    );
+    const importedOutputIds = discovered.outputModels.map((modelId) => makeAirProviderId('air-tts', modelId));
+    const importedOutputIdSet = new Set(importedOutputIds);
+    const prevPluginOutputs = new Map<string, StoredOutputProvider>();
+    for (const p of existingOutputs) {
+      if ((p.provider === 'openai' && p.pluginId === plugin.id) || importedOutputIdSet.has(p.id)) {
+        const existing = prevPluginOutputs.get(p.id);
+        if (!existing || (p.provider === 'openai' && p.pluginId === plugin.id)) {
+          prevPluginOutputs.set(p.id, p);
+        }
+      }
+    }
     const keptOutputs = existingOutputs.filter(
-      (p) => !(p.provider === 'openai' && p.pluginId === plugin.id),
+      (p) => !(p.provider === 'openai' && p.pluginId === plugin.id) && !importedOutputIdSet.has(p.id),
     );
-    const importedOutputIds: string[] = [];
     const nextPluginOutputs: StoredOutputProvider[] = discovered.outputModels.map((modelId) => {
       const id = makeAirProviderId('air-tts', modelId);
-      importedOutputIds.push(id);
       const prev = prevPluginOutputs.get(id);
       const existingVoice = prev && prev.provider === 'openai' ? prev.voice : undefined;
       const voice = existingVoice ?? discovered.defaultVoice;
