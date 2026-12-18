@@ -120,7 +120,7 @@ export default function MetadesignApp() {
             </div>
           </div>
 
-          <div>
+          <div className="mb-5">
             <div className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
               Proposals ({activeProposals.length})
             </div>
