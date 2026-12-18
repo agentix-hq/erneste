@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { GitFork, Layers, Shield, Sparkles } from 'lucide-react';
+import { Cpu, GitFork, Layers, Shield, Sparkles } from 'lucide-react';
 import { ProposalShell, type ProposalVariant } from '../../components/ProposalShell';
 
 type ContextTier = 'compact' | 'standard' | 'full';
@@ -181,6 +181,169 @@ function ComposerPickerComparison({ showContextTier }: { showContextTier: boolea
   );
 }
 
+interface MockRouterAgent {
+  id: string;
+  name: string;
+  defaultModel: string;
+  policies: Array<{ id: string; name: string; defaultContextTier: ContextTier }>;
+}
+
+const MOCK_ROUTER_AGENTS: MockRouterAgent[] = [
+  {
+    id: 'agent-dev',
+    name: 'Dev Assistant',
+    defaultModel: 'claude-sonnet-4-6',
+    policies: [
+      { id: 'pol-default', name: 'Read-Only Safe ★', defaultContextTier: 'standard' },
+      { id: 'pol-gh', name: 'GitHub Contributor', defaultContextTier: 'full' },
+      { id: 'pol-audit', name: 'Strict Audit', defaultContextTier: 'compact' },
+    ],
+  },
+  {
+    id: 'agent-home',
+    name: 'Smart Home',
+    defaultModel: 'gpt-5.4-mini',
+    policies: [
+      { id: 'pol-ha-ro', name: 'Home Read-Only ★', defaultContextTier: 'compact' },
+      { id: 'pol-ha-ctrl', name: 'Home Control', defaultContextTier: 'standard' },
+    ],
+  },
+  {
+    id: 'agent-research',
+    name: 'Researcher',
+    defaultModel: 'gemini-2.5-pro',
+    policies: [
+      { id: 'pol-res-default', name: 'Web & Docs ★', defaultContextTier: 'full' },
+      { id: 'pol-res-fast', name: 'Quick Lookup', defaultContextTier: 'compact' },
+    ],
+  },
+];
+
+const MOCK_MODEL_OPTIONS = [
+  { value: '', label: 'Agent default' },
+  { value: 'claude-sonnet-4-6', label: 'claude-sonnet-4-6' },
+  { value: 'gpt-5.4-mini', label: 'gpt-5.4-mini (compact pref)' },
+  { value: 'gemini-2.5-pro', label: 'gemini-2.5-pro' },
+  { value: 'qwen3-14b-local', label: 'qwen3-14b-local (compact pref)' },
+];
+
+function RouterModalBefore() {
+  return (
+    <div className="mx-auto max-w-lg rounded-xl border border-border bg-card p-4 text-xs shadow-sm">
+      <div className="mb-3 flex items-center justify-between border-b border-border/60 pb-2">
+        <span className="font-semibold text-foreground">Edit Router — Default Smart Router</span>
+      </div>
+      <div className="space-y-3">
+        <div className="rounded-md border border-border/60 bg-muted/30 px-2.5 py-2">
+          <div className="text-[10px] text-muted-foreground">Allowed Agents (Whitelist)</div>
+          <div className="mt-1 flex flex-wrap gap-1">
+            {MOCK_ROUTER_AGENTS.map((a) => (
+              <span key={a.id} className="rounded bg-muted px-2 py-0.5 text-[11px] text-foreground">
+                {a.name}
+              </span>
+            ))}
+          </div>
+        </div>
+        <p className="text-[11px] text-muted-foreground">
+          Each routed agent always uses its own default model and default Tool Policy — no per-agent overrides in the Edit Router modal.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function RouterModalAfter() {
+  const [overrides, setOverrides] = useState<
+    Record<string, { model: string; toolPolicyId: string }>
+  >({
+    'agent-dev': { model: '', toolPolicyId: 'pol-gh' },
+    'agent-home': { model: 'qwen3-14b-local', toolPolicyId: 'pol-ha-ctrl' },
+    'agent-research': { model: '', toolPolicyId: '' },
+  });
+
+  function updateOverride(agentId: string, patch: Partial<{ model: string; toolPolicyId: string }>) {
+    setOverrides((prev) => ({
+      ...prev,
+      [agentId]: { ...(prev[agentId] ?? { model: '', toolPolicyId: '' }), ...patch },
+    }));
+  }
+
+  return (
+    <div className="mx-auto max-w-xl rounded-xl border border-border bg-card p-4 text-xs shadow-sm">
+      <div className="mb-3 flex items-center justify-between border-b border-border/60 pb-2">
+        <span className="font-semibold text-foreground">Edit Router — Default Smart Router</span>
+        <span className="text-[10px] text-muted-foreground">Per-Agent Overrides</span>
+      </div>
+
+      <div className="space-y-2">
+        {MOCK_ROUTER_AGENTS.map((agent) => {
+          const ov = overrides[agent.id] ?? { model: '', toolPolicyId: '' };
+          const selectedPolicy =
+            agent.policies.find((p) => p.id === ov.toolPolicyId) ?? agent.policies[0];
+          const isModelCompact =
+            ov.model === 'gpt-5.4-mini' || ov.model === 'qwen3-14b-local';
+          const effectiveTier: ContextTier = isModelCompact
+            ? 'compact'
+            : selectedPolicy.defaultContextTier;
+
+          return (
+            <div
+              key={agent.id}
+              className="rounded-lg border border-border/70 bg-muted/20 p-2.5"
+            >
+              <div className="mb-2 flex items-center justify-between">
+                <span className="font-medium text-foreground">{agent.name}</span>
+                <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                  <Layers className="h-3 w-3" />
+                  Effective: <strong className="capitalize text-foreground">{effectiveTier}</strong>
+                  {isModelCompact ? ' (model)' : ' (policy)'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                    <Cpu className="h-3 w-3" /> Model
+                  </span>
+                  <select
+                    value={ov.model}
+                    onChange={(e) => updateOverride(agent.id, { model: e.target.value })}
+                    className="w-full rounded-md border border-border bg-background px-2 py-1 text-[11px] text-foreground"
+                  >
+                    {MOCK_MODEL_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.value === '' ? `Agent default (${agent.defaultModel})` : opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                    <Shield className="h-3 w-3" /> Tool Policy
+                  </span>
+                  <select
+                    value={ov.toolPolicyId}
+                    onChange={(e) => updateOverride(agent.id, { toolPolicyId: e.target.value })}
+                    className="w-full rounded-md border border-border bg-background px-2 py-1 text-[11px] text-foreground"
+                  >
+                    <option value="">Agent default ({agent.policies[0].name})</option>
+                    {agent.policies.map((pol) => (
+                      <option key={pol.id} value={pol.id}>
+                        {pol.name} · {pol.defaultContextTier}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function ToolPolicyContextTierProposalPage() {
   const editorVariants: ProposalVariant[] = [
     {
@@ -218,6 +381,21 @@ export function ToolPolicyContextTierProposalPage() {
     },
   ];
 
+  const routerVariants: ProposalVariant[] = [
+    {
+      id: 'before',
+      label: 'Before',
+      description: 'Edit Router modal only configures Whitelist/Blacklist; routed agents always use their default model and Tool Policy.',
+      render: () => <RouterModalBefore />,
+    },
+    {
+      id: 'after',
+      label: 'After',
+      description: 'Per-agent Model and Tool Policy overrides inside Edit Router modal, with live effective Context Tier preview.',
+      render: () => <RouterModalAfter />,
+    },
+  ];
+
   return (
     <div className="space-y-8">
       <ProposalShell
@@ -231,6 +409,12 @@ export function ToolPolicyContextTierProposalPage() {
         description="Removes the per-session Context Tier control from ComposerPicker."
         targetComponent="src/components/ComposerPicker.tsx"
         variants={composerVariants}
+      />
+      <ProposalShell
+        title="RouterModal — Per-Agent Model & Tool Policy Overrides"
+        description="Lets each router specify per-agent Model and Tool Policy overrides, showing the resulting effective Context Tier."
+        targetComponent="src/components/RouterModal.tsx"
+        variants={routerVariants}
       />
     </div>
   );

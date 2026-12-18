@@ -46,6 +46,15 @@ Move the default **Context Tier** (`compact` | `standard` | `full`) configuratio
   - Remove the Context Tier segmented control and `contextTier` mutation from the popover.
 - **`apps/web/src/metadesign/components/ComposerPickerShowcase.tsx`**: Update showcase to match.
 
+### Slice 3 — Edit Router Modal: Per-Agent Model & Tool Policy Overrides
+- **`packages/shared/src/index.ts`**: Add `agentOverrides: Record<string, { harness?: HarnessType | null; model?: string | null; toolPolicyId?: string | null }>` to `RouterConfigSchema` (default `{}`).
+- **`apps/server/src/db/schema.ts` & `apps/server/src/db/client.ts`**: Add `agent_overrides_json TEXT NOT NULL DEFAULT '{}'` column to `routers` (with `ALTER TABLE` migration guard).
+- **`apps/server/src/app.ts`**:
+  - Persist `agentOverrides` in `POST/PATCH /api/routers` and return it in `GET /api/routers`.
+  - When a router dispatches to an agent, apply the router's per-agent `model` (if set) and `toolPolicyId` (if set), which also feeds into `resolveSessionContextTier()` (`modelPreference > harnessDefault > toolPolicyDefault > 'standard'`).
+- **`apps/web/src/components/RouterModal.tsx`**:
+  - Add a **Per-Agent Overrides** section listing eligible agents (respecting whitelist/blacklist) with a **Model** selector (`Agent default` or specific model) and a **Tool Policy** selector (`Agent default` or any of that agent's named Tool Policies), plus a live effective Context Tier indicator.
+
 ## Testing Decisions
 
 - **Unit tests (`apps/server/test/context-tier.test.ts` & `packages/mcp-gateway/test/tool-policy.test.ts`)**:
@@ -59,4 +68,5 @@ Move the default **Context Tier** (`compact` | `standard` | `full`) configuratio
 - [ ] `ToolPolicyEditor` renders the Default Context Tier selector directly above Default Permission, with `Inherit` support on forked policies.
 - [ ] `resolveEffectiveContextTier` follows `modelPreference > harnessDefault > toolPolicyDefault > 'standard'` with no session override.
 - [ ] `ComposerPicker` no longer shows a Context Tier override control.
+- [ ] `RouterModal` allows setting per-agent Model and Tool Policy overrides, persisted on `routers` and applied during routing.
 - [ ] All unit tests, typecheck, and web build pass.
