@@ -5,21 +5,48 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import {
   isRemoteInputProvider,
+  isRemoteOutputProvider,
   speechSupported,
   toWav,
   type SttCompareResult,
   type SttCompareTarget,
   type VoiceInputProvider,
+  type VoiceOutputProvider,
 } from '../lib/voice';
 
 export type VoicePlaygroundProps = {
   inputProviders: VoiceInputProvider[];
+  outputProviders?: VoiceOutputProvider[];
   voices: SpeechSynthesisVoice[];
   canConfigureStt?: boolean;
   initialResults?: SttCompareResult[];
   initialSelectedIds?: string[];
   initialTab?: 'stt' | 'tts';
+  initialTtsProviderFilter?: string;
 };
+
+type TtsVoiceItem =
+  | {
+      id: string;
+      kind: 'browser';
+      providerFilterId: 'browser';
+      providerName: string;
+      label: string;
+      detail: string;
+      isRemote: boolean;
+      voice: SpeechSynthesisVoice;
+    }
+  | {
+      id: string;
+      kind: 'server';
+      providerFilterId: string;
+      providerName: string;
+      label: string;
+      detail: string;
+      isRemote: boolean;
+      provider: Extract<VoiceOutputProvider, { provider: 'openai' | 'gemini' }>;
+      voiceName: string;
+    };
 
 type AudioClip = {
   blob: Blob;
@@ -35,11 +62,13 @@ function formatBytes(bytes: number): string {
 
 export function VoicePlayground({
   inputProviders,
+  outputProviders = [],
   voices,
   canConfigureStt = true,
   initialResults = [],
   initialSelectedIds,
   initialTab,
+  initialTtsProviderFilter = 'all',
 }: VoicePlaygroundProps) {
   const defaultTab = initialTab ?? (canConfigureStt ? 'stt' : 'tts');
   const [tab, setTab] = useState<'stt' | 'tts'>(defaultTab);
@@ -78,15 +107,35 @@ export function VoicePlayground({
   const [sampleText, setSampleText] = useState(
     'The quick brown fox jumps over the lazy dog.',
   );
-  const [selectedVoiceUris, setSelectedVoiceUris] = useState<string[]>([]);
-  const [playingVoiceUri, setPlayingVoiceUri] = useState<string | null>(null);
+  const [ttsProviderFilter, setTtsProviderFilter] = useState<string>(initialTtsProviderFilter);
+  const [selectedVoiceIds, setSelectedVoiceIds] = useState<string[]>([]);
+  const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
   const [ttsError, setTtsError] = useState('');
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUrlRef = useRef<string | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+
+  function cleanupTtsAudio() {
+    ttsAbortRef.current?.abort();
+    ttsAbortRef.current = null;
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.onended = null;
+      audioRef.current.onerror = null;
+      audioRef.current = null;
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
+  }
 
   useEffect(() => {
     const onSpeechStart = () => {
       utteranceRef.current = null;
-      setPlayingVoiceUri(null);
+      cleanupTtsAudio();
+      setPlayingVoiceId(null);
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('erneste:speech-start', onSpeechStart);
@@ -106,6 +155,7 @@ export function VoicePlayground({
       if (utteranceRef.current && typeof speechSynthesis !== 'undefined') {
         speechSynthesis.cancel();
       }
+      cleanupTtsAudio();
     };
   }, []);
 
@@ -119,19 +169,92 @@ export function VoicePlayground({
     [selectedProviders],
   );
 
-  const selectedVoices = useMemo(
-    () => voices.filter((v) => selectedVoiceUris.includes(v.voiceURI)),
-    [voices, selectedVoiceUris],
+  const serverTtsProviders = useMemo(
+    () =>
+      outputProviders.filter(
+        (p): p is Extract<VoiceOutputProvider, { provider: 'openai' | 'gemini' }> =>
+          p.provider === 'openai' || p.provider === 'gemini',
+      ),
+    [outputProviders],
   );
 
-  const remoteVoices = useMemo(
-    () => voices.filter((v) => v.localService === false),
-    [voices],
+  const ttsItems = useMemo<TtsVoiceItem[]>(() => {
+    const items: TtsVoiceItem[] = [];
+    for (const provider of serverTtsProviders) {
+      const configuredVoices =
+        provider.provider === 'openai' && provider.voices && provider.voices.length > 0
+          ? Array.from(new Set(provider.voices.map((v) => v.trim()).filter(Boolean)))
+          : [provider.voice?.trim() || provider.model || 'default'];
+      const isRemote = isRemoteOutputProvider(provider);
+      for (const voiceName of configuredVoices) {
+        items.push({
+          id: `${provider.provider}:${provider.id}:${voiceName}`,
+          kind: 'server',
+          providerFilterId: provider.id,
+          providerName: provider.name,
+          label: voiceName,
+          detail: `${provider.name} · ${provider.model}`,
+          isRemote,
+          provider,
+          voiceName,
+        });
+      }
+    }
+    for (const voice of voices) {
+      items.push({
+        id: `browser:${voice.voiceURI}`,
+        kind: 'browser',
+        providerFilterId: 'browser',
+        providerName: 'Browser',
+        label: voice.name,
+        detail: voice.lang,
+        isRemote: voice.localService === false,
+        voice,
+      });
+    }
+    return items;
+  }, [serverTtsProviders, voices]);
+
+  const ttsProviderFilters = useMemo(() => {
+    const filters: Array<{ id: string; label: string; count: number }> = [];
+    if (ttsItems.length > 0) {
+      filters.push({ id: 'all', label: 'All', count: ttsItems.length });
+    }
+    for (const provider of serverTtsProviders) {
+      const count = ttsItems.filter((item) => item.providerFilterId === provider.id).length;
+      filters.push({ id: provider.id, label: provider.name, count });
+    }
+    if (voices.length > 0 || outputProviders.some((p) => p.provider === 'browser')) {
+      filters.push({ id: 'browser', label: 'Browser', count: voices.length });
+    }
+    return filters;
+  }, [ttsItems, serverTtsProviders, voices.length, outputProviders]);
+
+  const activeTtsFilter = ttsProviderFilters.some((f) => f.id === ttsProviderFilter)
+    ? ttsProviderFilter
+    : 'all';
+
+  const filteredTtsItems = useMemo(
+    () =>
+      activeTtsFilter === 'all'
+        ? ttsItems
+        : ttsItems.filter((item) => item.providerFilterId === activeTtsFilter),
+    [ttsItems, activeTtsFilter],
   );
 
-  const remoteSelectedVoices = useMemo(
-    () => selectedVoices.filter((v) => v.localService === false),
-    [selectedVoices],
+  const selectedTtsItems = useMemo(
+    () => ttsItems.filter((item) => selectedVoiceIds.includes(item.id)),
+    [ttsItems, selectedVoiceIds],
+  );
+
+  const remoteTtsItems = useMemo(
+    () => filteredTtsItems.filter((item) => item.isRemote),
+    [filteredTtsItems],
+  );
+
+  const remoteSelectedTtsItems = useMemo(
+    () => selectedTtsItems.filter((item) => item.isRemote),
+    [selectedTtsItems],
   );
 
   function toggleProvider(id: string) {
@@ -140,9 +263,9 @@ export function VoicePlayground({
     );
   }
 
-  function toggleVoice(uri: string) {
-    setSelectedVoiceUris((prev) =>
-      prev.includes(uri) ? prev.filter((item) => item !== uri) : [...prev, uri],
+  function toggleVoice(id: string) {
+    setSelectedVoiceIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
   }
 
@@ -258,43 +381,101 @@ export function VoicePlayground({
       speechSynthesis.cancel();
     }
     utteranceRef.current = null;
-    setPlayingVoiceUri(null);
+    cleanupTtsAudio();
+    setPlayingVoiceId(null);
   }
 
-  function playVoice(voice: SpeechSynthesisVoice) {
-    if (!speechSupported) {
-      setTtsError('Speech playback is unavailable in this browser.');
-      return;
-    }
+  async function playTtsItem(item: TtsVoiceItem) {
     const text = sampleText.trim();
     if (!text) {
       setTtsError('Enter sample text to preview.');
       return;
     }
     setTtsError('');
-    speechSynthesis.cancel();
+    if (typeof speechSynthesis !== 'undefined') {
+      speechSynthesis.cancel();
+    }
+    cleanupTtsAudio();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('erneste:speech-start'));
     }
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.voice = voice;
-    utterance.lang = voice.lang;
-    utterance.onend = () => {
-      if (utteranceRef.current === utterance) {
-        utteranceRef.current = null;
-        setPlayingVoiceUri(null);
+
+    if (item.kind === 'browser') {
+      if (!speechSupported) {
+        setTtsError('Speech playback is unavailable in this browser.');
+        return;
       }
-    };
-    utterance.onerror = () => {
-      if (utteranceRef.current === utterance) {
-        utteranceRef.current = null;
-        setPlayingVoiceUri(null);
-        setTtsError(`Playback failed for ${voice.name}.`);
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.voice = item.voice;
+      utterance.lang = item.voice.lang;
+      utterance.onend = () => {
+        if (utteranceRef.current === utterance) {
+          utteranceRef.current = null;
+          setPlayingVoiceId(null);
+        }
+      };
+      utterance.onerror = () => {
+        if (utteranceRef.current === utterance) {
+          utteranceRef.current = null;
+          setPlayingVoiceId(null);
+          setTtsError(`Playback failed for ${item.label}.`);
+        }
+      };
+      utteranceRef.current = utterance;
+      setPlayingVoiceId(item.id);
+      speechSynthesis.speak(utterance);
+      return;
+    }
+
+    const controller = new AbortController();
+    ttsAbortRef.current = controller;
+    setPlayingVoiceId(item.id);
+    try {
+      const response = await fetch('/api/voice/speak', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'X-Erneste-Voice': '1',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          text,
+          providerId: item.provider.id,
+          voice: item.voiceName,
+        }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const err = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || 'Speech synthesis failed.');
       }
-    };
-    utteranceRef.current = utterance;
-    setPlayingVoiceUri(voice.voiceURI);
-    speechSynthesis.speak(utterance);
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      const url = URL.createObjectURL(blob);
+      audioUrlRef.current = url;
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      audio.onended = () => {
+        if (audioRef.current === audio) {
+          cleanupTtsAudio();
+          setPlayingVoiceId(null);
+        }
+      };
+      audio.onerror = () => {
+        if (audioRef.current === audio) {
+          cleanupTtsAudio();
+          setPlayingVoiceId(null);
+          setTtsError(`Playback failed for ${item.label}.`);
+        }
+      };
+      await audio.play();
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        cleanupTtsAudio();
+        setPlayingVoiceId(null);
+        setTtsError(err instanceof Error ? err.message : `Playback failed for ${item.label}.`);
+      }
+    }
   }
 
   return (
@@ -526,14 +707,42 @@ export function VoicePlayground({
             />
           </label>
 
-          {(remoteSelectedVoices.length > 0 || remoteVoices.length > 0) && (
+          {ttsProviderFilters.length > 0 && (
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="group"
+              aria-label="Filter by output provider"
+            >
+              {ttsProviderFilters.map((filter) => {
+                const active = activeTtsFilter === filter.id;
+                return (
+                  <button
+                    key={filter.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setTtsProviderFilter(filter.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                      active
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 font-medium text-[var(--accent)]'
+                        : 'border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:border-[var(--muted-foreground)]/50 hover:text-[var(--text)]'
+                    }`}
+                  >
+                    <span>{filter.label}</span>
+                    <span className="text-[10px] opacity-75">{filter.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {(remoteSelectedTtsItems.length > 0 || remoteTtsItems.length > 0) && (
             <div
               role="alert"
               className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
             >
               <strong>Remote Provider Notice:</strong>{' '}
-              {remoteSelectedVoices.length > 0
-                ? `Sample text will be sent to a remote speech service for ${remoteSelectedVoices.map((v) => v.name).join(', ')}.`
+              {remoteSelectedTtsItems.length > 0
+                ? `Sample text will be sent to a remote speech service for ${remoteSelectedTtsItems.map((v) => v.label).join(', ')}.`
                 : 'Playing voices marked Remote will send sample text to a remote speech service.'}
             </div>
           )}
@@ -544,42 +753,41 @@ export function VoicePlayground({
             </p>
           )}
 
-          {voices.length === 0 ? (
+          {filteredTtsItems.length === 0 ? (
             <p className="text-sm text-[var(--muted-foreground)]">
-              No browser speech synthesis voices available.
+              No speech synthesis voices available for this provider.
             </p>
           ) : (
             <div className="grid gap-2 sm:grid-cols-2">
-              {voices.map((voice) => {
-                const isPlaying = playingVoiceUri === voice.voiceURI;
-                const isRemote = voice.localService === false;
-                const checked = selectedVoiceUris.includes(voice.voiceURI);
+              {filteredTtsItems.map((item) => {
+                const isPlaying = playingVoiceId === item.id;
+                const checked = selectedVoiceIds.includes(item.id);
                 return (
                   <div
-                    key={voice.voiceURI}
+                    key={item.id}
                     className="flex items-center justify-between gap-2 rounded-md border border-[var(--border)] p-2.5"
                   >
                     <label className="flex min-w-0 items-center gap-2 text-sm">
                       <input
                         type="checkbox"
                         checked={checked}
-                        onChange={() => toggleVoice(voice.voiceURI)}
+                        onChange={() => toggleVoice(item.id)}
                       />
                       <span className="min-w-0">
                         <span className="flex items-center gap-1.5">
-                          <span className="truncate">{voice.name}</span>
+                          <span className="truncate">{item.label}</span>
                           <Badge
                             className={
-                              isRemote
+                              item.isRemote
                                 ? 'shrink-0 border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] text-amber-400'
                                 : 'shrink-0 border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[10px] text-emerald-400'
                             }
                           >
-                            {isRemote ? 'Remote' : 'Local'}
+                            {item.isRemote ? 'Remote' : 'Local'}
                           </Badge>
                         </span>
                         <small className="block truncate text-xs text-[var(--muted-foreground)]">
-                          {voice.lang}
+                          {item.detail}
                         </small>
                       </span>
                     </label>
@@ -587,8 +795,8 @@ export function VoicePlayground({
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => (isPlaying ? stopTts() : playVoice(voice))}
-                      aria-label={isPlaying ? `Stop ${voice.name}` : `Play ${voice.name}`}
+                      onClick={() => (isPlaying ? stopTts() : void playTtsItem(item))}
+                      aria-label={isPlaying ? `Stop ${item.label}` : `Play ${item.label}`}
                     >
                       {isPlaying ? <Square size={14} /> : <Play size={14} />}
                       {isPlaying ? 'Stop' : 'Play'}

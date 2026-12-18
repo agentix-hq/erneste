@@ -3,8 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import {
   isRemoteHost,
   isRemoteInputProvider,
+  isRemoteOutputProvider,
   type SttCompareResult,
   type VoiceInputProvider,
+  type VoiceOutputProvider,
 } from '../lib/voice';
 import { VoicePlayground } from './VoicePlayground';
 
@@ -172,5 +174,70 @@ describe('VoicePlayground rendering', () => {
     expect(html).toContain('Google UK English Female');
     expect(html).toContain('Play Samantha');
     expect(html).toContain('Play Google UK English Female');
+  });
+
+  test('renders output provider filter badges and filters TTS voices by provider', () => {
+    const outputProviders: VoiceOutputProvider[] = [
+      {
+        id: 'tts-air-voice',
+        name: 'AIR Voice Kokoro',
+        active: true,
+        provider: 'openai',
+        baseUrl: 'http://air-voice:8080/v1',
+        model: 'kokoro',
+        voices: ['af_heart', 'am_adam'],
+      },
+      {
+        id: 'tts-browser',
+        name: 'Browser TTS',
+        active: false,
+        provider: 'browser',
+      },
+    ];
+
+    expect(isRemoteOutputProvider(outputProviders[0]!)).toBe(false);
+    expect(isRemoteOutputProvider(outputProviders[1]!)).toBe(false);
+    expect(
+      isRemoteOutputProvider({
+        id: 'tts-openai-cloud',
+        name: 'OpenAI TTS',
+        active: false,
+        provider: 'openai',
+        model: 'tts-1',
+        voice: 'alloy',
+      }),
+    ).toBe(true);
+
+    const allHtml = renderToStaticMarkup(
+      <VoicePlayground
+        inputProviders={[localWyoming]}
+        outputProviders={outputProviders}
+        voices={mockVoices}
+        initialTab="tts"
+      />,
+    );
+
+    expect(allHtml).toContain('Filter by output provider');
+    expect(allHtml).toContain('All');
+    expect(allHtml).toContain('AIR Voice Kokoro');
+    expect(allHtml).toContain('Browser');
+    expect(allHtml).toContain('af_heart');
+    expect(allHtml).toContain('am_adam');
+    expect(allHtml).toContain('Samantha');
+
+    const filteredHtml = renderToStaticMarkup(
+      <VoicePlayground
+        inputProviders={[localWyoming]}
+        outputProviders={outputProviders}
+        voices={mockVoices}
+        initialTab="tts"
+        initialTtsProviderFilter="tts-air-voice"
+      />,
+    );
+
+    expect(filteredHtml).toContain('af_heart');
+    expect(filteredHtml).toContain('am_adam');
+    expect(filteredHtml).not.toContain('Samantha');
+    expect(filteredHtml).not.toContain('Google UK English Female');
   });
 });
