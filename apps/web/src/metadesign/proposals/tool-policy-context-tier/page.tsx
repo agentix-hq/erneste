@@ -295,6 +295,7 @@ function RouterModalBefore() {
 function RouterModalAfter() {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [subSearch, setSubSearch] = useState('');
   const [scopedPicker, setScopedPicker] = useState<null | {
     agentId: string;
     kind: 'model' | 'policy';
@@ -318,10 +319,8 @@ function RouterModalAfter() {
   ];
 
   const q = search.trim().toLowerCase();
+  const sq = subSearch.trim().toLowerCase();
   const filteredAgents = MOCK_ROUTER_AGENTS.filter((a) => a.name.toLowerCase().includes(q));
-  const scopedAgent = scopedPicker
-    ? MOCK_ROUTER_AGENTS.find((a) => a.id === scopedPicker.agentId) ?? null
-    : null;
 
   function toggleAgent(id: string) {
     setWhitelist((prev) =>
@@ -341,6 +340,7 @@ function RouterModalAfter() {
     if (!next) {
       setScopedPicker(null);
       setSearch('');
+      setSubSearch('');
     }
   }
 
@@ -398,163 +398,141 @@ function RouterModalAfter() {
           </PopoverTrigger>
           <PopoverContent
             align="start"
-            className="w-[340px] max-w-[90vw] border border-[var(--border)] bg-[var(--side)] p-0 shadow-lg"
+            className="w-[320px] max-w-[90vw] border border-[var(--border)] bg-[var(--side)] p-0 shadow-lg"
           >
-            {scopedPicker && scopedAgent ? (
-              <>
-                <div className="flex items-center gap-2 border-b border-[var(--border)] px-2.5 py-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setScopedPicker(null);
-                      setSearch('');
-                    }}
-                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-[var(--card)] text-[var(--muted)] hover:text-[var(--text)]"
-                    aria-label="Back to agents"
-                  >
-                    <ArrowLeft className="h-3.5 w-3.5" />
-                  </button>
-                  <input
-                    autoFocus
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder={
-                      scopedPicker.kind === 'model'
-                        ? `Search models for ${scopedAgent.name}...`
-                        : `Search tool policies for ${scopedAgent.name}...`
-                    }
-                    className="w-full bg-transparent text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
-                  />
-                </div>
-                <div className="p-2">
-                  <div className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                    {scopedAgent.name} · {scopedPicker.kind === 'model' ? 'Model Override' : 'Tool Policy Override'}
-                  </div>
-                  <div className="space-y-0.5">
-                    {scopedPicker.kind === 'model'
-                      ? MOCK_MODEL_OPTIONS.filter((opt) =>
-                          (opt.value === '' ? `Agent default (${scopedAgent.defaultModel})` : opt.label)
-                            .toLowerCase()
-                            .includes(q),
-                        ).map((opt) => {
-                          const selected = (overrides[scopedAgent.id]?.model ?? '') === opt.value;
-                          return (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              onClick={() => {
-                                updateOverride(scopedAgent.id, { model: opt.value });
-                                setScopedPicker(null);
-                                setSearch('');
-                              }}
-                              className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
-                                selected
-                                  ? 'bg-[var(--card)] font-medium text-[var(--text)]'
-                                  : 'text-[var(--muted)] hover:bg-[var(--card)]/60 hover:text-[var(--text)]'
-                              }`}
-                            >
-                              <span className="truncate">
-                                {opt.value === ''
-                                  ? `Agent default (${scopedAgent.defaultModel})`
-                                  : opt.label}
-                              </span>
-                              {selected && <Check className="h-3.5 w-3.5 shrink-0 text-[#d9622b]" />}
-                            </button>
-                          );
-                        })
-                      : [
-                          { id: '', name: `Agent default (${scopedAgent.policies[0].name})`, tier: scopedAgent.policies[0].defaultContextTier },
-                          ...scopedAgent.policies.map((p) => ({ id: p.id, name: p.name, tier: p.defaultContextTier })),
-                        ]
-                          .filter((item) => item.name.toLowerCase().includes(q))
-                          .map((item) => {
-                            const selected = (overrides[scopedAgent.id]?.toolPolicyId ?? '') === item.id;
-                            return (
-                              <button
-                                key={item.id}
-                                type="button"
-                                onClick={() => {
-                                  updateOverride(scopedAgent.id, { toolPolicyId: item.id });
-                                  setScopedPicker(null);
-                                  setSearch('');
-                                }}
-                                className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
-                                  selected
-                                    ? 'bg-[var(--card)] font-medium text-[var(--text)]'
-                                    : 'text-[var(--muted)] hover:bg-[var(--card)]/60 hover:text-[var(--text)]'
-                                }`}
-                              >
-                                <span className="truncate">{item.name}</span>
-                                <span className="flex shrink-0 items-center gap-1.5">
-                                  <span className="rounded bg-[var(--bg)] px-1.5 py-0.5 text-[10px] capitalize text-[var(--muted)]">
-                                    {item.tier}
-                                  </span>
-                                  {selected && <Check className="h-3.5 w-3.5 text-[#d9622b]" />}
-                                </span>
-                              </button>
-                            );
-                          })}
-                  </div>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="border-b border-[var(--border)] px-3 py-2">
-                  <input
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search agents..."
-                    className="w-full bg-transparent text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
-                  />
-                </div>
-                <div className="p-2">
-                  <div className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                    Agents
-                  </div>
-                  <div className="space-y-0.5">
-                    {filteredAgents.map((agent) => {
-                      const checked = whitelist.includes(agent.id);
-                      const ov = overrides[agent.id] ?? { model: '', toolPolicyId: '' };
-                      const activePolicy = agent.policies.find((p) => p.id === ov.toolPolicyId);
-                      return (
-                        <div
-                          key={agent.id}
-                          onClick={() => toggleAgent(agent.id)}
-                          className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-[var(--card)]"
-                        >
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span
-                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                                checked
-                                  ? 'border-[#d9622b] bg-[#d9622b] text-white'
-                                  : 'border-[var(--border)] bg-transparent'
-                              }`}
-                            >
-                              {checked && <Check className="h-3 w-3" />}
-                            </span>
-                            <span className="truncate font-medium text-[var(--text)]">{agent.name}</span>
-                          </div>
+            <div className="border-b border-[var(--border)] px-3 py-2">
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search agents..."
+                className="w-full bg-transparent text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
+              />
+            </div>
+            <div className="p-2">
+              <div className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                Agents
+              </div>
+              <div className="space-y-0.5">
+                {filteredAgents.map((agent) => {
+                  const checked = whitelist.includes(agent.id);
+                  const ov = overrides[agent.id] ?? { model: '', toolPolicyId: '' };
+                  const activePolicy = agent.policies.find((p) => p.id === ov.toolPolicyId);
+                  const isModelOpen =
+                    scopedPicker?.agentId === agent.id && scopedPicker.kind === 'model';
+                  const isPolicyOpen =
+                    scopedPicker?.agentId === agent.id && scopedPicker.kind === 'policy';
 
-                          <div
-                            className="flex shrink-0 items-center gap-1"
-                            onClick={(e) => e.stopPropagation()}
-                          >
+                  return (
+                    <div
+                      key={agent.id}
+                      onClick={() => toggleAgent(agent.id)}
+                      className={`flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors ${
+                        isModelOpen || isPolicyOpen
+                          ? 'bg-[var(--card)]'
+                          : 'hover:bg-[var(--card)]'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                            checked
+                              ? 'border-[#d9622b] bg-[#d9622b] text-white'
+                              : 'border-[var(--border)] bg-transparent'
+                          }`}
+                        >
+                          {checked && <Check className="h-3 w-3" />}
+                        </span>
+                        <span className="truncate font-medium text-[var(--text)]">{agent.name}</span>
+                      </div>
+
+                      <div
+                        className="flex shrink-0 items-center gap-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <Popover
+                          open={isModelOpen}
+                          onOpenChange={(next) => {
+                            setSubSearch('');
+                            setScopedPicker(next ? { agentId: agent.id, kind: 'model' } : null);
+                          }}
+                        >
+                          <PopoverTrigger asChild>
                             <button
                               type="button"
-                              title={ov.model ? `Model override: ${ov.model}` : `Model: Agent default (${agent.defaultModel})`}
-                              aria-label={`Override model for ${agent.name}`}
-                              onClick={() => {
-                                setScopedPicker({ agentId: agent.id, kind: 'model' });
-                                setSearch('');
-                              }}
-                              className={`inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
+                              title={
                                 ov.model
+                                  ? `Model override: ${ov.model}`
+                                  : `Model: Agent default (${agent.defaultModel})`
+                              }
+                              aria-label={`Override model for ${agent.name}`}
+                              className={`inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
+                                ov.model || isModelOpen
                                   ? 'bg-[#d9622b]/15 text-[#d9622b]'
                                   : 'text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--text)]'
                               }`}
                             >
                               <Cpu className="h-3.5 w-3.5" />
                             </button>
+                          </PopoverTrigger>
+                          <PopoverContent
+                            side="right"
+                            align="start"
+                            sideOffset={14}
+                            alignOffset={-6}
+                            className="w-[260px] border border-[var(--border)] bg-[var(--side)] p-0 shadow-xl"
+                          >
+                            <div className="border-b border-[var(--border)] px-3 py-2">
+                              <input
+                                autoFocus
+                                value={subSearch}
+                                onChange={(e) => setSubSearch(e.target.value)}
+                                placeholder={`Model for ${agent.name}...`}
+                                className="w-full bg-transparent text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
+                              />
+                            </div>
+                            <div className="p-1.5 space-y-0.5">
+                              {MOCK_MODEL_OPTIONS.filter((opt) =>
+                                (opt.value === '' ? `Agent default (${agent.defaultModel})` : opt.label)
+                                  .toLowerCase()
+                                  .includes(sq),
+                              ).map((opt) => {
+                                const selected = (overrides[agent.id]?.model ?? '') === opt.value;
+                                return (
+                                  <button
+                                    key={opt.value}
+                                    type="button"
+                                    onClick={() => {
+                                      updateOverride(agent.id, { model: opt.value });
+                                      setScopedPicker(null);
+                                      setSubSearch('');
+                                    }}
+                                    className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
+                                      selected
+                                        ? 'bg-[var(--card)] font-medium text-[var(--text)]'
+                                        : 'text-[var(--muted)] hover:bg-[var(--card)]/60 hover:text-[var(--text)]'
+                                    }`}
+                                  >
+                                    <span className="truncate">
+                                      {opt.value === ''
+                                        ? `Agent default (${agent.defaultModel})`
+                                        : opt.label}
+                                    </span>
+                                    {selected && <Check className="h-3.5 w-3.5 shrink-0 text-[#d9622b]" />}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </PopoverContent>
+                        </Popover>
+
+                        <Popover
+                          open={isPolicyOpen}
+                          onOpenChange={(next) => {
+                            setSubSearch('');
+                            setScopedPicker(next ? { agentId: agent.id, kind: 'policy' } : null);
+                          }}
+                        >
+                          <PopoverTrigger asChild>
                             <button
                               type="button"
                               title={
@@ -563,42 +541,98 @@ function RouterModalAfter() {
                                   : `Tool Policy: Agent default (${agent.policies[0].name})`
                               }
                               aria-label={`Override tool policy for ${agent.name}`}
-                              onClick={() => {
-                                setScopedPicker({ agentId: agent.id, kind: 'policy' });
-                                setSearch('');
-                              }}
                               className={`inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
-                                ov.toolPolicyId
+                                ov.toolPolicyId || isPolicyOpen
                                   ? 'bg-[#d9622b]/15 text-[#d9622b]'
                                   : 'text-[var(--muted)] hover:bg-[var(--bg)] hover:text-[var(--text)]'
                               }`}
                             >
                               <Shield className="h-3.5 w-3.5" />
                             </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-                <div className="flex items-center justify-between border-t border-[var(--border)] px-3 py-1.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setWhitelist([])}
-                    className="text-[var(--muted)] hover:text-[var(--text)]"
-                  >
-                    Clear
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenChange(false)}
-                    className="font-medium text-[var(--text)]"
-                  >
-                    Close
-                  </button>
-                </div>
-              </>
-            )}
+                          </PopoverTrigger>
+                          <PopoverContent
+                            side="right"
+                            align="start"
+                            sideOffset={14}
+                            alignOffset={-6}
+                            className="w-[260px] border border-[var(--border)] bg-[var(--side)] p-0 shadow-xl"
+                          >
+                            <div className="border-b border-[var(--border)] px-3 py-2">
+                              <input
+                                autoFocus
+                                value={subSearch}
+                                onChange={(e) => setSubSearch(e.target.value)}
+                                placeholder={`Tool policy for ${agent.name}...`}
+                                className="w-full bg-transparent text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
+                              />
+                            </div>
+                            <div className="p-1.5 space-y-0.5">
+                              {[
+                                {
+                                  id: '',
+                                  name: `Agent default (${agent.policies[0].name})`,
+                                  tier: agent.policies[0].defaultContextTier,
+                                },
+                                ...agent.policies.map((p) => ({
+                                  id: p.id,
+                                  name: p.name,
+                                  tier: p.defaultContextTier,
+                                })),
+                              ]
+                                .filter((item) => item.name.toLowerCase().includes(sq))
+                                .map((item) => {
+                                  const selected =
+                                    (overrides[agent.id]?.toolPolicyId ?? '') === item.id;
+                                  return (
+                                    <button
+                                      key={item.id}
+                                      type="button"
+                                      onClick={() => {
+                                        updateOverride(agent.id, { toolPolicyId: item.id });
+                                        setScopedPicker(null);
+                                        setSubSearch('');
+                                      }}
+                                      className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition-colors ${
+                                        selected
+                                          ? 'bg-[var(--card)] font-medium text-[var(--text)]'
+                                          : 'text-[var(--muted)] hover:bg-[var(--card)]/60 hover:text-[var(--text)]'
+                                      }`}
+                                    >
+                                      <span className="truncate">{item.name}</span>
+                                      <span className="flex shrink-0 items-center gap-1.5">
+                                        <span className="rounded bg-[var(--bg)] px-1.5 py-0.5 text-[10px] capitalize text-[var(--muted)]">
+                                          {item.tier}
+                                        </span>
+                                        {selected && <Check className="h-3.5 w-3.5 text-[#d9622b]" />}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                            </div>
+                          </PopoverContent>
+                        </Popover>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="flex items-center justify-between border-t border-[var(--border)] px-3 py-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setWhitelist([])}
+                className="text-[var(--muted)] hover:text-[var(--text)]"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenChange(false)}
+                className="font-medium text-[var(--text)]"
+              >
+                Close
+              </button>
+            </div>
           </PopoverContent>
         </Popover>
       </div>
