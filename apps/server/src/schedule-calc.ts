@@ -1,6 +1,6 @@
 import type { ScheduleKind } from '@erneste/shared';
 
-const MAX_CRON_SEARCH_MINUTES = 366 * 24 * 60;
+const MAX_CRON_SEARCH_DAYS = 366 * 8;
 const MAX_MISSED_OCCURRENCES = 10_000;
 
 const WEEKDAY_MAP: Record<string, number> = {
@@ -259,14 +259,46 @@ export function computeNextRunAt(
     throw new Error(parsed.error);
   }
 
-  // Start at the next whole minute strictly after afterDate
-  const startMs = Math.floor(afterDate.getTime() / 60_000) * 60_000 + 60_000;
-  for (let i = 0; i < MAX_CRON_SEARCH_MINUTES; i++) {
-    const candidate = new Date(startMs + i * 60_000);
+  // Start at the next whole minute strictly after afterDate.
+  // Skip ahead by larger increments when month/day/hour don't match so multi-year
+  // schedules (e.g., Feb 29 leap-day crons) resolve in milliseconds.
+  // Subtract 60m from day jumps so a 23-hour DST spring-forward day never overshoots 00:00.
+  const skipDay = (parts: { hour: number; minute: number }) => {
+    const minsLeftInDay = (23 - parts.hour) * 60 + (60 - parts.minute);
+    return Math.max(60, minsLeftInDay - 60) * 60_000;
+  };
+  let cursorMs = Math.floor(afterDate.getTime() / 60_000) * 60_000 + 60_000;
+  const endMs = cursorMs + MAX_CRON_SEARCH_DAYS * 24 * 60 * 60_000;
+  while (cursorMs < endMs) {
+    const candidate = new Date(cursorMs);
     const parts = getZonedParts(candidate, timezone);
-    if (matchesCron(parsed, parts)) {
+    if (!parsed.months.has(parts.month)) {
+      cursorMs += skipDay(parts);
+      continue;
+    }
+    const domMatch = parsed.doms.has(parts.day);
+    const dowMatch = parsed.dows.has(parts.dow);
+    const dayMatches =
+      parsed.domWildcard && parsed.dowWildcard
+        ? true
+        : parsed.domWildcard
+          ? dowMatch
+          : parsed.dowWildcard
+            ? domMatch
+            : domMatch || dowMatch;
+    if (!dayMatches) {
+      cursorMs += skipDay(parts);
+      continue;
+    }
+    if (!parsed.hours.has(parts.hour)) {
+      const minsLeftInHour = 60 - parts.minute;
+      cursorMs += Math.max(1, minsLeftInHour) * 60_000;
+      continue;
+    }
+    if (parsed.minutes.has(parts.minute)) {
       return candidate;
     }
+    cursorMs += 60_000;
   }
 
   return null;

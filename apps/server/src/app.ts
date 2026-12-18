@@ -1424,14 +1424,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         data = Buffer.from(String(body.contentBase64 ?? ''), 'base64');
       }
       const safeName = `${Date.now()}-${path.basename(fileName).replace(/[^a-zA-Z0-9._-]+/g, '_')}`;
-      const uploadDir = path.resolve(
-        process.env.ERNESTE_WORKSPACE_ROOT ?? '.erneste-workspaces',
-        sess.agentProfileId,
-        'uploads',
-      );
+      const workspaceDir = runtime.resolveSessionWorkspaceDir(sess);
+      const uploadDir = path.join(workspaceDir, 'uploads');
       await mkdir(uploadDir, { recursive: true });
       const filePath = path.join(uploadDir, safeName);
       await writeFile(filePath, data);
+      const relativePath = `uploads/${safeName}`;
       return c.json(
         {
           attachment: {
@@ -1440,6 +1438,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             mimeType,
             size: data.byteLength,
             path: filePath,
+            relativePath,
           },
         },
         201,
@@ -4808,7 +4807,23 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
 
   // Mount Scheduled Tasks (#15), Bots & Notifications (#18) sub-routers after /api/* auth middleware
   app.route('/api/scheduled-tasks', createScheduledTasksRoutes({ db, scheduler: runtime.scheduler, broadcast }));
-  app.route('/api/bots', createBotsRoutes({ db, broadcast, runTask: (taskId, opts) => runtime.scheduler.runTask(taskId, opts) }));
+  app.route(
+    '/api/bots',
+    createBotsRoutes({
+      db,
+      broadcast,
+      runTask: (taskId, opts) => runtime.scheduler.runTask(taskId, opts),
+      executeTurn: async ({ harness, model, sessionId, prompt }) => {
+        const reply = await runtime.executeSessionTurn({
+          sessionId,
+          harness,
+          model,
+          prompt,
+        });
+        return reply || 'Completed.';
+      },
+    }),
+  );
   app.route('/api/hooks/bots', createBotHooksRoutes({ db, broadcast }));
   app.route('/api/notifications', createNotificationsRoutes({ db, broadcast }));
 

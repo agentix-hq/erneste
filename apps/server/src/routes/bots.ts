@@ -87,8 +87,14 @@ export function createBotsRoutes(deps: {
   db: ErnesteDb;
   broadcast: (event: string, data: unknown) => void;
   runTask?: (taskId: string, opts?: { dryRun?: boolean }) => Promise<unknown>;
+  executeTurn?: (opts: {
+    harness: string;
+    model: string;
+    sessionId: string;
+    prompt: string;
+  }) => Promise<string>;
 }): Hono {
-  const { db, broadcast, runTask } = deps;
+  const { db, broadcast, runTask, executeTurn } = deps;
   const app = new Hono();
 
   // List bots
@@ -125,6 +131,7 @@ export function createBotsRoutes(deps: {
       .values({
         id: mainSessionId,
         agentProfileId: agentProfileId ?? botId,
+        projectId,
         title: name,
         harness: defaultHarness,
         model: defaultModel,
@@ -305,6 +312,7 @@ export function createBotsRoutes(deps: {
       .values({
         id: sessionId,
         agentProfileId: bot.agentProfileId ?? bot.id,
+        projectId: bot.projectId,
         title,
         harness: bot.defaultHarness,
         model: bot.defaultModel,
@@ -399,6 +407,10 @@ export function createBotsRoutes(deps: {
       return c.json({ error: 'Subagent thread not found' }, 404);
     }
 
+    if (subagent.status === 'stopped') {
+      return c.json({ error: 'Cannot steer a stopped subagent thread' }, 409);
+    }
+
     const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     const content = typeof body.content === 'string' ? body.content.trim() : '';
     if (!content) {
@@ -416,11 +428,40 @@ export function createBotsRoutes(deps: {
     };
     db.insert(messages).values(userMessage).run();
 
+    let assistantContent: string;
+    if (executeTurn) {
+      try {
+        assistantContent = await executeTurn({
+          harness: bot.defaultHarness,
+          model: bot.defaultModel,
+          sessionId: subagent.sessionId,
+          prompt: content,
+        });
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        db.update(botSubagentThreads)
+          .set({ status: 'failed', summary: errMsg, updatedAt: new Date().toISOString() })
+          .where(eq(botSubagentThreads.id, subagentId))
+          .run();
+        return c.json({ error: `Subagent execution failed: ${errMsg}` }, 502);
+      }
+    } else if (typeof body.assistantReply === 'string' && body.assistantReply.trim()) {
+      assistantContent = body.assistantReply.trim();
+    } else {
+      return c.json({ error: 'No Harness executor configured for subagent steering' }, 503);
+    }
+
+    // Re-check status after async execution so a stopped subagent cannot post a late result
+    const latest = db
+      .select()
+      .from(botSubagentThreads)
+      .where(eq(botSubagentThreads.id, subagentId))
+      .get();
+    if (!latest || latest.status === 'stopped') {
+      return c.json({ error: 'Subagent thread was stopped before reply completed' }, 409);
+    }
+
     const replyNow = new Date(Date.now() + 1).toISOString();
-    const assistantContent =
-      typeof body.assistantReply === 'string' && body.assistantReply.trim()
-        ? body.assistantReply.trim()
-        : `Acknowledged steering instruction on "${subagent.title}".`;
 
     const assistantMessage = {
       id: `msg-${crypto.randomUUID()}`,

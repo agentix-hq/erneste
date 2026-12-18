@@ -420,4 +420,29 @@ describe('/api/scheduled-tasks routes', () => {
     expect(notifEvent?.data.notification.taskId).toBe('task-review-fixes');
     expect(notifEvent?.data.unreadCount).toBe(1);
   });
+
+  test('computes leap-day cron nextRunAt across multi-year gap and rejects past enabled one-time schedules', async () => {
+    const nextLeap = computeNextRunAt('cron', '0 0 29 2 *', 'UTC', new Date('2026-01-01T00:00:00.000Z'));
+    expect(nextLeap?.toISOString()).toBe('2028-02-29T00:00:00.000Z');
+
+    const db = createDb(':memory:');
+    const scheduler = new TaskScheduler({ db, broadcast: () => {} });
+    const app = new Hono();
+    app.route('/api/scheduled-tasks', createScheduledTasksRoutes({ db, scheduler, broadcast: () => {} }));
+    const pastRes = await app.request('/api/scheduled-tasks', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Past One-Time',
+        targetType: 'agent',
+        targetId: 'default-agent',
+        scheduleKind: 'once',
+        scheduleExpr: '2020-01-01T00:00:00.000Z',
+        timezone: 'UTC',
+        instructions: 'Should be rejected',
+        enabled: true,
+      }),
+    });
+    expect(pastRes.status).toBe(400);
+  });
 });

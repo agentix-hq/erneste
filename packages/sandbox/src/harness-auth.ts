@@ -379,16 +379,6 @@ export class HarnessAuth {
         "fx",
       ]);
     }
-    if (harness === "codex" && !this.customRunner && id === "codex") {
-      const localCodexAuth = path.join(os.homedir(), ".codex", "auth.json");
-      if (existsSync(localCodexAuth)) {
-        await this.runner.run(["docker", "exec", container, "mkdir", "-p", "/home/agent/.codex"]);
-        const cp = await this.runner.run(["docker", "cp", localCodexAuth, `${container}:/home/agent/.codex/auth.json`]);
-        if (cp.exitCode === 0) {
-          return { exitCode: 0, stdout: "Authenticated using local ~/.codex/auth.json", stderr: "" };
-        }
-      }
-    }
     if (harness === "pi" && apiKey) {
       return this.runner.run([
         "docker",

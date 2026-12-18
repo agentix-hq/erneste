@@ -23,6 +23,8 @@ coverage/
 
 # Erneste local runtime data & workspaces
 .erneste-workspaces/
+.erneste-data/
+**/.erneste-data/
 apps/server/agents/
 apps/server/data/
 

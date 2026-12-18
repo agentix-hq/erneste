@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import {
   createRemoteMcpTokenProvider,
   decryptRemoteMcpAuthConfig,
@@ -67,14 +67,20 @@ interface RuntimeOptions {
 }
 
 export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
-  const workspaceRoot = options.workspace ?? process.cwd();
-  const dataDir = options.dataDir ?? process.env.ERNESTE_DATA_DIR ?? path.join(workspaceRoot, '.erneste-data');
+  const workspaceRoot = options.workspace ?? process.env.ERNESTE_WORKSPACE ?? process.cwd();
+  const dataDir =
+    options.dataDir ??
+    process.env.ERNESTE_DATA_DIR ??
+    (process.env.ERNESTE_WORKSPACE
+      ? process.env.ERNESTE_WORKSPACE
+      : path.join(workspaceRoot, '.erneste-data'));
   const workspaceManager = new WorkspaceManager({ dataDir });
   const resolveSessionWorkspaceDir = (session: { id: string; projectId?: string | null }) =>
     session.projectId
       ? workspaceManager.ensureWorkspace('project', session.projectId)
       : workspaceManager.ensureWorkspace('session', session.id);
-  const agentWorkspaceRoot = path.join(workspaceRoot, 'agents');
+  const agentWorkspaceRoot =
+    process.env.ERNESTE_AGENT_WORKSPACE_ROOT ?? path.join(workspaceRoot, 'agents');
   const getAgentWorkspaceDir = (agentProfileId: string) => {
     if (!/^[a-zA-Z0-9_-]+$/.test(agentProfileId)) throw new Error('Invalid agent ID');
     return path.join(agentWorkspaceRoot, agentProfileId);
@@ -652,7 +658,137 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   }
   syncConnectionsFromDb();
 
-  const scheduler = new TaskScheduler({ db, broadcast });
+  async function executeSessionTurn(opts: {
+    sessionId?: string | null;
+    harness: string;
+    model?: string | null;
+    prompt: string;
+  }): Promise<string> {
+    const adapter = adapters.get(opts.harness);
+    if (!adapter) {
+      throw new Error(`No adapter registered for harness "${opts.harness}"`);
+    }
+
+    const parts: string[] = [];
+    if (opts.sessionId) {
+      const session = db
+        .select()
+        .from(schema.chatSessions)
+        .where(eq(schema.chatSessions.id, opts.sessionId))
+        .get();
+      if (session?.agentProfileId) {
+        const profile = db
+          .select()
+          .from(schema.agentProfiles)
+          .where(eq(schema.agentProfiles.id, session.agentProfileId))
+          .get();
+        if (profile?.instructions?.trim()) {
+          parts.push(`<agent-instructions>\n${profile.instructions.trim()}\n</agent-instructions>`);
+        }
+      }
+      const priorMessages = db
+        .select()
+        .from(schema.messages)
+        .where(eq(schema.messages.sessionId, opts.sessionId))
+        .orderBy(asc(schema.messages.createdAt))
+        .all();
+      if (priorMessages.length > 0) {
+        const recent = priorMessages.slice(-20);
+        const transcript = recent
+          .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`)
+          .join('\n\n');
+        parts.push(`<conversation-history>\n${transcript}\n</conversation-history>`);
+      }
+    }
+    parts.push(opts.prompt);
+
+    const acpSessionId = await adapter.startSession('/home/agent');
+    if (opts.model && adapter.setModel) {
+      await adapter.setModel(acpSessionId, opts.model).catch(() => {});
+    }
+    let assistantText = '';
+    for await (const ev of adapter.sendPrompt(acpSessionId, parts.join('\n\n'))) {
+      if (ev.type === 'text_delta' && typeof ev.text === 'string') {
+        assistantText += ev.text;
+      } else if (ev.type === 'error') {
+        throw new Error(ev.message || 'Harness execution error');
+      }
+    }
+    return assistantText.trim();
+  }
+
+  const scheduler = new TaskScheduler({
+    db,
+    broadcast,
+    executor: async (ctx) => {
+      const prompt = ctx.task.instructions.trim() || `Run scheduled task: ${ctx.task.title}`;
+      if (ctx.dryRun) {
+        return {
+          status: 'succeeded',
+          outputSummary: `[Dry Run] Would run "${ctx.task.title}"`,
+          supportsCompaction: false,
+        };
+      }
+
+      const session = ctx.sessionId
+        ? db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, ctx.sessionId)).get()
+        : undefined;
+      const harnessKey = session?.harness || 'opencode';
+      if (!adapters.get(harnessKey)) {
+        return {
+          status: 'failed',
+          outputSummary: `No adapter registered for harness "${harnessKey}"`,
+          blockerKind: 'reconnect',
+          blockerMessage: `No adapter registered for harness "${harnessKey}"`,
+          supportsCompaction: false,
+        };
+      }
+
+      try {
+        const replyText = await executeSessionTurn({
+          sessionId: ctx.sessionId,
+          harness: harnessKey,
+          model: session?.model,
+          prompt,
+        });
+        const nowIso = new Date().toISOString();
+        const finalText = replyText || `Completed "${ctx.task.title}"`;
+        if (ctx.sessionId) {
+          db.insert(schema.messages)
+            .values([
+              {
+                id: randomUUID(),
+                sessionId: ctx.sessionId,
+                role: 'user',
+                content: prompt,
+                createdAt: nowIso,
+              },
+              {
+                id: randomUUID(),
+                sessionId: ctx.sessionId,
+                role: 'assistant',
+                content: finalText,
+                createdAt: new Date(Date.now() + 1).toISOString(),
+              },
+            ])
+            .run();
+        }
+        return {
+          status: 'succeeded',
+          outputSummary: finalText.slice(0, 500),
+          supportsCompaction: false,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return {
+          status: 'failed',
+          outputSummary: msg,
+          blockerMessage: msg,
+          supportsCompaction: false,
+        };
+      }
+    },
+  });
 
   return {
     skillsService,
@@ -663,6 +799,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     webSearchRouter,
     gateway,
     scheduler,
+    executeSessionTurn,
     setActiveProfileId(id: string | null) {
       activeMetaProfileId = id;
     },
