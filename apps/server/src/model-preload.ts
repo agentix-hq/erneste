@@ -390,6 +390,117 @@ export class ModelPreloadManager {
       return { status: 'error', providerId, model, driver, error, state };
     }
   }
+
+  async unload(
+    target: ModelPreloadTarget & { unloadEndpointPath?: string },
+  ): Promise<ModelPreloadResult> {
+    const providerId = target.provider.id;
+    const model = target.model.trim();
+    const warmup = target.provider.warmupConfig;
+    const driver = warmup?.driver ?? 'none';
+
+    if (!model) {
+      const state = this.setState(providerId, model, 'error', 'Model ID is required');
+      return { status: 'error', providerId, model, driver, error: state.error, state };
+    }
+
+    if (driver === 'none') {
+      return {
+        status: 'unsupported',
+        providerId,
+        model,
+        driver,
+        reason: 'Provider does not configure a model warmup/unload driver',
+        state: this.getState(providerId, model),
+      };
+    }
+
+    const fetcher = target.fetcher ?? this.defaultFetcher;
+    try {
+      if (driver === 'ollama') {
+        const unloadUrl = resolveSafeProviderUrl(target.provider.baseUrl, '/api/generate');
+        const res = await fetcher(
+          unloadUrl,
+          buildFetchInit(target, this.defaultTimeoutMs, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model, keep_alive: 0 }),
+          }),
+        );
+        if (!res.ok) {
+          const error = `Ollama unload failed with HTTP ${res.status}`;
+          const state = this.setState(providerId, model, 'error', error);
+          return { status: 'error', providerId, model, driver, error, state };
+        }
+        const state = this.setState(providerId, model, 'idle');
+        return { status: 'ready', providerId, model, driver, state };
+      }
+
+      if (driver === 'lmstudio') {
+        const unloadUrl = resolveSafeProviderUrl(target.provider.baseUrl, '/api/v1/models/unload');
+        const res = await fetcher(
+          unloadUrl,
+          buildFetchInit(target, this.defaultTimeoutMs, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model }),
+          }),
+        );
+        if (!res.ok) {
+          const error = `LM Studio unload failed with HTTP ${res.status}`;
+          const state = this.setState(providerId, model, 'error', error);
+          return { status: 'error', providerId, model, driver, error, state };
+        }
+        const state = this.setState(providerId, model, 'idle');
+        return { status: 'ready', providerId, model, driver, state };
+      }
+
+      if (driver === 'custom_load_endpoint') {
+        const customUnloadPath =
+          target.unloadEndpointPath ??
+          (warmup as ProviderWarmupConfig & { unloadEndpointPath?: string })?.unloadEndpointPath;
+        if (!customUnloadPath) {
+          return {
+            status: 'unsupported',
+            providerId,
+            model,
+            driver,
+            reason: 'Custom unload endpoint path is not configured',
+            state: this.getState(providerId, model),
+          };
+        }
+        const unloadUrl = resolveSafeProviderUrl(target.provider.baseUrl, customUnloadPath);
+        const res = await fetcher(
+          unloadUrl,
+          buildFetchInit(target, this.defaultTimeoutMs, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model }),
+          }),
+        );
+        if (!res.ok) {
+          const error = `Custom unload endpoint failed with HTTP ${res.status}`;
+          const state = this.setState(providerId, model, 'error', error);
+          return { status: 'error', providerId, model, driver, error, state };
+        }
+        const state = this.setState(providerId, model, 'idle');
+        return { status: 'ready', providerId, model, driver, state };
+      }
+
+      return {
+        status: 'unsupported',
+        providerId,
+        model,
+        driver,
+        reason: `Unsupported warmup driver: ${String(driver)}`,
+        state: this.getState(providerId, model),
+      };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      const state = this.setState(providerId, model, 'error', error);
+      return { status: 'error', providerId, model, driver, error, state };
+    }
+  }
 }
 
 export function createModelPreloadManager(

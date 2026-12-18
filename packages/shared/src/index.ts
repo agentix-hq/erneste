@@ -113,6 +113,7 @@ export const ToolPolicySchema = z.object({
   name: z.string(),
   icon: z.string().nullable().optional(),
   parentPolicyId: z.string().nullable().optional(),
+  defaultContextTier: ContextTierSchema.nullable().optional(),
   fallbackAction: z.enum(['allow', 'ask', 'deny']),
   isDefault: z.boolean(),
   rules: z.array(ToolPolicyRuleSchema).default([]),
@@ -120,6 +121,43 @@ export const ToolPolicySchema = z.object({
   updatedAt: timestamp,
 });
 export type ToolPolicy = z.infer<typeof ToolPolicySchema>;
+
+export const RouterAgentOverrideSchema = z.object({
+  harness: HarnessTypeSchema.nullable().optional(),
+  model: z.string().nullable().optional(),
+  toolPolicyId: z.string().nullable().optional(),
+});
+export type RouterAgentOverride = z.infer<typeof RouterAgentOverrideSchema>;
+
+export const HarnessHookTriggerSchema = z.enum(['on_connect', 'on_stop', 'on_model_select']);
+export type HarnessHookTrigger = z.infer<typeof HarnessHookTriggerSchema>;
+
+export const HarnessHookActionSchema = z.enum(['preload_model', 'unload_model', 'http_webhook']);
+export type HarnessHookAction = z.infer<typeof HarnessHookActionSchema>;
+
+export const HarnessHookSchema = z.object({
+  id,
+  connectionId: z.string(),
+  name: z.string().min(1),
+  enabled: z.boolean().default(true),
+  trigger: HarnessHookTriggerSchema,
+  modelPattern: z.string().nullable().optional(),
+  action: HarnessHookActionSchema,
+  providerId: z.string().nullable().optional(),
+  model: z.string().nullable().optional(),
+  webhookUrl: z.string().nullable().optional(),
+  webhookMethod: z.enum(['POST', 'PUT', 'GET', 'PATCH', 'DELETE']).default('POST'),
+  webhookHeaders: z.record(z.string(), z.string()).default({}),
+  webhookBodyTemplate: z.string().nullable().optional(),
+  timeoutMs: z.number().int().min(500).max(60_000).default(10_000),
+  lastStatus: z.enum(['ok', 'error']).nullable().optional(),
+  lastDurationMs: z.number().int().nullable().optional(),
+  lastError: z.string().nullable().optional(),
+  lastRunAt: z.string().nullable().optional(),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+export type HarnessHook = z.infer<typeof HarnessHookSchema>;
 
 export const AuditLogEntrySchema = z.object({ id, agentProfileId: id, sessionId: id.optional(), toolName: z.string(), action: z.string(), createdAt: timestamp });
 export type AuditLogEntry = z.infer<typeof AuditLogEntrySchema>;

@@ -13,6 +13,8 @@ import { EditedFilesGridProposalPage } from './proposals/edited-files-grid/page'
 import { ModelContextTierProposalPage } from './proposals/model-context-tier/page';
 import { WorkspaceFileTabProposalPage } from './proposals/workspace-file-tab/page';
 import { AgentToolUxMakeoverProposalPage } from './proposals/agent-tool-ux-makeover/page';
+import { ToolPolicyContextTierProposalPage } from './proposals/tool-policy-context-tier/page';
+import { HarnessLifecycleHooksProposalPage } from './proposals/harness-lifecycle-hooks/page';
 
 export interface MetadesignComponentEntry {
   slug: string;
@@ -105,6 +107,27 @@ export const componentShowcases: MetadesignComponentEntry[] = [
 ];
 
 export const activeProposals: MetadesignProposalEntry[] = [
+  {
+    slug: 'harness-lifecycle-hooks',
+    title: 'Harness Lifecycle Hooks & Model Preloading',
+    description:
+      'Per-harness lifecycle hooks (on_connect, on_stop, on_model_select) for non-blocking model preload/unload and templated HTTP webhooks.',
+    targetComponent: 'SettingsModal · HarnessHooksPanel',
+    variantCount: 2,
+    component: HarnessLifecycleHooksProposalPage,
+  },
+  {
+    slug: 'tool-policy-context-tier',
+    title: 'Tool Policy Default Context Tier',
+    description:
+      'Move default Context Tier into Tool Policy above Default Permission, remove session override from ComposerPicker, and add per-agent Model & Tool Policy overrides in RouterModal.',
+    targetComponent: 'ToolPolicyEditor · RouterModal',
+    variantCount: 3,
+    component: ToolPolicyContextTierProposalPage,
+  },
+];
+
+export const archivedProposals: MetadesignProposalEntry[] = [
   {
     slug: 'agent-tool-ux-makeover',
     title: 'Agent Tool UX Makeover',

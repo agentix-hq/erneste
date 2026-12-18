@@ -137,16 +137,109 @@ const demoMessages: Record<string, DemoMessage[]> = {
 const demoSandboxes = [
   {
     harness: 'antigravity',
+    kind: 'antigravity',
+    name: 'Antigravity',
     connectionId: 'antigravity',
     displayName: 'Antigravity',
     status: 'running',
+    added: true,
     authenticated: true,
     authStatus: 'Demo Mode (offline)',
     defaultContextTier: 'standard',
+    modelContextTiers: { 'gemini-3-flash': 'compact' },
     models: [
       { id: 'gemini-3-flash', name: 'Gemini 3 Flash' },
       { id: 'gemini-3-pro', name: 'Gemini 3 Pro' },
+      { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' },
     ],
+  },
+  {
+    harness: 'codex',
+    kind: 'codex',
+    name: 'Codex',
+    connectionId: 'codex',
+    displayName: 'Codex',
+    status: 'running',
+    added: true,
+    authenticated: true,
+    authStatus: 'Demo Mode (offline)',
+    defaultContextTier: 'standard',
+    modelContextTiers: {},
+    models: [
+      { id: 'gpt-5.4-mini', name: 'GPT-5.4 Mini' },
+      { id: 'o4-mini', name: 'o4-mini' },
+    ],
+  },
+];
+
+const demoRouters: Array<Record<string, unknown>> = [
+  {
+    id: 'demo-router-1',
+    name: 'Default Smart Router',
+    description: 'Routes incoming prompts to the best specialized agent.',
+    instructions: 'Prefer Researcher for web lookups and Erneste for general tasks.',
+    engineType: 'harness',
+    harness: 'codex',
+    model: 'gpt-5.4-mini',
+    directProviderId: null,
+    whitelistAgentIds: ['agent-assistant', 'agent-research'],
+    blacklistAgentIds: [],
+    fallbackAgentId: 'agent-assistant',
+    enabled: true,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  },
+];
+
+const demoDirectProviders = [
+  {
+    id: 'demo-direct-1',
+    name: 'Local Ollama',
+    kind: 'openai',
+    baseUrl: 'http://localhost:11434/v1',
+    models: ['qwen3-14b', 'llama3.2'],
+    enabled: true,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  },
+];
+
+const demoRemoteMcps = [
+  {
+    id: 'demo-mcp-github',
+    name: 'GitHub',
+    url: 'https://mcp.github.example/sse',
+    transport: 'sse',
+    enabled: true,
+    status: 'connected',
+    tools: [
+      { name: 'list_issues', description: 'List repository issues' },
+      { name: 'create_issue', description: 'Create a new issue' },
+      { name: 'get_pull_request', description: 'Get pull request details' },
+      { name: 'merge_pull_request', description: 'Merge a pull request' },
+    ],
+  },
+];
+
+const demoPlugins = [
+  {
+    id: 'web-search',
+    name: 'Web Search',
+    enabled: true,
+    description: 'Search the web and fetch page contents.',
+    tools: ['search', 'fetch_page'],
+  },
+];
+
+const demoSkills = [
+  {
+    id: 'demo-skill-1',
+    slug: 'code-review',
+    name: 'Code Review',
+    description: 'Structured review checklist for pull requests.',
+    minContextTier: 'standard',
+    enabled: true,
+    content: '# Code Review\nCheck correctness, tests, and edge cases.',
   },
 ];
 
@@ -348,15 +441,98 @@ export async function demoFetch(
     });
   }
   if (pathname === '/api/projects') return jsonResponse({ projects: [] });
-  if (pathname === '/api/routers') return jsonResponse({ routers: [] });
-  if (pathname === '/api/direct-api') return jsonResponse({ providers: [] });
+  if (pathname === '/api/routers') {
+    if (method === 'POST') {
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      const created = {
+        id: `demo-router-${Date.now()}`,
+        name: String(body.name ?? 'New Router'),
+        description: String(body.description ?? ''),
+        instructions: String(body.instructions ?? ''),
+        engineType: String(body.engineType ?? 'harness'),
+        harness: String(body.harness ?? 'codex'),
+        model: String(body.model ?? 'gpt-5.4-mini'),
+        directProviderId: (body.directProviderId as string | null) ?? null,
+        whitelistAgentIds: (body.whitelistAgentIds as string[]) ?? [],
+        blacklistAgentIds: (body.blacklistAgentIds as string[]) ?? [],
+        fallbackAgentId: (body.fallbackAgentId as string | null) ?? null,
+        enabled: body.enabled !== false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      demoRouters.push(created);
+      return jsonResponse({ router: created }, 201);
+    }
+    return jsonResponse({ routers: demoRouters });
+  }
+  const routerMatch = pathname.match(/^\/api\/routers\/([^/]+)$/);
+  if (routerMatch) {
+    const rid = decodeURIComponent(routerMatch[1]);
+    if (method === 'PATCH' || method === 'PUT') {
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      const idx = demoRouters.findIndex((r) => r.id === rid);
+      if (idx >= 0) {
+        demoRouters[idx] = { ...demoRouters[idx], ...body, updatedAt: new Date().toISOString() } as (typeof demoRouters)[number];
+        return jsonResponse({ router: demoRouters[idx] });
+      }
+    }
+    if (method === 'DELETE') {
+      const idx = demoRouters.findIndex((r) => r.id === rid);
+      if (idx >= 0) demoRouters.splice(idx, 1);
+      return jsonResponse({ ok: true });
+    }
+  }
+  if (pathname.match(/^\/api\/routers\/[^/]+\/presets$/)) {
+    return jsonResponse({ presets: [] });
+  }
+  if (pathname === '/api/direct-api') return jsonResponse({ providers: demoDirectProviders });
   if (pathname === '/api/session-filters') return jsonResponse({ presets: [] });
   if (pathname === '/api/notifications') return jsonResponse({ notifications: [] });
   if (pathname === '/api/bots') return jsonResponse({ bots: [] });
-  if (pathname === '/api/skills') return jsonResponse({ skills: [] });
-  if (pathname === '/api/remote-mcps') return jsonResponse({ mcps: [] });
-  if (pathname === '/api/plugins') return jsonResponse({ plugins: [] });
+  if (pathname === '/api/skills') return jsonResponse(demoSkills);
+  if (pathname.match(/^\/api\/agents\/[^/]+\/skills$/)) return jsonResponse([]);
+  if (pathname === '/api/skill-sources') return jsonResponse([]);
+  if (pathname === '/api/remote-mcps' || pathname === '/api/tools/remote-mcps') {
+    return jsonResponse({ remoteMcps: demoRemoteMcps, mcps: demoRemoteMcps });
+  }
+  if (pathname === '/api/plugins' || pathname === '/api/tools/plugins') {
+    return jsonResponse({ plugins: demoPlugins, available: [] });
+  }
   if (pathname === '/api/approvals') return jsonResponse({ approvals: [] });
+  if (
+    pathname === '/api/settings/tokens' ||
+    pathname === '/api/bearer-tokens' ||
+    pathname === '/api/auth/bearer-tokens'
+  ) {
+    return jsonResponse({ tokens: [] });
+  }
+  if (pathname === '/api/tools/web-search') {
+    return jsonResponse({ providers: [] });
+  }
+  if (pathname === '/api/audit-logs') {
+    return jsonResponse({ logs: [] });
+  }
+  if (pathname === '/api/plugin-registries' || pathname === '/api/tools/registries') {
+    return jsonResponse({ registries: [] });
+  }
+  if (pathname === '/api/plugin-trust/keys') {
+    return jsonResponse({ keys: [] });
+  }
+  if (pathname === '/api/plugin-trust/approvals') {
+    return jsonResponse({ approvals: [] });
+  }
+  if (pathname === '/api/tools/proxies') {
+    return jsonResponse({ proxies: [], groups: [] });
+  }
+  if (pathname === '/api/connectors') {
+    return jsonResponse({ connectors: [] });
+  }
+  if (pathname === '/api/settings/title-generation') {
+    return jsonResponse({
+      primary: 'harness-default',
+      fallback: '',
+    });
+  }
 
   return jsonResponse({ ok: true });
 }

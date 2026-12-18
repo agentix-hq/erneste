@@ -224,7 +224,7 @@ export class ApprovalManager {
     if (choice === 'approved_session') this.sessionAllows.add(key);
     return choice === 'approved_once' || choice === 'approved_session';
   }
-  /** Apply policy and record the authorization outcome. */
+    /** Apply policy and record the authorization outcome. */
   async authorize(
     policy: ProfilePolicy,
     request: RequestDetails,
@@ -251,4 +251,29 @@ export class ApprovalManager {
     this.options.audit?.({ ...entry, request });
     return allowed;
   }
+}
+
+export function resolveToolPolicyContextTier(
+  policies: Array<{
+    id: string;
+    parentPolicyId?: string | null;
+    defaultContextTier?: 'compact' | 'standard' | 'full' | null;
+  }>,
+  policyId: string,
+): 'compact' | 'standard' | 'full' | null {
+  const byId = new Map(policies.map((p) => [p.id, p]));
+  const visited = new Set<string>();
+  let cur = byId.get(policyId);
+  while (cur && !visited.has(cur.id)) {
+    visited.add(cur.id);
+    if (
+      cur.defaultContextTier === 'compact' ||
+      cur.defaultContextTier === 'standard' ||
+      cur.defaultContextTier === 'full'
+    ) {
+      return cur.defaultContextTier;
+    }
+    cur = cur.parentPolicyId ? byId.get(cur.parentPolicyId) : undefined;
+  }
+  return null;
 }

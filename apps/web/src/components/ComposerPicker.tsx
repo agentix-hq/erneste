@@ -358,22 +358,6 @@ export function ComposerPicker({
                 </button>
               ))}
               <div className="mb-2 mt-5 text-[10px] font-medium uppercase tracking-wide text-[#8e8980]">
-                Context Tier
-              </div>
-              <div className="flex rounded-md bg-[var(--card)] p-0.5">
-                {['compact', 'standard', 'full'].map((tier) => (
-                  <button
-                    type="button"
-                    key={tier}
-                    aria-pressed={session.contextTier === tier}
-                    onClick={() => onChange({ contextTier: tier })}
-                    className={`flex-1 rounded px-1 py-1.5 text-[10px] ${session.contextTier === tier ? 'bg-[#d9622b] text-white' : 'text-[#aaa49b] hover:text-white'}`}
-                  >
-                    {tier === 'standard' ? 'std' : tier}
-                  </button>
-                ))}
-              </div>
-              <div className="mb-2 mt-5 text-[10px] font-medium uppercase tracking-wide text-[#8e8980]">
                 Guardian Review
               </div>
               <div className="flex rounded-md bg-[var(--card)] p-0.5">
