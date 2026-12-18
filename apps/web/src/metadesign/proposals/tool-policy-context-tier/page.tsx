@@ -453,7 +453,13 @@ function RouterModalAfter() {
                           open={isModelOpen}
                           onOpenChange={(next) => {
                             setSubSearch('');
-                            setScopedPicker(next ? { agentId: agent.id, kind: 'model' } : null);
+                            if (next) {
+                              setScopedPicker({ agentId: agent.id, kind: 'model' });
+                            } else {
+                              setScopedPicker((cur) =>
+                                cur?.agentId === agent.id && cur.kind === 'model' ? null : cur,
+                              );
+                            }
                           }}
                         >
                           <PopoverTrigger asChild>
@@ -531,7 +537,13 @@ function RouterModalAfter() {
                           open={isPolicyOpen}
                           onOpenChange={(next) => {
                             setSubSearch('');
-                            setScopedPicker(next ? { agentId: agent.id, kind: 'policy' } : null);
+                            if (next) {
+                              setScopedPicker({ agentId: agent.id, kind: 'policy' });
+                            } else {
+                              setScopedPicker((cur) =>
+                                cur?.agentId === agent.id && cur.kind === 'policy' ? null : cur,
+                              );
+                            }
                           }}
                         >
                           <PopoverTrigger asChild>
