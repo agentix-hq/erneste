@@ -12,7 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ProposalShell, type ProposalVariant } from '../../components/ProposalShell';
-import { HarnessCardShowcase } from '../../components/HarnessCardShowcase';
+import { HarnessDetailCard } from '../../components/HarnessCardShowcase';
 import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 
@@ -100,7 +100,6 @@ function ActionBadge({ action }: { action: HookAction }) {
 }
 
 function HarnessHooksPanelDemo({ tabbed }: { tabbed: boolean }) {
-  const [tab, setTab] = useState<'overview' | 'hooks'>('hooks');
   const [hooks, setHooks] = useState<MockHook[]>(INITIAL_HOOKS);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState('');
@@ -307,42 +306,10 @@ function HarnessHooksPanelDemo({ tabbed }: { tabbed: boolean }) {
     </div>
   );
 
-  return (
-    <div className="rounded-xl border border-border bg-background p-4 text-xs shadow-sm">
-      <div className="mb-3 flex items-center justify-between border-b border-border/60 pb-2.5">
-        <div>
-          <div className="font-semibold text-foreground">Codex Harness</div>
-          <div className="text-[10px] text-muted-foreground">Sandbox running · Standard context tier</div>
-        </div>
-        {tabbed && (
-          <div className="flex gap-1 rounded-md bg-muted/60 p-0.5 text-[11px]">
-            <button
-              type="button"
-              onClick={() => setTab('overview')}
-              className={`rounded px-2 py-0.5 ${tab === 'overview' ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground'}`}
-            >
-              Overview &amp; Models
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('hooks')}
-              className={`rounded px-2 py-0.5 ${tab === 'hooks' ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground'}`}
-            >
-              Hooks ({hooks.length})
-            </button>
-          </div>
-        )}
-      </div>
-
-      {tabbed && tab === 'overview' ? (
-        <p className="py-6 text-center text-[11px] text-muted-foreground">
-          Existing Sandbox controls &amp; Models list live here; switch to the <strong>Hooks</strong> tab to configure lifecycle hooks.
-        </p>
-      ) : (
-        hooksContent
-      )}
-    </div>
-  );
+  if (tabbed) {
+    return <HarnessDetailCard tabbedHooks={{ count: hooks.length, content: hooksContent }} />;
+  }
+  return <HarnessDetailCard hooksSection={hooksContent} />;
 }
 
 export function HarnessLifecycleHooksProposalPage() {
@@ -372,7 +339,7 @@ export function HarnessLifecycleHooksProposalPage() {
         'Harnesses cannot automatically preload or unload local models when connecting, stopping, or switching models.',
         'No observable last-run status or test-fire action for lifecycle automation.',
       ]}
-      before={<HarnessCardShowcase />}
+      before={<HarnessDetailCard />}
       variants={variants}
     />
   );
