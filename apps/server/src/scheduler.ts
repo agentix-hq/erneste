@@ -442,6 +442,7 @@ export class TaskScheduler {
       .values({
         id: newSessionId,
         agentProfileId,
+        projectId: task.projectId,
         title: `${task.title}${task.sessionMode === 'reused' ? ' (Reused)' : ''}`,
         harness,
         model,

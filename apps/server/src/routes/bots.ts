@@ -125,6 +125,7 @@ export function createBotsRoutes(deps: {
       .values({
         id: mainSessionId,
         agentProfileId: agentProfileId ?? botId,
+        projectId,
         title: name,
         harness: defaultHarness,
         model: defaultModel,
@@ -305,6 +306,7 @@ export function createBotsRoutes(deps: {
       .values({
         id: sessionId,
         agentProfileId: bot.agentProfileId ?? bot.id,
+        projectId: bot.projectId,
         title,
         harness: bot.defaultHarness,
         model: bot.defaultModel,
