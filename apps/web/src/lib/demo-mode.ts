@@ -489,7 +489,9 @@ export async function demoFetch(
   if (pathname === '/api/session-filters') return jsonResponse({ presets: [] });
   if (pathname === '/api/notifications') return jsonResponse({ notifications: [] });
   if (pathname === '/api/bots') return jsonResponse({ bots: [] });
-  if (pathname === '/api/skills') return jsonResponse({ skills: demoSkills });
+  if (pathname === '/api/skills') return jsonResponse(demoSkills);
+  if (pathname.match(/^\/api\/agents\/[^/]+\/skills$/)) return jsonResponse([]);
+  if (pathname === '/api/skill-sources') return jsonResponse([]);
   if (pathname === '/api/remote-mcps' || pathname === '/api/tools/remote-mcps') {
     return jsonResponse({ remoteMcps: demoRemoteMcps, mcps: demoRemoteMcps });
   }
