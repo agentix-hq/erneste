@@ -842,23 +842,35 @@ export default function App() {
         onAgent={(id) => {
           const profile = agents.find((item) => item.id === id);
           setShowAgents(false);
+          setShowScheduledTasks(false);
+          setShowNotifications(false);
+          setActiveBotId('');
           setActiveView('chat');
           selectAgent(id);
           if (profile) void createSession(profile);
         }}
         onProject={(id) => {
           setShowAgents(false);
+          setShowScheduledTasks(false);
+          setShowNotifications(false);
+          setActiveBotId('');
           setActiveProjectId(id);
           setActiveView('project');
         }}
         onAllProjects={() => setProjectsModalOpen(true)}
         onLibrary={() => {
           setShowAgents(false);
+          setShowScheduledTasks(false);
+          setShowNotifications(false);
+          setActiveBotId('');
           setLibraryFilter('all');
           setActiveView('library');
         }}
         onSession={(id) => {
           setShowAgents(false);
+          setShowScheduledTasks(false);
+          setShowNotifications(false);
+          setActiveBotId('');
           setActiveView('chat');
           selectSession(id);
         }}
@@ -871,6 +883,10 @@ export default function App() {
         }}
         onFork={(id) => {
           void ernesteApi.sessions.fork(id).then(({ session: forked }) => {
+            setShowAgents(false);
+            setShowScheduledTasks(false);
+            setShowNotifications(false);
+            setActiveBotId('');
             setActiveView('chat');
             selectSession(forked.id);
             void refresh();
@@ -878,10 +894,16 @@ export default function App() {
         }}
         onNew={() => {
           setShowAgents(false);
+          setShowScheduledTasks(false);
+          setShowNotifications(false);
+          setActiveBotId('');
           setActiveView('chat');
           createSession();
         }}
         onMoreAgents={() => {
+          setShowScheduledTasks(false);
+          setShowNotifications(false);
+          setActiveBotId('');
           setActiveView('chat');
           setShowAgents(true);
         }}
