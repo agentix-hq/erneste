@@ -140,6 +140,26 @@ export const permissionRules = sqliteTable('permission_rules', {
   createdAt: text('created_at').notNull(),
 });
 
+export const toolPolicies = sqliteTable('tool_policies', {
+  id: text('id').primaryKey(),
+  agentProfileId: text('agent_profile_id').notNull(),
+  name: text('name').notNull(),
+  icon: text('icon'),
+  parentPolicyId: text('parent_policy_id'),
+  defaultContextTier: text('default_context_tier'),
+  fallbackAction: text('fallback_action').notNull().default('allow'),
+  isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const toolPolicyRules = sqliteTable('tool_policy_rules', {
+  id: text('id').primaryKey(),
+  policyId: text('policy_id').notNull(),
+  toolPattern: text('tool_pattern').notNull(),
+  actionOverride: text('action_override'),
+});
+
 export const approvalRequests = sqliteTable('approval_requests', {
   id: text('id').primaryKey(),
   sessionId: text('session_id').notNull(),
@@ -315,6 +335,29 @@ export const harnessConnections = sqliteTable('harness_connections', {
   updatedAt: text('updated_at').notNull(),
 });
 
+export const harnessHooks = sqliteTable('harness_hooks', {
+  id: text('id').primaryKey(),
+  connectionId: text('connection_id').notNull(),
+  name: text('name').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  trigger: text('trigger').notNull(),
+  modelPattern: text('model_pattern'),
+  action: text('action').notNull(),
+  providerId: text('provider_id'),
+  model: text('model'),
+  webhookUrl: text('webhook_url'),
+  webhookMethod: text('webhook_method').notNull().default('POST'),
+  webhookHeadersJson: text('webhook_headers_json').notNull().default('{}'),
+  webhookBodyTemplate: text('webhook_body_template'),
+  timeoutMs: integer('timeout_ms').notNull().default(10000),
+  lastStatus: text('last_status'),
+  lastDurationMs: integer('last_duration_ms'),
+  lastError: text('last_error'),
+  lastRunAt: text('last_run_at'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
 export const harnessModelPreferences = sqliteTable(
   'harness_model_preferences',
   {
@@ -351,6 +394,7 @@ export const routers = sqliteTable('routers', {
   directProviderId: text('direct_provider_id'),
   whitelistAgentIdsJson: text('whitelist_agent_ids_json').notNull().default('[]'),
   blacklistAgentIdsJson: text('blacklist_agent_ids_json').notNull().default('[]'),
+  agentOverridesJson: text('agent_overrides_json').notNull().default('{}'),
   fallbackAgentId: text('fallback_agent_id'),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
   createdAt: text('created_at').notNull(),

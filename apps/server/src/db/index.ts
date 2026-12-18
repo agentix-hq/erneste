@@ -86,6 +86,46 @@ CREATE TABLE IF NOT EXISTS permission_rules (
   action TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tool_policies (
+  id TEXT PRIMARY KEY,
+  agent_profile_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  icon TEXT,
+  parent_policy_id TEXT,
+  default_context_tier TEXT,
+  fallback_action TEXT NOT NULL DEFAULT 'allow',
+  is_default INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS harness_hooks (
+  id TEXT PRIMARY KEY,
+  connection_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  trigger TEXT NOT NULL,
+  model_pattern TEXT,
+  action TEXT NOT NULL,
+  provider_id TEXT,
+  model TEXT,
+  webhook_url TEXT,
+  webhook_method TEXT NOT NULL DEFAULT 'POST',
+  webhook_headers_json TEXT NOT NULL DEFAULT '{}',
+  webhook_body_template TEXT,
+  timeout_ms INTEGER NOT NULL DEFAULT 10000,
+  last_status TEXT,
+  last_duration_ms INTEGER,
+  last_error TEXT,
+  last_run_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tool_policy_rules (
+  id TEXT PRIMARY KEY,
+  policy_id TEXT NOT NULL,
+  tool_pattern TEXT NOT NULL,
+  action_override TEXT
+);
 CREATE TABLE IF NOT EXISTS approval_requests (
   id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL,

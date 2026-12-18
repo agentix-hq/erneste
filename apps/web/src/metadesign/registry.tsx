@@ -1,7 +1,9 @@
 import type { ComponentType } from 'react';
 import { ApprovalCardShowcase } from './components/ApprovalCardShowcase';
 import { AssistantMessageShowcase } from './components/AssistantMessageShowcase';
+import { ChatInputBarShowcase } from './components/ChatInputBarShowcase';
 import { ComposerPickerShowcase } from './components/ComposerPickerShowcase';
+import { HatIconPickerShowcase } from './components/HatIconPickerShowcase';
 import { SessionFiltersBarShowcase } from './components/SessionFiltersBarShowcase';
 import { NotificationsViewShowcase } from './components/NotificationsViewShowcase';
 import { TaskCardShowcase } from './components/TaskCardShowcase';
@@ -10,6 +12,10 @@ import { HarnessCardShowcase } from './components/HarnessCardShowcase';
 import { EditedFilesGridProposalPage } from './proposals/edited-files-grid/page';
 import { ModelContextTierProposalPage } from './proposals/model-context-tier/page';
 import { WorkspaceFileTabProposalPage } from './proposals/workspace-file-tab/page';
+import { AgentToolUxMakeoverProposalPage } from './proposals/agent-tool-ux-makeover/page';
+import { ToolPolicyContextTierProposalPage } from './proposals/tool-policy-context-tier/page';
+import { HarnessLifecycleHooksProposalPage } from './proposals/harness-lifecycle-hooks/page';
+import { NewSessionPreviousSessionsGridProposalPage } from './proposals/new-session-previous-sessions-grid/page';
 
 export interface MetadesignComponentEntry {
   slug: string;
@@ -42,6 +48,13 @@ export const componentShowcases: MetadesignComponentEntry[] = [
     description: 'Fail-closed permission gate for ask-level MCP tool calls with split Allow button and countdown timer.',
     sourcePath: 'src/components/ApprovalCard.tsx',
     component: ApprovalCardShowcase,
+  },
+  {
+    slug: 'chat-input-bar',
+    title: 'ChatInputBar (Composer)',
+    description: 'Full session message composer with textarea, attachments, model picker, voice input, and send action.',
+    sourcePath: 'src/components/ChatWorkspace.tsx',
+    component: ChatInputBarShowcase,
   },
   {
     slug: 'composer-picker',
@@ -79,6 +92,13 @@ export const componentShowcases: MetadesignComponentEntry[] = [
     component: VoiceComposerStripShowcase,
   },
   {
+    slug: 'icon-picker-popover',
+    title: 'IconPickerPopover',
+    description: 'Color and searchable Lucide icon picker popover used for agent Hat icons in AgentProfileModal.',
+    sourcePath: 'src/components/AgentProfileModal.tsx',
+    component: HatIconPickerShowcase,
+  },
+  {
     slug: 'harness-detail-card',
     title: 'HarnessDetailCard',
     description: 'Settings → Harnesses detail panel with sandbox controls and draggable Models list.',
@@ -87,7 +107,45 @@ export const componentShowcases: MetadesignComponentEntry[] = [
   },
 ];
 
-export const activeProposals: MetadesignProposalEntry[] = [
+export const activeProposals: MetadesignProposalEntry[] = [];
+
+export const archivedProposals: MetadesignProposalEntry[] = [
+  {
+    slug: 'new-session-previous-sessions-grid',
+    title: 'New Session: Previous Sessions Grid',
+    description:
+      'Show previous sessions for the currently selected agent in a grid directly under the chat input bar on the New Session tab.',
+    targetComponent: 'ChatWorkspace · New Session',
+    variantCount: 4,
+    component: NewSessionPreviousSessionsGridProposalPage,
+  },
+  {
+    slug: 'harness-lifecycle-hooks',
+    title: 'Harness Lifecycle Hooks & Model Preloading',
+    description:
+      'Per-harness lifecycle hooks (on_connect, on_stop, on_model_select) for non-blocking model preload/unload and templated HTTP webhooks.',
+    targetComponent: 'SettingsModal · HarnessHooksPanel',
+    variantCount: 2,
+    component: HarnessLifecycleHooksProposalPage,
+  },
+  {
+    slug: 'tool-policy-context-tier',
+    title: 'Tool Policy Default Context Tier',
+    description:
+      'Move default Context Tier into Tool Policy above Default Permission, remove session override from ComposerPicker, and add per-agent Model & Tool Policy overrides in RouterModal.',
+    targetComponent: 'ToolPolicyEditor · RouterModal',
+    variantCount: 3,
+    component: ToolPolicyContextTierProposalPage,
+  },
+  {
+    slug: 'agent-tool-ux-makeover',
+    title: 'Agent Tool UX Makeover',
+    description:
+      'Named, forkable per-agent Tool Policies with collapsible provider sections, fallback + per-tool overrides, Composer switcher, and provider icons.',
+    targetComponent: 'AgentProfileModal · ChatInputBar · SettingsModal · IconPickerPopover',
+    variantCount: 7,
+    component: AgentToolUxMakeoverProposalPage,
+  },
   {
     slug: 'edited-files-grid',
     title: 'EditedFilesGrid',

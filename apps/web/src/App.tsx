@@ -32,7 +32,11 @@ import { HatIcon } from './components/HatIcon';
 import { applyTheme, saveThemes, selectTheme, selectedTheme, type AppTheme } from './lib/themes';
 import { Pin, Route } from 'lucide-react';
 import { ChatWorkspace, type RoutingStatus } from './components/ChatWorkspace';
-import { SettingsModal } from './components/SettingsModal';
+import {
+  SettingsModal,
+  resolveSettingsTab,
+  settingsTabToSlug,
+} from './components/SettingsModal';
 import { AgentProfileModal } from './components/AgentProfileModal';
 import { RouterModal } from './components/RouterModal';
 import { CommandPalette } from './components/CommandPalette';
@@ -147,7 +151,14 @@ export default function App() {
   const [completedThinking, setCompletedThinking] = useState<
     Record<string, string>
   >({});
-  const [modal, setModal] = useState<Modal>(null);
+  const initialSettingsMatch =
+    typeof window !== 'undefined'
+      ? window.location.pathname.match(/^\/settings(?:\/([^/]+))?\/?$/i)
+      : null;
+  const [modal, setModal] = useState<Modal>(() => (initialSettingsMatch ? 'settings' : null));
+  const [settingsTab, setSettingsTab] = useState<string>(() =>
+    resolveSettingsTab(initialSettingsMatch?.[1]),
+  );
   const [reopenOnboarding, setReopenOnboarding] = useState(false);
   const [notice, setNotice] = useState('');
   const [offline, setOffline] = useState(false);
@@ -681,7 +692,12 @@ export default function App() {
         turn.assistant,
       ]
     : savedMessages;
-  const closeModal = () => setModal(null);
+  const closeModal = () => {
+    setModal(null);
+    if (typeof window !== 'undefined' && /^\/settings(\/|$)/i.test(window.location.pathname)) {
+      window.history.replaceState(null, '', `/${window.location.search}`);
+    }
+  };
   const activeProject = activeProjectId
     ? projects.find((p) => p.id === activeProjectId)
     : undefined;
@@ -1109,6 +1125,8 @@ export default function App() {
         agents={agents}
         onSelectAgent={(profile) => createSession(profile, true, session?.projectId ?? null)}
         session={session}
+        sessions={sessions}
+        onSelectSession={selectSession}
         routers={routers}
         routingState={routingStates[sessionId]}
         editedFilesByMessage={currentDetail?.editedFilesByMessage}
@@ -1187,6 +1205,17 @@ export default function App() {
         <SettingsModal
           agents={agents}
           sandboxes={sandboxes}
+          initialTab={settingsTab}
+          onTabChange={(tab) => {
+            setSettingsTab(tab);
+            if (typeof window !== 'undefined') {
+              window.history.replaceState(
+                null,
+                '',
+                `/settings/${settingsTabToSlug(tab)}${window.location.search}`,
+              );
+            }
+          }}
           onClose={closeModal}
           onRefresh={() => void refresh()}
           onError={setNotice}

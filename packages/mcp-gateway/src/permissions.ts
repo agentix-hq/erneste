@@ -8,6 +8,100 @@ export interface ProfilePolicy {
   defaultDecision?: Decision;
 }
 
+export interface ToolPolicyRuleInput {
+  toolPattern: string;
+  actionOverride?: Decision | null;
+}
+
+export interface ToolPolicyInput {
+  id: string;
+  parentPolicyId?: string | null;
+  fallbackAction: Decision;
+  rules: ToolPolicyRuleInput[];
+}
+
+export type ToolPolicyQuickMode = 'read-only' | 'ask' | 'write';
+export type ToolAccessKind = 'read' | 'write' | 'destructive';
+
+function patternSpecificity(pattern: string): number {
+  if (pattern === '*') return 0;
+  if (pattern.includes('*')) return 1;
+  return 2;
+}
+
+/**
+ * Resolve a Tool Policy (including any parent fork chain) into a flat, ordered
+ * ProfilePolicy. Child rules override parent rules; within the same level,
+ * exact tool names take precedence over wildcards. Unmatched tools fail closed
+ * to `deny`.
+ */
+export function resolveToolPolicy(
+  policies: ToolPolicyInput[],
+  targetPolicyId: string,
+  options?: {
+    quickMode?: ToolPolicyQuickMode | null;
+    toolAccessMap?: ReadonlyMap<string, ToolAccessKind>;
+  },
+): ProfilePolicy {
+  const byId = new Map(policies.map((p) => [p.id, p]));
+  const chain: ToolPolicyInput[] = [];
+  const visited = new Set<string>();
+
+  let cursorId: string | null | undefined = targetPolicyId;
+  while (cursorId) {
+    if (visited.has(cursorId)) {
+      throw new Error(`Circular tool policy inheritance detected at "${cursorId}"`);
+    }
+    const policy = byId.get(cursorId);
+    if (!policy) break;
+    visited.add(cursorId);
+    chain.push(policy);
+    cursorId = policy.parentPolicyId;
+  }
+
+  // Merge child-first (so child wins over parent) and exact-before-wildcard within each level
+  const merged = new Map<string, Decision>();
+  for (const policy of chain) {
+    const sortedRules = [...policy.rules].sort(
+      (a, b) => patternSpecificity(b.toolPattern) - patternSpecificity(a.toolPattern),
+    );
+    for (const rule of sortedRules) {
+      if (!merged.has(rule.toolPattern)) {
+        merged.set(rule.toolPattern, rule.actionOverride ?? policy.fallbackAction);
+      }
+    }
+  }
+
+  const quickMode = options?.quickMode ?? null;
+  const toolAccessMap = options?.toolAccessMap;
+
+  const rules: Rule[] = [...merged.entries()]
+    .sort((a, b) => patternSpecificity(b[0]) - patternSpecificity(a[0]))
+    .map(([pattern, decision]) => {
+      if (!quickMode) return { pattern, decision };
+      if (quickMode === 'ask') {
+        return { pattern, decision: decision === 'allow' ? 'ask' : decision };
+      }
+      if (quickMode === 'read-only') {
+        const access = toolAccessMap?.get(pattern);
+        if (access && access !== 'read') {
+          return { pattern, decision: 'deny' as Decision };
+        }
+        return { pattern, decision };
+      }
+      if (quickMode === 'write') {
+        const access = toolAccessMap?.get(pattern);
+        if (access === 'destructive') {
+          return { pattern, decision: decision === 'allow' ? 'ask' : decision };
+        }
+        return { pattern, decision: decision === 'deny' ? 'deny' : 'allow' };
+      }
+      return { pattern, decision };
+    });
+
+  return { rules, defaultDecision: 'deny' };
+}
+
 /** Evaluate rules in order, denying unmatched tools by default. */
 export function evaluatePolicy(
   policy: ProfilePolicy,
@@ -130,7 +224,7 @@ export class ApprovalManager {
     if (choice === 'approved_session') this.sessionAllows.add(key);
     return choice === 'approved_once' || choice === 'approved_session';
   }
-  /** Apply policy and record the authorization outcome. */
+    /** Apply policy and record the authorization outcome. */
   async authorize(
     policy: ProfilePolicy,
     request: RequestDetails,
@@ -157,4 +251,29 @@ export class ApprovalManager {
     this.options.audit?.({ ...entry, request });
     return allowed;
   }
+}
+
+export function resolveToolPolicyContextTier(
+  policies: Array<{
+    id: string;
+    parentPolicyId?: string | null;
+    defaultContextTier?: 'compact' | 'standard' | 'full' | null;
+  }>,
+  policyId: string,
+): 'compact' | 'standard' | 'full' | null {
+  const byId = new Map(policies.map((p) => [p.id, p]));
+  const visited = new Set<string>();
+  let cur = byId.get(policyId);
+  while (cur && !visited.has(cur.id)) {
+    visited.add(cur.id);
+    if (
+      cur.defaultContextTier === 'compact' ||
+      cur.defaultContextTier === 'standard' ||
+      cur.defaultContextTier === 'full'
+    ) {
+      return cur.defaultContextTier;
+    }
+    cur = cur.parentPolicyId ? byId.get(cur.parentPolicyId) : undefined;
+  }
+  return null;
 }

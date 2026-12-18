@@ -1,9 +1,9 @@
 import type { ContextTier } from '@erneste/sandbox';
 
 export type ContextTierSource =
-  | 'session_override'
   | 'model_preference'
   | 'harness_default'
+  | 'tool_policy_default'
   | 'default';
 
 export const CONTEXT_TIER_RANK: Record<ContextTier, number> = {
@@ -17,18 +17,18 @@ export function isValidContextTier(value: unknown): value is ContextTier {
 }
 
 export function resolveEffectiveContextTier(params: {
-  sessionOverride?: ContextTier | null;
   modelPreference?: ContextTier | null;
   harnessDefault?: ContextTier | null;
+  toolPolicyDefault?: ContextTier | null;
 }): { tier: ContextTier; source: ContextTierSource } {
-  if (isValidContextTier(params.sessionOverride)) {
-    return { tier: params.sessionOverride, source: 'session_override' };
-  }
   if (isValidContextTier(params.modelPreference)) {
     return { tier: params.modelPreference, source: 'model_preference' };
   }
   if (isValidContextTier(params.harnessDefault)) {
     return { tier: params.harnessDefault, source: 'harness_default' };
+  }
+  if (isValidContextTier(params.toolPolicyDefault)) {
+    return { tier: params.toolPolicyDefault, source: 'tool_policy_default' };
   }
   return { tier: 'standard', source: 'default' };
 }
@@ -60,7 +60,7 @@ export function buildAvailableToolsBlock(params: {
     for (const provider of providers) {
       namesOnly[provider] = params.byProvider[provider].map((t) => t.name);
     }
-    return `Available tools (via Erneste MCP — use \`search_tools\` with a specific tool name to inspect its schema, then \`execute\` to run it):\n\`\`\`json\n${JSON.stringify(namesOnly)}\n\`\`\``;
+    return `Available tools (via Erneste MCP — use \`search_tools\` with \`names: [...]\` to inspect multiple tool schemas in one call, then \`execute\` to run them):\n\`\`\`json\n${JSON.stringify(namesOnly)}\n\`\`\``;
   }
 
   const advertised: Record<string, Array<string | Omit<AdvertisedToolDef, 'source'>>> = {};
@@ -76,5 +76,5 @@ export function buildAvailableToolsBlock(params: {
       return t.name;
     });
   }
-  return `Available tools (via Erneste MCP — default tools include schemas; for MCP tools listed by name, use \`search_tools\` with a specific tool name to inspect its schema, then \`execute\` to run it):\n\`\`\`json\n${JSON.stringify(advertised, null, 2)}\n\`\`\``;
+  return `Available tools (via Erneste MCP — default tools include schemas; for MCP tools listed by name, use \`search_tools\` with \`names: [...]\` to inspect multiple tool schemas in one call, then \`execute\` to run them):\n\`\`\`json\n${JSON.stringify(advertised, null, 2)}\n\`\`\``;
 }

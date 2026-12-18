@@ -13,7 +13,24 @@ export type VoiceInputProvider =
 export type VoiceOutputProvider =
   | { id: string; name: string; active: boolean; provider: 'browser'; voiceURI?: string }
   | { id: string; name: string; active: boolean; provider: 'openai'; baseUrl?: string; model: string; voice?: string; voices?: string[]; hasKey?: boolean; apiKey?: string; pluginId?: string }
-  | { id: string; name: string; active: boolean; provider: 'wyoming'; host: string; port: number; voice?: string };
+  | { id: string; name: string; active: boolean; provider: 'wyoming'; host: string; port: number; voice?: string }
+  | { id: string; name: string; active: boolean; provider: 'gemini'; baseUrl?: string; model: string; voice?: string; hasKey?: boolean; apiKey?: string };
+
+export const GEMINI_TTS_MODELS = [
+  'gemini-2.5-flash-preview-tts',
+  'gemini-2.5-pro-preview-tts',
+] as const;
+
+export const GEMINI_TTS_VOICES = [
+  'Kore',
+  'Puck',
+  'Charon',
+  'Fenrir',
+  'Aoede',
+  'Leda',
+  'Orus',
+  'Zephyr',
+] as const;
 
 export type VoiceProviderPlugin = {
   id: string;
@@ -508,7 +525,7 @@ export function useSpeech() {
 
   async function speakServer(
     text: string,
-    provider: Extract<VoiceOutputProvider, { provider: 'openai' }>,
+    provider: Extract<VoiceOutputProvider, { provider: 'openai' | 'gemini' }>,
     voiceOverride?: string,
   ) {
     cleanupAudio();
@@ -576,7 +593,7 @@ export function useSpeech() {
       ? outputProviders.find((p) => p.id === override.providerId)
       : outputProviders.find((p) => p.active);
 
-    if (target?.provider === 'openai') {
+    if (target?.provider === 'openai' || target?.provider === 'gemini') {
       void speakServer(text.trim(), target, override?.voice);
       return;
     }

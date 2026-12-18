@@ -61,6 +61,10 @@ const outputProviderSchema = z.discriminatedUnion('provider', [
     id: field, name: field, active: z.boolean(),
     provider: z.literal('wyoming'), voice: field.optional(), host: hostField, port: portField,
   }),
+  z.object({
+    id: field, name: field, active: z.boolean(),
+    provider: z.literal('gemini'), model: field, voice: field.optional(), baseUrl: httpUrl.optional(), apiKey: apiKeyField,
+  }),
 ]);
 
 const voicePluginTestSchema = z.object({
@@ -153,7 +157,8 @@ type StoredInputProvider =
 type OutputProviderInput = z.infer<typeof outputProviderSchema>;
 type StoredOutputProvider =
   | Extract<OutputProviderInput, { provider: 'browser' | 'wyoming' }>
-  | (Omit<Extract<OutputProviderInput, { provider: 'openai' }>, 'apiKey'> & { keyEnc?: string });
+  | (Omit<Extract<OutputProviderInput, { provider: 'openai' }>, 'apiKey'> & { keyEnc?: string })
+  | (Omit<Extract<OutputProviderInput, { provider: 'gemini' }>, 'apiKey'> & { keyEnc?: string });
 
 export type StoredVoicePlugin = {
   id: string;
@@ -638,11 +643,126 @@ function serializeInputProvider(provider: StoredInputProvider) {
 }
 
 function serializeOutputProvider(provider: StoredOutputProvider) {
-  if (provider.provider === 'openai') {
+  if (provider.provider === 'openai' || provider.provider === 'gemini') {
     const { keyEnc, ...rest } = provider;
     return { ...rest, hasKey: Boolean(keyEnc) };
   }
   return provider;
+}
+
+const GEMINI_DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com';
+const GEMINI_DEFAULT_VOICE = 'Kore';
+
+function pcmToWav(pcm: Buffer, sampleRate = 24000, channels = 1, bitsPerSample = 16): Buffer {
+  const byteRate = (sampleRate * channels * bitsPerSample) / 8;
+  const blockAlign = (channels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+async function readGeminiError(response: Response, signal: AbortSignal): Promise<string> {
+  const errBody = await read(response.body, 4096, signal).then((b) => b.toString().trim()).catch(() => '');
+  let detail = '';
+  if (errBody) {
+    try {
+      const parsed = JSON.parse(errBody);
+      const msg = parsed?.error?.message ?? parsed?.message;
+      const status = parsed?.error?.status;
+      detail = [status, typeof msg === 'string' ? msg : ''].filter(Boolean).join(': ');
+    } catch {
+      detail = errBody.slice(0, 200);
+    }
+  }
+  return `Gemini TTS returned HTTP ${response.status}${detail ? ` (${detail})` : ''}`;
+}
+
+async function synthesizeGeminiSpeech(
+  target: Extract<StoredOutputProvider, { provider: 'gemini' }>,
+  text: string,
+  voiceOverride: string | undefined,
+  signal: AbortSignal,
+): Promise<{ audioBytes: Buffer; contentType: string }> {
+  if (!target.keyEnc) {
+    throw new Error('Gemini TTS requires an API key.');
+  }
+  const base = (target.baseUrl || GEMINI_DEFAULT_BASE_URL)
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/v1beta$/, '');
+  const model = encodeURIComponent(target.model.trim());
+  const voiceName = voiceOverride?.trim() || target.voice?.trim() || GEMINI_DEFAULT_VOICE;
+  const apiKey = decryptSecret(target.keyEnc, getOAuthSecretKey());
+
+  const response = await fetch(`${base}/v1beta/models/${model}:generateContent`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey,
+    },
+    signal,
+    redirect: 'error',
+    body: JSON.stringify({
+      contents: [{ parts: [{ text }] }],
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName },
+          },
+        },
+      },
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(await readGeminiError(response, signal));
+  }
+  const raw = await read(response.body, 24 * 1024 * 1024, signal);
+  const payload = JSON.parse(raw.toString()) as {
+    candidates?: Array<{
+      content?: {
+        parts?: Array<{
+          inlineData?: { mimeType?: string; data?: string };
+        }>;
+      };
+    }>;
+  };
+  const inlineData = payload.candidates
+    ?.flatMap((candidate) => candidate.content?.parts ?? [])
+    .find((part) => typeof part.inlineData?.data === 'string' && part.inlineData.data.length > 0)?.inlineData;
+  if (!inlineData?.data) {
+    throw new Error('Gemini TTS response did not include audio data.');
+  }
+  const rawAudio = Buffer.from(inlineData.data, 'base64');
+  const mimeType = (inlineData.mimeType ?? 'audio/L16;codec=pcm;rate=24000').trim();
+  const normalizedMime = mimeType.toLowerCase();
+  if (
+    normalizedMime.startsWith('audio/wav') ||
+    normalizedMime.startsWith('audio/x-wav') ||
+    normalizedMime.startsWith('audio/mpeg') ||
+    normalizedMime.startsWith('audio/mp3') ||
+    normalizedMime.startsWith('audio/ogg') ||
+    normalizedMime.startsWith('audio/flac') ||
+    normalizedMime.startsWith('audio/aac') ||
+    normalizedMime.startsWith('audio/webm')
+  ) {
+    return { audioBytes: rawAudio, contentType: mimeType };
+  }
+  const rateMatch = /rate=(\d+)/i.exec(mimeType);
+  const sampleRate = rateMatch ? Math.max(8000, Math.min(192000, Number(rateMatch[1]))) : 24000;
+  return { audioBytes: pcmToWav(rawAudio, sampleRate, 1, 16), contentType: 'audio/wav' };
 }
 
 const defaultOutputProviders: StoredOutputProvider[] = [
@@ -867,8 +987,26 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
       if (!target) {
         return c.json({ error: 'No voice output provider is configured.' }, 404);
       }
-      if (target.provider !== 'openai') {
+      if (target.provider !== 'openai' && target.provider !== 'gemini') {
         return c.json({ error: `Server-side speech synthesis is not supported for provider "${target.provider}".` }, 400);
+      }
+      if (target.provider === 'gemini') {
+        if (!target.keyEnc) {
+          return c.json({ error: 'Gemini TTS requires an API key.' }, 400);
+        }
+        try {
+          const { audioBytes, contentType } = await synthesizeGeminiSpeech(target, parsed.text, parsed.voice, signal);
+          return new Response(new Uint8Array(audioBytes), {
+            status: 200,
+            headers: {
+              'Content-Type': contentType,
+              'Cache-Control': 'no-store',
+            },
+          });
+        } catch (err) {
+          const detail = err instanceof Error && err.message ? err.message : 'Speech synthesis failed';
+          return c.json({ error: signal.aborted ? 'Speech provider timed out' : detail }, signal.aborted ? 504 : 502);
+        }
       }
       const base = target.baseUrl
         .replace(/\/+$/, '')
@@ -1051,8 +1189,16 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
           activeProvider,
           ...(activeLang ? { activeLang } : {}),
           outputProviders: serializedOutputs.map((p) =>
-            p.provider === 'openai'
-              ? { id: p.id, name: p.name, active: p.active, provider: p.provider, model: p.model, voice: p.voice, voices: p.voices, pluginId: p.pluginId }
+            p.provider === 'openai' || p.provider === 'gemini'
+              ? {
+                  id: p.id,
+                  name: p.name,
+                  active: p.active,
+                  provider: p.provider,
+                  model: p.model,
+                  voice: p.voice,
+                  ...(p.provider === 'openai' ? { voices: p.voices, pluginId: p.pluginId } : {}),
+                }
               : p,
           ),
         });
@@ -1111,15 +1257,17 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
             for (const item of parsed.outputProviders) {
               const active = item.active && !seenActiveOutput;
               if (active) seenActiveOutput = true;
-              if (item.provider === 'openai') {
+              if (item.provider === 'openai' || item.provider === 'gemini') {
                 const { apiKey, ...fields } = item;
                 if (apiKey && !process.env.ERNESTE_SECRET_KEY?.trim()) {
                   return c.json({ error: 'Set ERNESTE_SECRET_KEY on the server before saving an API key.' }, 400);
                 }
                 const prev = prevOutputs.get(item.id);
+                const prevBase = prev && (prev.provider === 'openai' || prev.provider === 'gemini') ? (prev.baseUrl ?? '') : '';
+                const nextBase = fields.baseUrl ?? '';
                 const keyEnc = apiKey
                   ? encryptSecret(apiKey, getOAuthSecretKey())
-                  : apiKey === undefined && prev?.provider === 'openai' && fields.baseUrl === prev.baseUrl
+                  : apiKey === undefined && prev?.provider === item.provider && nextBase === prevBase
                     ? prev.keyEnc
                     : undefined;
                 nextOutputs.push({ ...fields, active, ...(keyEnc ? { keyEnc } : {}) });

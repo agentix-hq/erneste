@@ -93,11 +93,77 @@ export type ApprovalRequest = z.infer<typeof ApprovalRequestSchema>;
 export const PermissionRuleSchema = z.object({ id, agentProfileId: id, toolPattern: z.string(), action: z.enum(['allow', 'ask', 'deny']), createdAt: timestamp });
 export type PermissionRule = z.infer<typeof PermissionRuleSchema>;
 
+export const ToolAccessKindSchema = z.enum(['read', 'write', 'destructive']);
+export type ToolAccessKind = z.infer<typeof ToolAccessKindSchema>;
+
+export const ToolPolicyQuickModeSchema = z.enum(['read-only', 'ask', 'write']);
+export type ToolPolicyQuickMode = z.infer<typeof ToolPolicyQuickModeSchema>;
+
+export const ToolPolicyRuleSchema = z.object({
+  id,
+  policyId: id,
+  toolPattern: z.string(),
+  actionOverride: z.enum(['allow', 'ask', 'deny']).nullable().optional(),
+});
+export type ToolPolicyRule = z.infer<typeof ToolPolicyRuleSchema>;
+
+export const ToolPolicySchema = z.object({
+  id,
+  agentProfileId: id,
+  name: z.string(),
+  icon: z.string().nullable().optional(),
+  parentPolicyId: z.string().nullable().optional(),
+  defaultContextTier: ContextTierSchema.nullable().optional(),
+  fallbackAction: z.enum(['allow', 'ask', 'deny']),
+  isDefault: z.boolean(),
+  rules: z.array(ToolPolicyRuleSchema).default([]),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+export type ToolPolicy = z.infer<typeof ToolPolicySchema>;
+
+export const RouterAgentOverrideSchema = z.object({
+  harness: HarnessTypeSchema.nullable().optional(),
+  model: z.string().nullable().optional(),
+  toolPolicyId: z.string().nullable().optional(),
+});
+export type RouterAgentOverride = z.infer<typeof RouterAgentOverrideSchema>;
+
+export const HarnessHookTriggerSchema = z.enum(['on_connect', 'on_stop', 'on_model_select']);
+export type HarnessHookTrigger = z.infer<typeof HarnessHookTriggerSchema>;
+
+export const HarnessHookActionSchema = z.enum(['preload_model', 'unload_model', 'http_webhook']);
+export type HarnessHookAction = z.infer<typeof HarnessHookActionSchema>;
+
+export const HarnessHookSchema = z.object({
+  id,
+  connectionId: z.string(),
+  name: z.string().min(1),
+  enabled: z.boolean().default(true),
+  trigger: HarnessHookTriggerSchema,
+  modelPattern: z.string().nullable().optional(),
+  action: HarnessHookActionSchema,
+  providerId: z.string().nullable().optional(),
+  model: z.string().nullable().optional(),
+  webhookUrl: z.string().nullable().optional(),
+  webhookMethod: z.enum(['POST', 'PUT', 'GET', 'PATCH', 'DELETE']).default('POST'),
+  webhookHeaders: z.record(z.string(), z.string()).default({}),
+  webhookBodyTemplate: z.string().nullable().optional(),
+  timeoutMs: z.number().int().min(500).max(60_000).default(10_000),
+  lastStatus: z.enum(['ok', 'error']).nullable().optional(),
+  lastDurationMs: z.number().int().nullable().optional(),
+  lastError: z.string().nullable().optional(),
+  lastRunAt: z.string().nullable().optional(),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+export type HarnessHook = z.infer<typeof HarnessHookSchema>;
+
 export const AuditLogEntrySchema = z.object({ id, agentProfileId: id, sessionId: id.optional(), toolName: z.string(), action: z.string(), createdAt: timestamp });
 export type AuditLogEntry = z.infer<typeof AuditLogEntrySchema>;
-export const RemoteMcpConfigSchema = z.object({ id, name: z.string(), url: z.string(), enabled: z.boolean() });
+export const RemoteMcpConfigSchema = z.object({ id, name: z.string(), url: z.string(), enabled: z.boolean(), icon: z.string().nullable().optional() });
 export type RemoteMcpConfig = z.infer<typeof RemoteMcpConfigSchema>;
-export const PluginConfigSchema = z.object({ id, name: z.string(), enabled: z.boolean(), config: z.record(z.string(), z.unknown()) });
+export const PluginConfigSchema = z.object({ id, name: z.string(), enabled: z.boolean(), icon: z.string().nullable().optional(), config: z.record(z.string(), z.unknown()) });
 export type PluginConfig = z.infer<typeof PluginConfigSchema>;
 export const WebSearchConfigSchema = z.object({ id, name: z.string(), provider: z.enum(['searxng', 'firecrawl', 'exa']), enabled: z.boolean(), config: z.record(z.string(), z.unknown()) });
 export type WebSearchConfig = z.infer<typeof WebSearchConfigSchema>;

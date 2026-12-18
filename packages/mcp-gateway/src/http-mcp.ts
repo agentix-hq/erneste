@@ -97,9 +97,18 @@ export async function handleMcpHttpRequest(
         tools: [
           {
             name: 'search_tools',
+            description:
+              'Inspect tool schemas. Pass `names` (array of tool names) to inspect multiple tools in one call, or `query` to search by keyword/provider prefix.',
             inputSchema: {
               type: 'object',
-              properties: { query: { type: 'string' } },
+              properties: {
+                query: { type: 'string' },
+                names: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: 'Exact tool names to inspect in a single batch call.',
+                },
+              },
             },
           },
           {
@@ -133,12 +142,24 @@ export async function handleMcpHttpRequest(
 
       let result: unknown;
       switch (name) {
-        case 'search_tools':
+        case 'search_tools': {
           if (args.query !== undefined && typeof args.query !== 'string') {
             return error(body.id, -32602, 'Invalid params');
           }
-          result = await gateway.search_tools(ctx, args.query);
+          if (
+            args.names !== undefined &&
+            (!Array.isArray(args.names) ||
+              !args.names.every((n) => typeof n === 'string'))
+          ) {
+            return error(body.id, -32602, 'Invalid params');
+          }
+          result = await gateway.search_tools(
+            ctx,
+            args.query,
+            args.names as string[] | undefined,
+          );
           break;
+        }
         case 'execute':
           if (
             typeof args.name !== 'string' ||

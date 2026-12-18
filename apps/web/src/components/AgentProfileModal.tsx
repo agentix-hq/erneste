@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pipette, Search } from 'lucide-react';
 import { ernesteApi, type Agent, type Sandbox, type Skill } from '../lib/api';
 import {
   Dialog,
@@ -13,9 +12,9 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Badge } from './ui/badge';
 import { MultiSelect, type MultiSelectGroup } from './ui/multi-select';
-import { allHatIconNames, HatIcon } from './HatIcon';
+import { IconPickerPopover } from './IconPickerPopover';
+import { ToolPolicyEditor, type ToolPolicyDraft } from './ToolPolicyEditor';
 import { ComposerPicker } from './ComposerPicker';
-import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
 import { Textarea } from './ui/textarea';
 import type { MetaCapability } from '../../../../packages/shared/src/index';
 const permissionActions = ['allow', 'ask', 'deny'] as const;
@@ -74,6 +73,7 @@ export function AgentProfileModal({
     agent?.metaCapabilities ?? [],
   );
   const [rules, setRules] = useState<Rule[]>([]);
+  const [toolPolicies, setToolPolicies] = useState<ToolPolicyDraft[]>([]);
   const [catalogSources, setCatalogSources] = useState<ToolCatalogSource[]>([]);
   const [pickerAction, setPickerAction] = useState<PermissionAction>('allow');
   const [selectedPatterns, setSelectedPatterns] = useState<string[]>([]);
@@ -102,43 +102,7 @@ export function AgentProfileModal({
   );
   const [busy, setBusy] = useState(false);
   const [loadingRules, setLoadingRules] = useState(Boolean(agent));
-  const [iconQuery, setIconQuery] = useState('');
   const agentId = agent?.id;
-
-  const filteredIcons = useMemo(() => {
-    const query = iconQuery.trim().toLowerCase();
-    if (!query) {
-      return [
-        'mustache',
-        'search',
-        'home',
-        'book',
-        'code',
-        'terminal',
-        'sparkles',
-        'Bot',
-        'Cpu',
-        'Rocket',
-        'Globe',
-        'Shield',
-        'Database',
-        'Wrench',
-        'Brain',
-        'Zap',
-        'Layers',
-        'Compass',
-      ];
-    }
-    const matches: string[] = [];
-    if ('mustache'.includes(query)) matches.push('mustache');
-    for (const iconName of allHatIconNames) {
-      if (iconName.toLowerCase().includes(query)) {
-        matches.push(iconName);
-        if (matches.length >= 60) break;
-      }
-    }
-    return matches;
-  }, [iconQuery]);
 
   useEffect(() => {
     let active = true;
@@ -158,6 +122,36 @@ export function AgentProfileModal({
   useEffect(() => {
     if (!agentId) return;
     const controller = new AbortController();
+    ernesteApi.toolPolicies
+      .list(agentId, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const policies = Array.isArray(res?.policies) ? res.policies : [];
+        setToolPolicies(
+          policies.map((p) => {
+            const overrides: Record<string, PermissionAction> = {};
+            const patterns = p.rules.map((r) => {
+              if (r.actionOverride && r.actionOverride !== p.fallbackAction) {
+                overrides[r.toolPattern] = r.actionOverride;
+              }
+              return r.toolPattern;
+            });
+            return {
+              id: p.id,
+              name: p.name,
+              icon: p.icon,
+              parentPolicyId: p.parentPolicyId,
+              fallbackAction: p.fallbackAction,
+              isDefault: p.isDefault,
+              patterns,
+              overrides,
+            };
+          }),
+        );
+      })
+      .catch(() => {
+        // ignore if cancelled
+      });
     ernesteApi.permissions
       .list(agentId, controller.signal)
       .then(({ rules }) => {
@@ -298,86 +292,13 @@ export function AgentProfileModal({
             <fieldset disabled={busy}>
               <div className="profile-identity-row">
               <div className="hat-editor">
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <button type="button" className="hat-editor-trigger" aria-label="Choose hat color and icon">
-                      <HatIcon color={hatColor} glyph={hatGlyph} size={40} />
-                    </button>
-                  </PopoverTrigger>
-                  <PopoverPortal>
-                    <PopoverContent className="hat-editor-popover w-80!" sideOffset={8} align="start">
-                      <div className="hat-editor-heading" id="hat-color-label">Color</div>
-                      <div role="group" aria-labelledby="hat-color-label" className="hat-editor-options items-center">
-                        {['#d9622b', '#2f855a', '#3182ce', '#805ad5', '#d69e2e'].map((color) => (
-                          <button key={color} type="button" aria-label={`Hat color ${color}`}
-                            aria-pressed={hatColor === color} onClick={() => setColor(color)}
-                            className="hat-color-option" style={{ background: color }} />
-                        ))}
-                        <label
-                          className="hat-color-option relative inline-flex cursor-pointer items-center justify-center border border-[var(--border)] bg-[var(--card)]"
-                          title="Pick custom color"
-                          style={{ background: hatColor }}
-                        >
-                          <Pipette size={13} className="text-white drop-shadow" />
-                          <input
-                            type="color"
-                            aria-label="Custom hat color"
-                            value={/^#[0-9a-fA-F]{6}$/.test(hatColor) ? hatColor : '#d9622b'}
-                            onChange={(e) => setColor(e.target.value)}
-                            className="sr-only"
-                          />
-                        </label>
-                        <Input
-                          aria-label="Custom hat color hex"
-                          value={hatColor}
-                          onChange={(e) => setColor(e.target.value)}
-                          placeholder="#d9622b"
-                          className="h-7 w-24 font-mono text-xs"
-                        />
-                      </div>
-                      <div className="hat-editor-heading flex items-center justify-between" id="hat-icon-label">
-                        <span>Icon</span>
-                        <span className="text-[11px] text-[var(--muted-foreground)]">
-                          {iconQuery.trim() ? `${filteredIcons.length}${filteredIcons.length === 60 ? '+' : ''} matches` : `${allHatIconNames.length + 1} icons`}
-                        </span>
-                      </div>
-                      <div className="relative mb-2">
-                        <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)]" />
-                        <Input
-                          aria-label="Search icons"
-                          value={iconQuery}
-                          onChange={(e) => setIconQuery(e.target.value)}
-                          placeholder="Search icons (e.g. bot, rocket, cloud)..."
-                          className="h-8 pl-7 text-xs"
-                        />
-                      </div>
-                      <div
-                        role="group"
-                        aria-labelledby="hat-icon-label"
-                        className="grid max-h-48 grid-cols-6 gap-1 overflow-y-auto pr-1"
-                      >
-                        {filteredIcons.map((glyph) => (
-                          <button
-                            key={glyph}
-                            type="button"
-                            aria-label={`Hat icon ${glyph}`}
-                            title={glyph}
-                            aria-pressed={hatGlyph === glyph}
-                            onClick={() => setGlyph(glyph)}
-                            className="hat-icon-option justify-center"
-                          >
-                            <HatIcon color={hatColor} glyph={glyph} size={30} />
-                          </button>
-                        ))}
-                        {filteredIcons.length === 0 && (
-                          <div className="col-span-6 py-4 text-center text-xs text-[var(--muted-foreground)]">
-                            No icons match "{iconQuery}"
-                          </div>
-                        )}
-                      </div>
-                    </PopoverContent>
-                  </PopoverPortal>
-                </Popover>
+                <IconPickerPopover
+                  hatMode="required"
+                  color={hatColor}
+                  onColorChange={setColor}
+                  glyph={hatGlyph}
+                  onGlyphChange={setGlyph}
+                />
               </div>
               <label>
                 {!agent && 'Name'}
@@ -541,126 +462,85 @@ export function AgentProfileModal({
                   })}
                 </div>
               </div>
-              <h3>Permission rules</h3>
-              {loadingRules && <p role="status">Loading permission rules…</p>}
-              {rules.map((rule) => (
-                <div className="settingrow gap-2" key={rule.key}>
-                  <Input
-                    aria-label="Tool pattern"
-                    disabled={Boolean(rule.id)}
-                    value={rule.toolPattern}
-                    onChange={(event) =>
-                      updateRule(rule.key, { toolPattern: event.target.value })
-                    }
-                  />
-                  <select
-                    aria-label="Permission action"
-                    disabled={Boolean(rule.id)}
-                    value={rule.action}
-                    onChange={(event) =>
-                      updateRule(rule.key, {
-                        action: event.target.value as PermissionAction,
-                      })
-                    }
-                  >
-                    {permissionActions.map((action) => (
-                      <option key={action}>{action}</option>
-                    ))}
-                  </select>
-                  <Badge>{rule.action}</Badge>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => void deleteRule(rule)}
-                  >
-                    Delete
-                  </Button>
-                </div>
-              ))}
-              <div className="mt-3 space-y-2">
-                <div className="flex items-center gap-2">
-                  <div className="min-w-0 flex-1">
-                    <MultiSelect
-                      groups={permissionSelectGroups}
-                      value={selectedPatterns}
-                      onValueChange={(next) => {
-                        const added = next.find((v) => !selectedPatterns.includes(v));
-                        if (!added) {
-                          setSelectedPatterns(next);
-                          return;
-                        }
-                        const srcForWildcard = catalogSources.find((s) => s.wildcard === added);
-                        if (srcForWildcard) {
-                          const toolSet = new Set(srcForWildcard.tools);
-                          setSelectedPatterns(next.filter((v) => v === added || !toolSet.has(v)));
-                          return;
-                        }
-                        const srcForTool = catalogSources.find((s) => s.tools.includes(added));
-                        if (srcForTool) {
-                          setSelectedPatterns(next.filter((v) => v !== srcForTool.wildcard));
-                          return;
-                        }
-                        setSelectedPatterns(next);
-                      }}
-                      placeholder="Select MCP servers, plugins, or specific tools..."
-                    />
-                  </div>
-                  <select
-                    aria-label="New rule action"
-                    className="mt-0! h-10 w-auto! text-xs"
-                    value={pickerAction}
-                    onChange={(e) => setPickerAction(e.target.value as PermissionAction)}
-                  >
-                    {permissionActions.map((action) => (
-                      <option key={action} value={action}>
-                        {action}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="flex items-center justify-between pt-1">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={loadingRules}
-                    onClick={() => {
-                      const key = crypto.randomUUID();
-                      setRules((current) => [
-                        ...current,
-                        { key, toolPattern: '', action: pickerAction },
-                      ]);
-                    }}
-                  >
-                    + Custom pattern
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    disabled={loadingRules || selectedPatterns.length === 0}
-                    onClick={() => {
-                      setRules((current) => {
-                        const existing = new Set(current.map((r) => `${r.toolPattern}::${r.action}`));
-                        const added: Rule[] = [];
-                        for (const pattern of selectedPatterns) {
-                          if (!existing.has(`${pattern}::${pickerAction}`)) {
-                            added.push({
-                              key: crypto.randomUUID(),
-                              toolPattern: pattern,
-                              action: pickerAction,
-                            });
-                          }
-                        }
-                        return [...current, ...added];
+              <h3>Tool Policies</h3>
+              {loadingRules && <p role="status">Loading tool policies…</p>}
+              <ToolPolicyEditor
+                policies={toolPolicies}
+                catalogSources={catalogSources}
+                disabled={busy || loadingRules}
+                onSavePolicy={async (draft) => {
+                  const rulesPayload = draft.patterns.map((toolPattern) => ({
+                    toolPattern,
+                    actionOverride: draft.overrides[toolPattern] ?? null,
+                  }));
+                  if (savedAgentId) {
+                    if (draft.id) {
+                      await ernesteApi.toolPolicies.update(savedAgentId, draft.id, {
+                        name: draft.name,
+                        icon: draft.icon ?? null,
+                        parentPolicyId: draft.parentPolicyId ?? null,
+                        fallbackAction: draft.fallbackAction,
+                        isDefault: draft.isDefault,
+                        rules: rulesPayload,
                       });
-                      setSelectedPatterns([]);
-                    }}
-                  >
-                    Add selected ({selectedPatterns.length})
-                  </Button>
-                </div>
-              </div>
+                    } else {
+                      await ernesteApi.toolPolicies.create(savedAgentId, {
+                        name: draft.name,
+                        icon: draft.icon ?? null,
+                        parentPolicyId: draft.parentPolicyId ?? null,
+                        fallbackAction: draft.fallbackAction,
+                        isDefault: draft.isDefault,
+                        rules: rulesPayload,
+                      });
+                    }
+                    const { policies } = await ernesteApi.toolPolicies.list(savedAgentId);
+                    setToolPolicies(
+                      policies.map((p) => {
+                        const overrides: Record<string, PermissionAction> = {};
+                        const patterns = p.rules.map((r) => {
+                          if (r.actionOverride && r.actionOverride !== p.fallbackAction) {
+                            overrides[r.toolPattern] = r.actionOverride;
+                          }
+                          return r.toolPattern;
+                        });
+                        return {
+                          id: p.id,
+                          name: p.name,
+                          icon: p.icon,
+                          parentPolicyId: p.parentPolicyId,
+                          fallbackAction: p.fallbackAction,
+                          isDefault: p.isDefault,
+                          patterns,
+                          overrides,
+                        };
+                      }),
+                    );
+                  } else {
+                    const id = draft.id ?? `local-${crypto.randomUUID().slice(0, 8)}`;
+                    setToolPolicies((prev) =>
+                      draft.id
+                        ? prev.map((p) => (p.id === draft.id ? { ...draft, id } : p))
+                        : [...prev, { ...draft, id }],
+                    );
+                  }
+                }}
+                onSetDefault={async (policyId) => {
+                  if (savedAgentId) {
+                    await ernesteApi.toolPolicies.update(savedAgentId, policyId, {
+                      isDefault: true,
+                    });
+                  }
+                  setToolPolicies((prev) =>
+                    prev.map((p) => ({ ...p, isDefault: p.id === policyId })),
+                  );
+                }}
+                onDeletePolicy={async (policyId) => {
+                  if (savedAgentId) {
+                    await ernesteApi.toolPolicies.delete(savedAgentId, policyId);
+                  }
+                  setToolPolicies((prev) => prev.filter((p) => p.id !== policyId));
+                }}
+              />
               <div className="mt-4 flex justify-end gap-3">
                 <Button
                   type="submit"

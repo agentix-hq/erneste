@@ -250,15 +250,64 @@ export function Sidebar({
   const pinnedProjects = projects.filter((p) => p.pinned && !p.archived);
   const filterActive = hasActiveSessionFilter(activePresetId, activeFilterCriteria);
 
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('erneste:sidebar-width'));
+      if (Number.isFinite(saved) && saved >= 180 && saved <= 440) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 256;
+  });
+  const [resizing, setResizing] = useState(false);
+
+  function startResize(e: React.PointerEvent<HTMLDivElement>) {
+    if (collapsed) return;
+    e.preventDefault();
+    setResizing(true);
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    let latestWidth = startWidth;
+    const onMove = (ev: PointerEvent) => {
+      latestWidth = Math.max(180, Math.min(440, Math.round(startWidth + (ev.clientX - startX))));
+      setSidebarWidth(latestWidth);
+    };
+    const onUp = () => {
+      setResizing(false);
+      try {
+        localStorage.setItem('erneste:sidebar-width', String(latestWidth));
+      } catch {
+        // ignore storage errors
+      }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
   return (
     <aside
       aria-label="Workspace sidebar"
       data-collapsed={collapsed || undefined}
+      style={!collapsed ? { width: sidebarWidth, minWidth: sidebarWidth } : undefined}
       className={
-        (collapsed ? 'w-16! min-w-16! max-w-16!' : 'min-[651px]:w-64!') +
-        ' overflow-hidden transition-[width] duration-150 [&_button]:rounded-md [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-[var(--accent)]'
+        (collapsed ? 'w-16! min-w-16! max-w-16!' : '') +
+        (resizing ? ' select-none' : ' transition-[width] duration-150') +
+        ' relative overflow-hidden [&_button]:rounded-md [&_button]:focus-visible:ring-2 [&_button]:focus-visible:ring-[var(--accent)]'
       }
     >
+      {!collapsed && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          onPointerDown={startResize}
+          className={`absolute top-0 right-0 z-20 h-full w-1.5 cursor-col-resize transition-colors ${
+            resizing ? 'bg-[var(--accent)]/60' : 'hover:bg-[var(--accent)]/35'
+          }`}
+        />
+      )}
       <div className={'brand ' + (collapsed ? 'flex-col justify-center gap-2 px-0!' : 'justify-between')}>
         <div
           role="button"
