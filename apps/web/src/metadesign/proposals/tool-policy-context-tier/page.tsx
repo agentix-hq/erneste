@@ -477,7 +477,7 @@ function RouterModalAfter() {
                           <PopoverContent
                             side="right"
                             align="start"
-                            sideOffset={14}
+                            sideOffset={46}
                             alignOffset={-6}
                             avoidCollisions={false}
                             className="w-[260px] border border-[var(--border)] bg-[var(--side)] p-0 shadow-xl"
@@ -554,7 +554,7 @@ function RouterModalAfter() {
                           <PopoverContent
                             side="right"
                             align="start"
-                            sideOffset={14}
+                            sideOffset={20}
                             alignOffset={-6}
                             avoidCollisions={false}
                             className="w-[260px] border border-[var(--border)] bg-[var(--side)] p-0 shadow-xl"
