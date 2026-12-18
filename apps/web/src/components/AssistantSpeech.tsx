@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import {
+  GEMINI_TTS_VOICES,
   speechSupported,
   useSpeech,
   voicePreference,
@@ -50,6 +51,8 @@ function VoicePickerDialog({
         setSelectedVoice(active.voiceURI ?? localStorage.getItem(voicePreference) ?? '');
       } else if (active.provider === 'openai') {
         setSelectedVoice(active.voice ?? active.voices?.[0] ?? '');
+      } else if (active.provider === 'gemini') {
+        setSelectedVoice(active.voice ?? GEMINI_TTS_VOICES[0]);
       } else {
         setSelectedVoice(active.voice ?? '');
       }
@@ -66,6 +69,8 @@ function VoicePickerDialog({
       setSelectedVoice(next.voiceURI ?? localStorage.getItem(voicePreference) ?? '');
     } else if (next.provider === 'openai') {
       setSelectedVoice(next.voice ?? next.voices?.[0] ?? '');
+    } else if (next.provider === 'gemini') {
+      setSelectedVoice(next.voice ?? GEMINI_TTS_VOICES[0]);
     } else {
       setSelectedVoice(next.voice ?? '');
     }
@@ -190,6 +195,26 @@ function VoicePickerDialog({
                 </label>
               )}
 
+              {selectedProvider?.provider === 'gemini' && (
+                <label className="block space-y-1">
+                  <span>Voice</span>
+                  <select
+                    value={selectedVoice}
+                    onChange={(e) => setSelectedVoice(e.target.value)}
+                  >
+                    {selectedProvider.voice &&
+                      !(GEMINI_TTS_VOICES as readonly string[]).includes(selectedProvider.voice) && (
+                        <option value={selectedProvider.voice}>{selectedProvider.voice}</option>
+                      )}
+                    {GEMINI_TTS_VOICES.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
               {selectedProvider?.provider === 'wyoming' && (
                 <p className="text-xs text-[var(--muted-foreground)]">
                   Wyoming TTS playback is not yet supported in the browser.
@@ -249,7 +274,7 @@ export function useAssistantSpeech(text: string, complete: boolean) {
     speech.speak(extractReadableText(), override);
   }
 
-  const hasServerOutput = speech.outputProviders.some((p) => p.provider === 'openai');
+  const hasServerOutput = speech.outputProviders.some((p) => p.provider === 'openai' || p.provider === 'gemini');
   const canSpeak =
     (speechSupported || hasServerOutput) &&
     ((complete && Boolean(text.trim())) || speech.active);

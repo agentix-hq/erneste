@@ -14,6 +14,8 @@ import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from './ui/pop
 import { Switch } from './ui/switch';
 import { VoicePlayground } from './VoicePlayground';
 import {
+  GEMINI_TTS_MODELS,
+  GEMINI_TTS_VOICES,
   speechSupported,
   useDictation,
   useSpeech,
@@ -31,9 +33,10 @@ function makeId(prefix: string) {
     : `${prefix}-${Date.now().toString(36)}`;
 }
 
-function providerTypeLabel(kind: 'wyoming' | 'openai' | 'browser') {
+function providerTypeLabel(kind: 'wyoming' | 'openai' | 'browser' | 'gemini') {
   if (kind === 'wyoming') return 'Wyoming';
   if (kind === 'openai') return 'OpenAI-compatible';
+  if (kind === 'gemini') return 'Gemini TTS';
   return 'Browser';
 }
 
@@ -81,7 +84,7 @@ export function VoiceSettings() {
   const [outputDialogOpen, setOutputDialogOpen] = useState(false);
   const [editingOutputId, setEditingOutputId] = useState<string | null>(null);
   const [outputName, setOutputName] = useState('');
-  const [outputType, setOutputType] = useState<'browser' | 'wyoming' | 'openai'>('browser');
+  const [outputType, setOutputType] = useState<'browser' | 'wyoming' | 'openai' | 'gemini'>('browser');
   const [outputVoiceUri, setOutputVoiceUri] = useState('');
   const [outputHost, setOutputHost] = useState('');
   const [outputPort, setOutputPort] = useState('10200');
@@ -363,6 +366,16 @@ export function VoiceSettings() {
       setOutputApiKey('');
       setOutputHasKey(false);
       setOutputClearKey(false);
+    } else if (p.provider === 'gemini') {
+      setOutputBaseUrl(p.baseUrl ?? '');
+      setOutputModel(p.model);
+      setOutputVoice(p.voice ?? GEMINI_TTS_VOICES[0]);
+      setOutputApiKey('');
+      setOutputHasKey(Boolean(p.hasKey));
+      setOutputClearKey(false);
+      setOutputVoiceUri('');
+      setOutputHost('');
+      setOutputPort('10200');
     } else {
       setOutputBaseUrl(p.baseUrl ?? '');
       setOutputModel(p.model);
@@ -401,6 +414,17 @@ export function VoiceSettings() {
         host: outputHost.trim(),
         port: Number(outputPort) || 10200,
         ...(outputVoice.trim() ? { voice: outputVoice.trim() } : {}),
+      };
+    } else if (outputType === 'gemini') {
+      nextItem = {
+        id,
+        name: trimmedName,
+        active: isActive,
+        provider: 'gemini',
+        model: outputModel.trim() || GEMINI_TTS_MODELS[0],
+        ...(outputVoice.trim() ? { voice: outputVoice.trim() } : {}),
+        ...(outputBaseUrl.trim() ? { baseUrl: outputBaseUrl.trim() } : {}),
+        ...(outputClearKey ? { apiKey: '' } : outputApiKey ? { apiKey: outputApiKey } : {}),
       };
     } else {
       nextItem = {
@@ -738,7 +762,7 @@ export function VoiceSettings() {
                         Active
                       </Badge>
                     )}
-                    {p.provider === 'openai' && p.hasKey && (
+                    {(p.provider === 'openai' || p.provider === 'gemini') && p.hasKey && (
                       <Badge className="shrink-0 px-1.5 py-0 text-[10px]">Key saved</Badge>
                     )}
                   </span>
@@ -747,7 +771,9 @@ export function VoiceSettings() {
                       ? browserVoiceLabel(p.voiceURI)
                       : p.provider === 'wyoming'
                         ? `${p.host}:${p.port}${p.voice ? ` · ${p.voice}` : ''}`
-                        : `${p.baseUrl} · ${p.model}${p.voice ? ` · ${p.voice}` : ''}`}
+                        : p.provider === 'gemini'
+                          ? `${p.model}${p.voice ? ` · ${p.voice}` : ''}${p.baseUrl ? ` · ${p.baseUrl}` : ' · generativelanguage.googleapis.com'}`
+                          : `${p.baseUrl} · ${p.model}${p.voice ? ` · ${p.voice}` : ''}`}
                   </small>
                 </span>
                 {status?.canConfigure && (
@@ -1098,13 +1124,19 @@ export function VoiceSettings() {
               <span>Provider type</span>
               <select
                 value={outputType}
-                onChange={(e) =>
-                  setOutputType(e.target.value as 'browser' | 'wyoming' | 'openai')
-                }
+                onChange={(e) => {
+                  const nextType = e.target.value as 'browser' | 'wyoming' | 'openai' | 'gemini';
+                  setOutputType(nextType);
+                  if (nextType === 'gemini') {
+                    if (!outputModel.trim()) setOutputModel(GEMINI_TTS_MODELS[0]);
+                    if (!outputVoice.trim()) setOutputVoice(GEMINI_TTS_VOICES[0]);
+                  }
+                }}
               >
                 <option value="browser">Browser speech</option>
                 <option value="wyoming">Wyoming</option>
                 <option value="openai">OpenAI-compatible</option>
+                <option value="gemini">Gemini TTS</option>
               </select>
             </label>
             {outputType === 'browser' && (
@@ -1200,6 +1232,66 @@ export function VoiceSettings() {
                 )}
               </>
             )}
+            {outputType === 'gemini' && (
+              <>
+                <label className="block space-y-1">
+                  <span>Model ID</span>
+                  <Input
+                    list="gemini-tts-models"
+                    value={outputModel}
+                    placeholder={GEMINI_TTS_MODELS[0]}
+                    onChange={(e) => setOutputModel(e.target.value)}
+                  />
+                  <datalist id="gemini-tts-models">
+                    {GEMINI_TTS_MODELS.map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                </label>
+                <label className="block space-y-1">
+                  <span>Voice</span>
+                  <select
+                    value={outputVoice || GEMINI_TTS_VOICES[0]}
+                    onChange={(e) => setOutputVoice(e.target.value)}
+                  >
+                    {outputVoice && !(GEMINI_TTS_VOICES as readonly string[]).includes(outputVoice) && (
+                      <option value={outputVoice}>{outputVoice}</option>
+                    )}
+                    {GEMINI_TTS_VOICES.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span>API key</span>
+                  <Input
+                    type="password"
+                    autoComplete="new-password"
+                    value={outputApiKey}
+                    placeholder={outputHasKey && !outputClearKey ? 'Key saved' : 'AIza...'}
+                    onChange={(e) => {
+                      setOutputApiKey(e.target.value);
+                      setOutputClearKey(false);
+                    }}
+                  />
+                </label>
+                {outputHasKey && !outputClearKey && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setOutputClearKey(true)}>
+                    Clear saved key
+                  </Button>
+                )}
+                <label className="block space-y-1">
+                  <span>Base URL (optional)</span>
+                  <Input
+                    value={outputBaseUrl}
+                    placeholder="https://generativelanguage.googleapis.com"
+                    onChange={(e) => setOutputBaseUrl(e.target.value)}
+                  />
+                </label>
+              </>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="ghost" onClick={() => setOutputDialogOpen(false)}>
                 Cancel
@@ -1212,7 +1304,9 @@ export function VoiceSettings() {
                     ? !outputHost.trim() || !Number(outputPort)
                     : outputType === 'openai'
                       ? !outputBaseUrl.trim() || !outputModel.trim()
-                      : false)
+                      : outputType === 'gemini'
+                        ? !outputModel.trim() || ((!outputHasKey || outputClearKey) && !outputApiKey.trim())
+                        : false)
                 }
                 onClick={() => void saveOutputDialog()}
               >
