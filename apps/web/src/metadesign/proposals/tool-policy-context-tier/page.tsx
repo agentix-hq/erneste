@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Cpu, GitFork, Layers, Shield, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, GitFork, Layers, Shield, X } from 'lucide-react';
 import { ProposalShell, type ProposalVariant } from '../../components/ProposalShell';
 import {
   ToolPolicyEditor,
@@ -7,7 +7,8 @@ import {
   type ToolPolicyDraft,
 } from '../../../components/ToolPolicyEditor';
 import { MultiSelect } from '../../../components/ui/multi-select';
-import type { Agent, Sandbox } from '../../../lib/api';
+import { Popover, PopoverContent, PopoverTrigger } from '../../../components/ui/popover';
+import type { Agent } from '../../../lib/api';
 
 type ContextTier = 'compact' | 'standard' | 'full';
 type FallbackAction = 'allow' | 'ask' | 'deny';
@@ -361,6 +362,8 @@ function RouterModalBefore() {
 }
 
 function RouterModalAfter() {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
   const [whitelist, setWhitelist] = useState<string[]>(['agent-dev', 'agent-home', 'agent-research']);
   const [blacklist, setBlacklist] = useState<string[]>([]);
   const [fallbackAgentId, setFallbackAgentId] = useState('agent-dev');
@@ -372,18 +375,22 @@ function RouterModalAfter() {
     'agent-research': { model: '', toolPolicyId: '' },
   });
 
-  const agentGroups = [
+  const blacklistGroups = [
     {
       heading: 'Agents',
-      options: FIXTURE_AGENTS.map((a) => ({ label: a.name, value: a.id, hint: a.id })),
+      options: FIXTURE_AGENTS.map((a) => ({ label: a.name, value: a.id })),
     },
   ];
 
-  const eligibleAgents = MOCK_ROUTER_AGENTS.filter((a) => {
-    if (blacklist.includes(a.id)) return false;
-    if (whitelist.length > 0 && !whitelist.includes(a.id)) return false;
-    return true;
-  });
+  const filteredAgents = MOCK_ROUTER_AGENTS.filter((a) =>
+    a.name.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+
+  function toggleAgent(id: string) {
+    setWhitelist((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  }
 
   function updateOverride(agentId: string, patch: Partial<{ model: string; toolPolicyId: string }>) {
     setOverrides((prev) => ({
@@ -396,14 +403,141 @@ function RouterModalAfter() {
     <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--side)] p-4">
       <div className="space-y-1.5">
         <span className="text-xs text-[var(--muted)]">
-          Allowed Agents (Whitelist — if set, only these agents are visible to the router)
+          Allowed Agents (Whitelist — click to pick agents &amp; set per-agent Model / Tool Policy overrides)
         </span>
-        <MultiSelect
-          groups={agentGroups}
-          value={whitelist}
-          onValueChange={setWhitelist}
-          placeholder="All agents (no whitelist)"
-        />
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-left text-xs text-[var(--text)]"
+            >
+              <div className="flex flex-wrap items-center gap-1">
+                {whitelist.length === 0 ? (
+                  <span className="text-[var(--muted)]">All agents (no whitelist)</span>
+                ) : (
+                  whitelist.map((id) => {
+                    const ag = MOCK_ROUTER_AGENTS.find((a) => a.id === id);
+                    if (!ag) return null;
+                    const ov = overrides[id];
+                    const hasOv = Boolean(ov?.model || ov?.toolPolicyId);
+                    return (
+                      <span
+                        key={id}
+                        className="inline-flex items-center gap-1 rounded bg-[var(--card)] px-1.5 py-0.5 text-[11px] text-[var(--text)]"
+                      >
+                        {ag.name}
+                        {hasOv && <span className="h-1.5 w-1.5 rounded-full bg-[#d9622b]" title="Has model or policy override" />}
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleAgent(id);
+                          }}
+                          className="text-[var(--muted)] hover:text-[var(--text)]"
+                        >
+                          <X className="h-3 w-3" />
+                        </span>
+                      </span>
+                    );
+                  })
+                )}
+              </div>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="start"
+            className="w-[460px] max-w-[90vw] border border-[var(--border)] bg-[var(--side)] p-0 shadow-lg"
+          >
+            <div className="border-b border-[var(--border)] px-3 py-2">
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search agents..."
+                className="w-full bg-transparent text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
+              />
+            </div>
+            <div className="p-2">
+              <div className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                Agents
+              </div>
+              <div className="space-y-1">
+                {filteredAgents.map((agent) => {
+                  const checked = whitelist.includes(agent.id);
+                  const ov = overrides[agent.id] ?? { model: '', toolPolicyId: '' };
+                  return (
+                    <div
+                      key={agent.id}
+                      onClick={() => toggleAgent(agent.id)}
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-[var(--card)]"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                            checked
+                              ? 'border-[#d9622b] bg-[#d9622b] text-white'
+                              : 'border-[var(--border)] bg-transparent'
+                          }`}
+                        >
+                          {checked && <Check className="h-3 w-3" />}
+                        </span>
+                        <span className="truncate font-medium text-[var(--text)]">{agent.name}</span>
+                      </div>
+
+                      <div
+                        className="flex shrink-0 items-center gap-1.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <select
+                          aria-label={`${agent.name} model override`}
+                          value={ov.model}
+                          onChange={(e) => updateOverride(agent.id, { model: e.target.value })}
+                          className="h-6 max-w-[130px] rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-[10px] text-[var(--text)]"
+                        >
+                          {MOCK_MODEL_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.value === '' ? 'Default model' : opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label={`${agent.name} tool policy override`}
+                          value={ov.toolPolicyId}
+                          onChange={(e) => updateOverride(agent.id, { toolPolicyId: e.target.value })}
+                          className="h-6 max-w-[135px] rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 text-[10px] text-[var(--text)]"
+                        >
+                          <option value="">Default policy</option>
+                          {agent.policies.map((pol) => (
+                            <option key={pol.id} value={pol.id}>
+                              {pol.name} ({pol.defaultContextTier})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="flex items-center justify-between border-t border-[var(--border)] px-3 py-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setWhitelist([])}
+                className="text-[var(--muted)] hover:text-[var(--text)]"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="font-medium text-[var(--text)]"
+              >
+                Close
+              </button>
+            </div>
+          </PopoverContent>
+        </Popover>
       </div>
 
       <div className="space-y-1.5">
@@ -411,7 +545,7 @@ function RouterModalAfter() {
           Excluded Agents (Blacklist — recommended: agents never passed to the router)
         </span>
         <MultiSelect
-          groups={agentGroups}
+          groups={blacklistGroups}
           value={blacklist}
           onValueChange={setBlacklist}
           placeholder="None excluded"
@@ -435,81 +569,6 @@ function RouterModalAfter() {
             </option>
           ))}
         </select>
-      </div>
-
-      <div className="space-y-2 border-t border-[var(--border)] pt-3">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-[var(--text)]">
-            Per-Agent Model &amp; Tool Policy Overrides
-          </span>
-          <span className="text-[10px] text-[var(--muted)]">
-            {eligibleAgents.length} eligible
-          </span>
-        </div>
-
-        {eligibleAgents.map((agent) => {
-          const ov = overrides[agent.id] ?? { model: '', toolPolicyId: '' };
-          const selectedPolicy =
-            agent.policies.find((p) => p.id === ov.toolPolicyId) ?? agent.policies[0];
-          const isModelCompact =
-            ov.model === 'gpt-5.4-mini' || ov.model === 'qwen3-14b-local';
-          const effectiveTier: ContextTier = isModelCompact
-            ? 'compact'
-            : selectedPolicy.defaultContextTier;
-
-          return (
-            <div
-              key={agent.id}
-              className="rounded-md border border-[var(--border)] bg-[var(--card)] p-2.5 text-xs"
-            >
-              <div className="mb-2 flex items-center justify-between">
-                <span className="font-medium text-[var(--text)]">{agent.name}</span>
-                <span className="inline-flex items-center gap-1 rounded bg-[var(--bg)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
-                  <Layers className="h-3 w-3" />
-                  Effective: <strong className="capitalize text-[var(--text)]">{effectiveTier}</strong>
-                  {isModelCompact ? ' (model)' : ' (policy)'}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <label className="m-0! space-y-1">
-                  <span className="inline-flex items-center gap-1 text-[10px] text-[var(--muted)]">
-                    <Cpu className="h-3 w-3" /> Model
-                  </span>
-                  <select
-                    value={ov.model}
-                    onChange={(e) => updateOverride(agent.id, { model: e.target.value })}
-                    className="mt-0! w-full text-[11px]"
-                  >
-                    {MOCK_MODEL_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.value === '' ? `Agent default (${agent.defaultModel})` : opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="m-0! space-y-1">
-                  <span className="inline-flex items-center gap-1 text-[10px] text-[var(--muted)]">
-                    <Shield className="h-3 w-3" /> Tool Policy
-                  </span>
-                  <select
-                    value={ov.toolPolicyId}
-                    onChange={(e) => updateOverride(agent.id, { toolPolicyId: e.target.value })}
-                    className="mt-0! w-full text-[11px]"
-                  >
-                    <option value="">Agent default ({agent.policies[0].name})</option>
-                    {agent.policies.map((pol) => (
-                      <option key={pol.id} value={pol.id}>
-                        {pol.name} · {pol.defaultContextTier}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </div>
-          );
-        })}
       </div>
     </div>
   );
