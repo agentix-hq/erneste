@@ -556,3 +556,138 @@ test('AIR Voice plugin tests connection, auto-imports STT/TTS models, syncs addi
   expect(settingsAfterDisconnect.outputProviders.map((p: { id: string }) => p.id)).toEqual(['browser-default']);
   expect(seenAuth.every((a) => a !== null)).toBe(true);
 });
+
+test('Gemini TTS output provider persists encrypted key and /api/voice/speak returns WAV from PCM inlineData', async () => {
+  const previousKey = process.env.ERNESTE_SECRET_KEY;
+  process.env.ERNESTE_SECRET_KEY = 'gemini-tts-test-secret';
+  cleanup.push(() => {
+    if (previousKey === undefined) delete process.env.ERNESTE_SECRET_KEY;
+    else process.env.ERNESTE_SECRET_KEY = previousKey;
+  });
+
+  const pcmPayload = Buffer.from([0x01, 0x00, 0x02, 0x00, 0xff, 0x7f, 0x00, 0x80]);
+  const seenRequests: Array<{ path: string; apiKey: string | null; body: unknown }> = [];
+
+  const mockGemini = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      const body = await req.json();
+      seenRequests.push({
+        path: url.pathname,
+        apiKey: req.headers.get('x-goog-api-key'),
+        body,
+      });
+      if (url.pathname.includes('fail-model')) {
+        return Response.json(
+          { error: { code: 400, message: 'Unsupported voice', status: 'INVALID_ARGUMENT' } },
+          { status: 400 },
+        );
+      }
+      return Response.json({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: 'audio/L16;codec=pcm;rate=24000',
+                    data: pcmPayload.toString('base64'),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      });
+    },
+  });
+  cleanup.push(() => mockGemini.stop());
+
+  const { request } = await setup();
+  const baseUrl = `http://127.0.0.1:${mockGemini.port}`;
+
+  const saveRes = await request(
+    'settings',
+    'PUT',
+    JSON.stringify({
+      providers: [],
+      outputProviders: [
+        {
+          id: 'gemini-flash-tts',
+          name: 'Gemini 2.5 Flash TTS',
+          active: true,
+          provider: 'gemini',
+          model: 'gemini-2.5-flash-preview-tts',
+          voice: 'Kore',
+          baseUrl,
+          apiKey: 'AIzaTestKey123',
+        },
+        {
+          id: 'gemini-fail-tts',
+          name: 'Gemini Fail TTS',
+          active: false,
+          provider: 'gemini',
+          model: 'fail-model',
+          voice: 'Puck',
+          baseUrl,
+          apiKey: 'AIzaTestKey123',
+        },
+      ],
+    }),
+  );
+  expect(saveRes.status).toBe(200);
+
+  const settingsRes = await request('settings');
+  expect(settingsRes.status).toBe(200);
+  const settings = await settingsRes.json();
+  expect(settings.outputProviders[0]).toMatchObject({
+    id: 'gemini-flash-tts',
+    provider: 'gemini',
+    model: 'gemini-2.5-flash-preview-tts',
+    voice: 'Kore',
+    hasKey: true,
+  });
+  expect(settings.outputProviders[0].apiKey).toBeUndefined();
+  expect(settings.outputProviders[0].keyEnc).toBeUndefined();
+
+  // Synthesize speech using the active Gemini TTS provider with a voice override
+  const speakRes = await request(
+    'speak',
+    'POST',
+    JSON.stringify({ text: 'Hello from Gemini TTS!', voice: 'Aoede' }),
+  );
+  expect(speakRes.status).toBe(200);
+  expect(speakRes.headers.get('content-type')).toBe('audio/wav');
+  const wav = Buffer.from(await speakRes.arrayBuffer());
+  expect(wav.subarray(0, 4).toString('ascii')).toBe('RIFF');
+  expect(wav.subarray(8, 12).toString('ascii')).toBe('WAVE');
+  expect(wav.readUInt32LE(24)).toBe(24000);
+  expect(wav.subarray(44)).toEqual(pcmPayload);
+
+  expect(seenRequests[0]).toEqual({
+    path: '/v1beta/models/gemini-2.5-flash-preview-tts:generateContent',
+    apiKey: 'AIzaTestKey123',
+    body: {
+      contents: [{ parts: [{ text: 'Hello from Gemini TTS!' }] }],
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: 'Aoede' },
+          },
+        },
+      },
+    },
+  });
+
+  // Upstream error surfaces clearly
+  const failRes = await request(
+    'speak',
+    'POST',
+    JSON.stringify({ text: 'Test failure', providerId: 'gemini-fail-tts' }),
+  );
+  expect(failRes.status).toBe(502);
+  const failBody = await failRes.json();
+  expect(failBody.error).toContain('Unsupported voice');
+});
