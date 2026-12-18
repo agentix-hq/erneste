@@ -183,7 +183,7 @@ export function createScheduledTasksRoutes(deps: {
     }
 
     let nextRunAt = existing.nextRunAt;
-    if (scheduleChanged || patch.enabled !== undefined) {
+    if (scheduleChanged || patch.enabled !== undefined || patch.state !== undefined) {
       if (nextEnabled && nextState !== 'paused' && nextState !== 'done') {
         const computed = computeNextRunAt(nextScheduleKind, nextScheduleExpr, nextTimezone, new Date());
         if (!computed) {

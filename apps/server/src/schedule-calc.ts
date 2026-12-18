@@ -262,15 +262,18 @@ export function computeNextRunAt(
   // Start at the next whole minute strictly after afterDate.
   // Skip ahead by larger increments when month/day/hour don't match so multi-year
   // schedules (e.g., Feb 29 leap-day crons) resolve in milliseconds.
+  // Subtract 60m from day jumps so a 23-hour DST spring-forward day never overshoots 00:00.
+  const skipDay = (parts: { hour: number; minute: number }) => {
+    const minsLeftInDay = (23 - parts.hour) * 60 + (60 - parts.minute);
+    return Math.max(60, minsLeftInDay - 60) * 60_000;
+  };
   let cursorMs = Math.floor(afterDate.getTime() / 60_000) * 60_000 + 60_000;
   const endMs = cursorMs + MAX_CRON_SEARCH_DAYS * 24 * 60 * 60_000;
   while (cursorMs < endMs) {
     const candidate = new Date(cursorMs);
     const parts = getZonedParts(candidate, timezone);
     if (!parsed.months.has(parts.month)) {
-      // Advance by 24h (safe across DST) while still checking every day boundary
-      const minsLeftInDay = (23 - parts.hour) * 60 + (60 - parts.minute);
-      cursorMs += Math.max(60, minsLeftInDay) * 60_000;
+      cursorMs += skipDay(parts);
       continue;
     }
     const domMatch = parsed.doms.has(parts.day);
@@ -284,8 +287,7 @@ export function computeNextRunAt(
             ? domMatch
             : domMatch || dowMatch;
     if (!dayMatches) {
-      const minsLeftInDay = (23 - parts.hour) * 60 + (60 - parts.minute);
-      cursorMs += Math.max(60, minsLeftInDay) * 60_000;
+      cursorMs += skipDay(parts);
       continue;
     }
     if (!parsed.hours.has(parts.hour)) {
