@@ -6,10 +6,8 @@ import {
   type ToolCatalogSourceItem,
   type ToolPolicyDraft,
 } from '../../../components/ToolPolicyEditor';
-import { ComposerPicker } from '../../../components/ComposerPicker';
-import { RouterModal } from '../../../components/RouterModal';
-import { Button } from '../../../components/ui/button';
-import type { Agent, DirectApiProvider, RouterConfig, Sandbox, Session } from '../../../lib/api';
+import { MultiSelect } from '../../../components/ui/multi-select';
+import type { Agent, Sandbox } from '../../../lib/api';
 
 type ContextTier = 'compact' | 'standard' | 'full';
 type FallbackAction = 'allow' | 'ask' | 'deny';
@@ -60,31 +58,6 @@ const FIXTURE_POLICIES: ToolPolicyDraft[] = [
   },
 ];
 
-const FIXTURE_SANDBOXES: Sandbox[] = [
-  {
-    harness: 'antigravity',
-    kind: 'antigravity',
-    name: 'Antigravity',
-    status: 'running',
-    added: true,
-    models: [
-      { id: 'gemini-3-pro', name: 'Gemini 3 Pro' },
-      { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' },
-    ],
-  },
-  {
-    harness: 'codex',
-    kind: 'codex',
-    name: 'Codex',
-    status: 'stopped',
-    added: true,
-    models: [
-      { id: 'gpt-5.4-mini', name: 'GPT-5.4 Mini' },
-      { id: 'o4-mini', name: 'o4-mini' },
-    ],
-  },
-];
-
 const FIXTURE_AGENTS: Agent[] = [
   {
     id: 'agent-dev',
@@ -124,25 +97,6 @@ const FIXTURE_AGENTS: Agent[] = [
   } as Agent,
 ];
 
-const FIXTURE_ROUTER: RouterConfig = {
-  id: 'router-default',
-  name: 'Default Smart Router',
-  description: 'Routes incoming prompts to the best specialized agent',
-  instructions: '',
-  engineType: 'harness',
-  harness: 'codex',
-  model: 'gpt-5.4-mini',
-  directProviderId: null,
-  whitelistAgentIds: ['agent-dev', 'agent-home', 'agent-research'],
-  blacklistAgentIds: [],
-  fallbackAgentId: 'agent-dev',
-  enabled: true,
-  createdAt: '2026-01-01T00:00:00Z',
-  updatedAt: '2026-01-01T00:00:00Z',
-} as RouterConfig;
-
-const FIXTURE_DIRECT_PROVIDERS: DirectApiProvider[] = [];
-
 function ToolPolicyEditorBefore() {
   const [policies, setPolicies] = useState<ToolPolicyDraft[]>(FIXTURE_POLICIES);
 
@@ -165,37 +119,6 @@ function ToolPolicyEditorBefore() {
         setPolicies((prev) => prev.filter((p) => p.id !== policyId));
       }}
     />
-  );
-}
-
-function ComposerPickerBefore() {
-  const [session, setSession] = useState<
-    Pick<
-      Session,
-      'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId' | 'routedToAgentId'
-    >
-  >({
-    harness: 'antigravity',
-    model: 'claude-sonnet-4-6',
-    thinkingLevel: 'medium',
-    contextTier: 'standard',
-    guardianReview: false,
-    routerId: null,
-    routedToAgentId: null,
-  });
-
-  return (
-    <div className="flex flex-col items-center justify-center gap-3 py-6">
-      <ComposerPicker
-        session={session}
-        sandboxes={FIXTURE_SANDBOXES}
-        routers={[FIXTURE_ROUTER]}
-        onChange={(patch) => setSession((prev) => ({ ...prev, ...patch }))}
-      />
-      <p className="text-[11px] text-muted-foreground">
-        Click the production ComposerPicker above to see the per-session Context Tier selector.
-      </p>
-    </div>
   );
 }
 
@@ -378,27 +301,61 @@ const MOCK_MODEL_OPTIONS = [
 ];
 
 function RouterModalBefore() {
-  const [open, setOpen] = useState(false);
+  const [whitelist, setWhitelist] = useState<string[]>(['agent-dev', 'agent-home', 'agent-research']);
+  const [blacklist, setBlacklist] = useState<string[]>([]);
+  const [fallbackAgentId, setFallbackAgentId] = useState('agent-dev');
+
+  const agentGroups = [
+    {
+      heading: 'Agents',
+      options: FIXTURE_AGENTS.map((a) => ({ label: a.name, value: a.id, hint: a.id })),
+    },
+  ];
 
   return (
-    <div className="flex flex-col items-center justify-center gap-3 py-6 text-center">
-      <Button type="button" variant="secondary" onClick={() => setOpen(true)}>
-        Open Production Edit Router Modal
-      </Button>
-      <p className="max-w-xs text-[11px] text-muted-foreground">
-        Opens the actual production <code>RouterModal</code> — only Whitelist/Blacklist &amp; Fallback Agent are configurable, with no per-agent Model or Tool Policy overrides.
-      </p>
-      {open && (
-        <RouterModal
-          router={FIXTURE_ROUTER}
-          agents={FIXTURE_AGENTS}
-          sandboxes={FIXTURE_SANDBOXES}
-          directProviders={FIXTURE_DIRECT_PROVIDERS}
-          onClose={() => setOpen(false)}
-          onSaved={() => setOpen(false)}
-          onError={() => {}}
+    <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--side)] p-4">
+      <div className="space-y-1.5">
+        <span className="text-xs text-[var(--muted)]">
+          Allowed Agents (Whitelist — if set, only these agents are visible to the router)
+        </span>
+        <MultiSelect
+          groups={agentGroups}
+          value={whitelist}
+          onValueChange={setWhitelist}
+          placeholder="All agents (no whitelist)"
         />
-      )}
+      </div>
+
+      <div className="space-y-1.5">
+        <span className="text-xs text-[var(--muted)]">
+          Excluded Agents (Blacklist — recommended: agents never passed to the router)
+        </span>
+        <MultiSelect
+          groups={agentGroups}
+          value={blacklist}
+          onValueChange={setBlacklist}
+          placeholder="None excluded"
+        />
+      </div>
+
+      <div className="my-3 flex items-center justify-between gap-4 text-[var(--muted)]">
+        <label htmlFor="proposal-router-fallback-before" className="m-0! text-sm">
+          Fallback Agent
+        </label>
+        <select
+          id="proposal-router-fallback-before"
+          className="mt-0! w-auto!"
+          value={fallbackAgentId}
+          onChange={(e) => setFallbackAgentId(e.target.value)}
+        >
+          <option value="">First eligible agent</option>
+          {FIXTURE_AGENTS.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+      </div>
     </div>
   );
 }
