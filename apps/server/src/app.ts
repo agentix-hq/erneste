@@ -17,11 +17,13 @@ import { compactSessionForHandoff } from '@erneste/acp-bridge';
 import { handleMcpHttpRequest, HOST_PROCESS_WARNING, verifyPluginArtifact, type ApprovalChoice, type PluginManifest } from '@erneste/mcp-gateway';
 import { buildTurnOnePreamble, generateIdentityLayer, startInteractiveLogin, type ContextTier, type Harness, type HarnessAuthInfo, type HarnessLoginSession } from '@erneste/sandbox';
 import {
+  buildAvailableSkillsBlock,
   buildAvailableToolsBlock,
   isContextTierDrop,
   resolveEffectiveContextTier,
   type AdvertisedToolDef,
 } from './context-tier';
+import { isSkillEligibleForTier } from './skills';
 import { createRuntime, type ErnesteRuntime } from './runtime';
 import { UpdateService, type UpdateChannel } from './update-service';
 import { createAuth, createAuthHandler } from './auth';
@@ -956,8 +958,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     )
 
     .delete('/api/skills/:id', (c) => {
-      runtime.skillsService.deleteSkill(c.req.param('id'));
-      return c.json({ ok: true });
+      try {
+        runtime.skillsService.deleteSkill(c.req.param('id'));
+        return c.json({ ok: true });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : 'Cannot delete skill' }, 400);
+      }
     })
 
     .get('/api/agents/:id/skills', (c) => {
@@ -1893,6 +1899,14 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               byProvider,
             });
           }
+          const availableSkillsBlock =
+            starting || handoff
+              ? buildAvailableSkillsBlock({
+                  slugs: assignedSkills
+                    .filter((s) => isSkillEligibleForTier(s.minContextTier, currentSession.contextTier as ContextTier))
+                    .map((s) => s.slug),
+                })
+              : '';
           const preamble = starting || handoff ? buildTurnOnePreamble(effectiveIdentity) : '';
           const compactedContextBlock =
             starting && !handoff && currentSession.compactedSummary
@@ -1917,7 +1931,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           const invokedSkillsBlock = invokedSkills
             .map((s) => `<invoked-skill slug="${s.slug}">\n${s.content}\n</invoked-skill>`)
             .join('\n\n');
-          const prompt = [preamble, availableToolsBlock, handoff?.content, compactedContextBlock, historyBlock, invokedSkillsBlock, content].filter(Boolean).join('\n\n');
+          const prompt = [preamble, availableToolsBlock, availableSkillsBlock, handoff?.content, compactedContextBlock, historyBlock, invokedSkillsBlock, content].filter(Boolean).join('\n\n');
           const harnessSession = active.id;
           const streamedToolCalls = new Map<string, Record<string, unknown>>();
           let activeThoughtKey: string | null = null;

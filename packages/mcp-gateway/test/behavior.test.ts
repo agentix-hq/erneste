@@ -140,7 +140,7 @@ test('smart home dispatch and authenticated HTTP MCP', async () => {
     );
   expect((await call('initialize')).status).toBe(200);
   expect((await (await call('tools/list')).json()).result.tools).toHaveLength(
-    4,
+    5,
   );
   expect(
     (

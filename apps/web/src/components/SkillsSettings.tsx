@@ -378,7 +378,7 @@ export function SkillsSettings({
                         {skill.minContextTier}
                       </Badge>
                       <Badge className="shrink-0 px-1.5 py-0 text-[10px]">
-                        {isManual ? 'manual' : source.name}
+                        {skill.isBuiltin ? 'Built-in' : isManual ? 'manual' : source.name}
                       </Badge>
                     </div>
                     {skill.description && (
@@ -387,7 +387,7 @@ export function SkillsSettings({
                       </small>
                     )}
                   </div>
-                  {isManual && (
+                  {isManual && !skill.isBuiltin && (
                     <Button
                       type="button"
                       variant="ghost"

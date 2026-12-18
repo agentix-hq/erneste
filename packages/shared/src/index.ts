@@ -291,7 +291,7 @@ export type Notification = z.infer<typeof NotificationSchema>;
 export * from './model-resolver';
 export * from './test-pipelines';
 
-export const SkillSourceKindSchema = z.enum(['manual', 'git']);
+export const SkillSourceKindSchema = z.enum(['manual', 'git', 'builtin']);
 export type SkillSourceKind = z.infer<typeof SkillSourceKindSchema>;
 
 export const SkillSourceSchema = z.object({
@@ -319,6 +319,7 @@ export const SkillSchema = z.object({
   sourcePath: z.string().nullable(),
   minContextTier: ContextTierSchema,
   pinnedCommit: z.string().nullable(),
+  isBuiltin: z.boolean().optional(),
   createdAt: timestamp,
   updatedAt: timestamp,
 });

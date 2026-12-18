@@ -1,5 +1,6 @@
 import type { GatewayContext, McpGateway } from './gateway';
 import { WORKSPACE_FILE_TOOL_SCHEMA } from './workspace-file-tools';
+import { GET_SKILL_TOOL_SCHEMA } from './skill-tools';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -131,6 +132,7 @@ export async function handleMcpHttpRequest(
             },
           },
           WORKSPACE_FILE_TOOL_SCHEMA,
+          GET_SKILL_TOOL_SCHEMA,
         ],
       });
     if (body.method === 'tools/call') {
@@ -177,6 +179,12 @@ export async function handleMcpHttpRequest(
           break;
         case 'workspace_file':
           result = await gateway.workspace_file(ctx, args);
+          break;
+        case 'get_skill':
+          if (typeof args.slug !== 'string') {
+            return error(body.id, -32602, 'Invalid params');
+          }
+          result = await gateway.get_skill(ctx, args.slug);
           break;
         default:
           return error(body.id, -32602, 'Unknown tool');

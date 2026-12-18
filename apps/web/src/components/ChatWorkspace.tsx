@@ -442,6 +442,9 @@ export function ChatWorkspace({
       return;
     }
     const invokedSlugs = extractInvokedSkillSlugs(trimmed);
+    if (/(?:^|\s)\/document(?:\s|$)/i.test(trimmed) && !invokedSlugs.includes('create_document')) {
+      invokedSlugs.push('create_document');
+    }
     const invokedSkillIds = invokedSlugs
       .map((slug) => assignedSkills.find((s) => s.slug.toLowerCase() === slug)?.id)
       .filter((id): id is string => Boolean(id));

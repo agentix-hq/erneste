@@ -481,6 +481,14 @@ export const skillAssignments = sqliteTable('skill_assignments', {
   createdAt: text('created_at').notNull(),
 });
 
+export const skillOptOuts = sqliteTable('skill_opt_outs', {
+  id: text('id').primaryKey(),
+  ownerType: text('owner_type').notNull(),
+  ownerId: text('owner_id').notNull(),
+  skillId: text('skill_id').notNull(),
+  createdAt: text('created_at').notNull(),
+});
+
 export const routerPresets = sqliteTable('router_presets', {
   id: text('id').primaryKey(),
   routerId: text('router_id').notNull(),

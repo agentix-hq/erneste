@@ -99,7 +99,8 @@ describe('SkillsService manual import and assignments', () => {
 
     expect(skill1.slug).toBe('security-audit');
     expect(skill1.minContextTier).toBe('compact');
-    expect(service.listSkills()).toHaveLength(2);
+    expect(service.listSkills().filter((s) => !s.isBuiltin)).toHaveLength(2);
+    expect(service.listSkills().some((s) => s.slug === 'create_document' && s.isBuiltin)).toBe(true);
 
     const agentAssigned = service.setAssignedSkills('agent', 'agent-research', [skill1.id, skill2.id]);
     expect(agentAssigned.map((s) => s.id).sort()).toEqual([skill1.id, skill2.id].sort());
@@ -185,7 +186,7 @@ Check correctness, security, and tests.
     const sourceAfterCheck = service.listSources().find((s) => s.id === created.source.id)!;
     expect(sourceAfterCheck.pinnedCommit).toBe(commit1);
     expect(sourceAfterCheck.latestCommit).toBe(commit2);
-    expect(service.listSkills()[0].content).toBe(v1Content);
+    expect(service.listSkills().find((s) => s.id === originalSkillId)?.content).toBe(v1Content);
 
     // Apply update: advances pinnedCommit and updates stored skill content while preserving skill ID
     const applied = await service.applySourceUpdate(created.source.id);
@@ -200,8 +201,34 @@ Check correctness, security, and tests.
     // Delete source cascades skills and assignments
     service.deleteSource(created.source.id);
     expect(service.listSources()).toHaveLength(0);
-    expect(service.listSkills()).toHaveLength(0);
+    expect(service.listSkills().filter((s) => !s.isBuiltin)).toHaveLength(0);
     expect(service.getAssignedSkills('agent', 'agent-research')).toHaveLength(0);
+  });
+});
+
+describe('Built-in default skills and opt-out', () => {
+  it('enables create_document by default for agents and bots, supports opt-out, and blocks deletion', () => {
+    const db = createDb(':memory:');
+    const service = new SkillsService(db, new Uint8Array(32).fill(7));
+
+    const agentDefault = service.getAssignedSkills('agent', 'brand-new-agent');
+    expect(agentDefault.map((s) => s.slug)).toContain('create_document');
+
+    const botDefault = service.getAssignedSkills('bot', 'brand-new-bot');
+    expect(botDefault.map((s) => s.slug)).toContain('create_document');
+
+    // Opt out for agent
+    const afterOptOut = service.setAssignedSkills('agent', 'brand-new-agent', []);
+    expect(afterOptOut).toHaveLength(0);
+    expect(service.getSkillForOwner('agent', 'brand-new-agent', 'create_document', 'compact')).toBeNull();
+
+    // Re-enable for agent
+    const afterReEnable = service.setAssignedSkills('agent', 'brand-new-agent', ['builtin:create_document']);
+    expect(afterReEnable.map((s) => s.slug)).toEqual(['create_document']);
+    expect(service.getSkillForOwner('agent', 'brand-new-agent', 'create_document', 'compact')?.slug).toBe('create_document');
+
+    // Built-in skills cannot be deleted
+    expect(() => service.deleteSkill('builtin:create_document')).toThrow('Built-in skills cannot be deleted');
   });
 });
 

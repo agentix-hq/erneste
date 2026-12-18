@@ -78,3 +78,9 @@ export function buildAvailableToolsBlock(params: {
   }
   return `Available tools (via Erneste MCP — default tools include schemas; for MCP tools listed by name, use \`search_tools\` with \`names: [...]\` to inspect multiple tool schemas in one call, then \`execute\` to run them):\n\`\`\`json\n${JSON.stringify(advertised, null, 2)}\n\`\`\``;
 }
+
+export function buildAvailableSkillsBlock(params: { slugs: string[] }): string {
+  const unique = Array.from(new Set(params.slugs.map((s) => s.trim()).filter(Boolean)));
+  if (unique.length === 0) return '';
+  return `Available skills (call \`get_skill\` with a \`slug\` to load instructions when needed):\n${unique.join(', ')}`;
+}

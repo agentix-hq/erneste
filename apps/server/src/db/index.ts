@@ -433,6 +433,14 @@ CREATE TABLE IF NOT EXISTS skill_assignments (
   created_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_assignments_owner_skill ON skill_assignments(owner_type, owner_id, skill_id);
+CREATE TABLE IF NOT EXISTS skill_opt_outs (
+  id TEXT PRIMARY KEY,
+  owner_type TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  skill_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_opt_outs_owner_skill ON skill_opt_outs(owner_type, owner_id, skill_id);
 CREATE TABLE IF NOT EXISTS router_presets (
   id TEXT PRIMARY KEY,
   router_id TEXT NOT NULL,

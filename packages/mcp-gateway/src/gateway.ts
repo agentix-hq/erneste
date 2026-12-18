@@ -18,6 +18,10 @@ import {
   resolveWorkspaceToolAuth,
   type WorkspaceFileProvider,
 } from './workspace-file-tools';
+import {
+  resolveSkillToolAuth,
+  type SkillLookupProvider,
+} from './skill-tools';
 export type ContextTier = 'compact' | 'standard' | 'full';
 export const OUTPUT_TIER_LIMITS: Record<ContextTier, number> = {
   compact: 4_096,
@@ -53,12 +57,16 @@ export class McpGateway {
     private search: WebSearchProvider,
     private botMetaProvider?: BotMetaToolProvider,
     private workspaceFileProvider?: WorkspaceFileProvider,
+    private skillLookupProvider?: SkillLookupProvider,
   ) {}
   setBotMetaProvider(provider: BotMetaToolProvider | undefined) {
     this.botMetaProvider = provider;
   }
   setWorkspaceFileProvider(provider: WorkspaceFileProvider | undefined) {
     this.workspaceFileProvider = provider;
+  }
+  setSkillLookupProvider(provider: SkillLookupProvider | undefined) {
+    this.skillLookupProvider = provider;
   }
   private capOutput(value: unknown, tier: ContextTier): unknown {
     const limit = OUTPUT_TIER_LIMITS[tier];
@@ -259,5 +267,33 @@ export class McpGateway {
       throw new Error('Permission denied');
     }
     return this.capOutput(await this.workspaceFileProvider.execute(ctx.sessionId, args), ctx.tier);
+  }
+  async get_skill(ctx: GatewayContext, slug: string) {
+    if (!this.skillLookupProvider) {
+      throw new Error('Skill lookup provider is not configured');
+    }
+    const normalizedSlug = slug.trim().replace(/^\$/, '').toLowerCase();
+    if (!normalizedSlug) {
+      throw new Error('slug is required');
+    }
+    const auth = resolveSkillToolAuth(ctx.policy, normalizedSlug);
+    if (
+      !(await this.approvals.authorize(auth.policy, {
+        profileId: ctx.profileId,
+        sessionId: ctx.sessionId,
+        tool: auth.tool,
+        metadata: { slug: normalizedSlug },
+      }))
+    ) {
+      throw new Error('Permission denied');
+    }
+    const skill = await this.skillLookupProvider.getSkill(
+      { profileId: ctx.profileId, sessionId: ctx.sessionId, tier: ctx.tier },
+      normalizedSlug,
+    );
+    if (!skill) {
+      throw new Error(`Skill not found or not available: ${normalizedSlug}`);
+    }
+    return this.capOutput(skill, ctx.tier);
   }
 }

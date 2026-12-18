@@ -111,16 +111,16 @@ Agents can already create and edit files in the session workspace via the `works
 ---
 
 ## Acceptance Criteria
-- [ ] New and existing agents receive `create_document` by default without manual assignment, and can opt out per agent/bot.
-- [ ] Turn-1 / handoff prompt includes only skill slugs (no skill bodies or descriptions) for all context tiers.
-- [ ] Any harness can call `get_skill({ slug: "create_document" })` over MCP and receive the full skill markdown; unassigned or tier-excluded slugs are rejected.
-- [ ] `create_document` clearly directs agents to use `workspace_file` (`new`, `edit`, `read`, etc.) to create/update `.md` files in the workspace.
-- [ ] `/document` works from the `/` command picker and `$create_document` works from the `$` skill picker; Skills Settings shows `Built-in` read-only state.
-- [ ] `bun test`, `bun run typecheck`, and `bun run --cwd apps/web build` pass.
+- [x] New and existing agents receive `create_document` by default without manual assignment, and can opt out per agent/bot.
+- [x] Turn-1 / handoff prompt includes only skill slugs (no skill bodies or descriptions) for all context tiers.
+- [x] Any harness can call `get_skill({ slug: "create_document" })` over MCP and receive the full skill markdown; unassigned or tier-excluded slugs are rejected.
+- [x] `create_document` clearly directs agents to use `workspace_file` (`new`, `edit`, `read`, etc.) to create/update `.md` files in the workspace.
+- [x] `/document` works from the `/` command picker and `$create_document` works from the `$` skill picker; Skills Settings shows `Built-in` read-only state.
+- [x] `bun test`, `bun run typecheck`, and `bun run --cwd apps/web build` pass.
 
 ## Progress
 - [x] Draft specification created (`plans/active/default-skills-and-get-skill.md`)
 - [x] User approval for implementation
-- [ ] Slice 1 — Built-in Skills Registry & Opt-Out
-- [ ] Slice 2 — `get_skill` MCP Tool & Name-Only Turn-1 Advertisement
-- [ ] Slice 3 — Web UI (`Built-in` badge, `$create_document`, `/document`)
+- [x] Slice 1 — Built-in Skills Registry & Opt-Out
+- [x] Slice 2 — `get_skill` MCP Tool & Name-Only Turn-1 Advertisement
+- [x] Slice 3 — Web UI (`Built-in` badge, `$create_document`, `/document`)
