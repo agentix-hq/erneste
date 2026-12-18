@@ -608,7 +608,6 @@ export function ToolPolicyEditor({
                   type="button"
                   role="tab"
                   aria-selected={defaultContextTier === null}
-                  title="Inherit context tier from parent policy (or Standard if unset)"
                   onClick={() => setDefaultContextTier(null)}
                   className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] transition-all ${
                     defaultContextTier === null
@@ -637,7 +636,6 @@ export function ToolPolicyEditor({
                     type="button"
                     role="tab"
                     aria-selected={active}
-                    title={desc}
                     onClick={() => setDefaultContextTier(tier)}
                     className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-[11px] capitalize transition-all ${
                       active
