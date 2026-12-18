@@ -107,6 +107,10 @@ export function createScheduledTasksRoutes(deps: {
       ? computeNextRunAt(data.scheduleKind, data.scheduleExpr, data.timezone, now)
       : null;
 
+    if (data.enabled && !nextRun) {
+      return c.json({ error: 'Schedule has no future occurrence' }, 400);
+    }
+
     const id = randomUUID();
     const state = data.enabled ? 'upcoming' : 'paused';
 
@@ -182,7 +186,10 @@ export function createScheduledTasksRoutes(deps: {
     if (scheduleChanged || patch.enabled !== undefined) {
       if (nextEnabled && nextState !== 'paused' && nextState !== 'done') {
         const computed = computeNextRunAt(nextScheduleKind, nextScheduleExpr, nextTimezone, new Date());
-        nextRunAt = computed ? computed.toISOString() : null;
+        if (!computed) {
+          return c.json({ error: 'Schedule has no future occurrence' }, 400);
+        }
+        nextRunAt = computed.toISOString();
       } else if (!nextEnabled || nextState === 'paused' || nextState === 'done') {
         nextRunAt = null;
       }
