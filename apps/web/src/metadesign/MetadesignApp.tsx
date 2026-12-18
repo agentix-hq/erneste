@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Moon, Sun, ArrowLeft } from 'lucide-react';
 import { applyTheme, builtInThemes, selectedTheme } from '../lib/themes';
-import { activeProposals, componentShowcases } from './registry';
+import { activeProposals, archivedProposals, componentShowcases } from './registry';
 import { HomePage } from './pages/HomePage';
 import { DesignSystemPage } from './pages/DesignSystemPage';
 
@@ -40,7 +40,7 @@ export default function MetadesignApp() {
     ? componentShowcases.find((c) => `/metadesign/components/${c.slug}` === path)
     : undefined;
   const proposalMatch = path.startsWith('/metadesign/proposals/')
-    ? activeProposals.find((p) => `/metadesign/proposals/${p.slug}` === path)
+    ? [...activeProposals, ...archivedProposals].find((p) => `/metadesign/proposals/${p.slug}` === path)
     : undefined;
 
   return (
@@ -147,6 +147,36 @@ export default function MetadesignApp() {
               })}
             </div>
           </div>
+
+          {archivedProposals.length > 0 && (
+            <div>
+              <div className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                Archived Proposals ({archivedProposals.length})
+              </div>
+              <div className="space-y-0.5">
+                {archivedProposals.map((item) => {
+                  const active = proposalMatch?.slug === item.slug;
+                  return (
+                    <button
+                      key={item.slug}
+                      type="button"
+                      onClick={() => navigate(`/metadesign/proposals/${item.slug}`)}
+                      className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left transition-colors ${
+                        active
+                          ? 'bg-[var(--card)] font-medium text-[var(--text)]'
+                          : 'text-[var(--muted)]/80 hover:text-[var(--text)]'
+                      }`}
+                    >
+                      <span>{item.title}</span>
+                      <span className="font-mono text-[10px] text-[var(--muted)]">
+                        {item.variantCount}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </nav>
 
         <div className="border-t border-[var(--border)] p-3">

@@ -125,6 +125,9 @@ export const activeProposals: MetadesignProposalEntry[] = [
     variantCount: 7,
     component: ToolPolicyContextTierProposalPage,
   },
+];
+
+export const archivedProposals: MetadesignProposalEntry[] = [
   {
     slug: 'agent-tool-ux-makeover',
     title: 'Agent Tool UX Makeover',
