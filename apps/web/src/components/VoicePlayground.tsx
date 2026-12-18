@@ -108,6 +108,7 @@ export function VoicePlayground({
     'The quick brown fox jumps over the lazy dog.',
   );
   const [ttsProviderFilter, setTtsProviderFilter] = useState<string>(initialTtsProviderFilter);
+  const [ttsSearch, setTtsSearch] = useState('');
   const [selectedVoiceIds, setSelectedVoiceIds] = useState<string[]>([]);
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
   const [ttsError, setTtsError] = useState('');
@@ -234,13 +235,20 @@ export function VoicePlayground({
     ? ttsProviderFilter
     : 'all';
 
-  const filteredTtsItems = useMemo(
-    () =>
+  const filteredTtsItems = useMemo(() => {
+    const byProvider =
       activeTtsFilter === 'all'
         ? ttsItems
-        : ttsItems.filter((item) => item.providerFilterId === activeTtsFilter),
-    [ttsItems, activeTtsFilter],
-  );
+        : ttsItems.filter((item) => item.providerFilterId === activeTtsFilter);
+    const q = ttsSearch.trim().toLowerCase();
+    if (!q) return byProvider;
+    return byProvider.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        item.detail.toLowerCase().includes(q) ||
+        item.providerName.toLowerCase().includes(q),
+    );
+  }, [ttsItems, activeTtsFilter, ttsSearch]);
 
   const selectedTtsItems = useMemo(
     () => ttsItems.filter((item) => selectedVoiceIds.includes(item.id)),
@@ -708,30 +716,42 @@ export function VoicePlayground({
           </label>
 
           {ttsProviderFilters.length > 0 && (
-            <div
-              className="flex flex-wrap items-center gap-1.5"
-              role="group"
-              aria-label="Filter by output provider"
-            >
-              {ttsProviderFilters.map((filter) => {
-                const active = activeTtsFilter === filter.id;
-                return (
-                  <button
-                    key={filter.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setTtsProviderFilter(filter.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
-                      active
-                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 font-medium text-[var(--accent)]'
-                        : 'border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:border-[var(--muted-foreground)]/50 hover:text-[var(--text)]'
-                    }`}
-                  >
-                    <span>{filter.label}</span>
-                    <span className="text-[10px] opacity-75">{filter.count}</span>
-                  </button>
-                );
-              })}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                className="flex flex-wrap items-center gap-1.5"
+                role="group"
+                aria-label="Filter by output provider"
+              >
+                {ttsProviderFilters.map((filter) => {
+                  const active = activeTtsFilter === filter.id;
+                  return (
+                    <button
+                      key={filter.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setTtsProviderFilter(filter.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                        active
+                          ? 'border-[var(--accent)] bg-[var(--accent)]/15 font-medium text-[var(--accent)]'
+                          : 'border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:border-[var(--muted-foreground)]/50 hover:text-[var(--text)]'
+                      }`}
+                    >
+                      <span>{filter.label}</span>
+                      <span className="text-[10px] opacity-75">{filter.count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {ttsItems.length > 6 && (
+                <Input
+                  type="search"
+                  value={ttsSearch}
+                  onChange={(e) => setTtsSearch(e.target.value)}
+                  placeholder="Filter voices…"
+                  aria-label="Filter voices"
+                  className="h-7 w-44 text-xs"
+                />
+              )}
             </div>
           )}
 
