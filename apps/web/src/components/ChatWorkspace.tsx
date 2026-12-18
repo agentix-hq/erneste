@@ -85,7 +85,7 @@ export function ChatWorkspace({
   const [compactNotice, setCompactNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
-  const [attachments, setAttachments] = useState<Array<{ id: string; name: string }>>([]);
+  const [attachments, setAttachments] = useState<Array<{ id: string; name: string; relativePath?: string }>>([]);
   const [agentToolPolicies, setAgentToolPolicies] = useState<ToolPolicyDraft[]>([]);
   const [activePolicyValue, setActivePolicyValue] = useState<string | null>(null);
 
@@ -448,6 +448,14 @@ export function ChatWorkspace({
     const invokedSkillIds = invokedSlugs
       .map((slug) => assignedSkills.find((s) => s.slug.toLowerCase() === slug)?.id)
       .filter((id): id is string => Boolean(id));
+    const pendingAttachments = attachments;
+    const attachmentContext =
+      pendingAttachments.length > 0
+        ? `\n\n[Attached workspace files:\n${pendingAttachments
+            .map((a) => `- ${a.name} (${a.relativePath ?? a.name})`)
+            .join('\n')}]`
+        : '';
+    const finalMessage = `${value}${attachmentContext}`;
     setText('');
     setCursorPos(0);
     setPopoverDismissed(false);
@@ -455,9 +463,12 @@ export function ChatWorkspace({
     setSending(true);
     try {
       await onSend(
-        value,
+        finalMessage,
         invokedSkillIds.length > 0 ? { invokedSkillIds } : undefined,
       );
+      if (pendingAttachments.length > 0) {
+        setAttachments([]);
+      }
     } finally {
       setSending(false);
     }
@@ -630,7 +641,11 @@ export function ChatWorkspace({
                 .then(({ attachment }) =>
                   setAttachments((prev) => [
                     ...prev,
-                    { id: attachment.id, name: attachment.name },
+                    {
+                      id: attachment.id,
+                      name: attachment.name,
+                      relativePath: (attachment as { relativePath?: string }).relativePath,
+                    },
                   ]),
                 )
                 .catch((err) => onError(String(err)));
