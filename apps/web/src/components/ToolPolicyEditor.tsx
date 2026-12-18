@@ -423,7 +423,7 @@ export function ToolPolicyEditor({
 
   const renderEditCardBody = () => (
     <div className="border-t border-[var(--border)]">
-      <div className="m-2 space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 focus-within:border-[var(--accent)]/60">
+      <div className="m-2 space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5">
         {selectedPatterns.length > 0 && (
           <div className="flex flex-wrap items-center gap-1">
             {selectedPatterns.map((pat) => {

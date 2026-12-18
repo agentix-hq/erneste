@@ -399,7 +399,7 @@ function RouterModalAfter() {
             avoidCollisions={false}
             className="w-[var(--radix-popover-trigger-width)] min-w-[300px] border border-[var(--border)] bg-[var(--side)] p-0 shadow-lg"
           >
-            <div className="m-2 space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 focus-within:border-[var(--accent)]/60">
+            <div className="m-2 space-y-1.5 rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5">
               {whitelist.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1">
                   {whitelist.map((id) => {
