@@ -14,7 +14,15 @@ function createTestHarness(opts?: { runTask?: (taskId: string, opts?: { dryRun?:
   };
 
   const app = new Hono();
-  app.route('/api/bots', createBotsRoutes({ db, broadcast, runTask: opts?.runTask }));
+  app.route(
+    '/api/bots',
+    createBotsRoutes({
+      db,
+      broadcast,
+      runTask: opts?.runTask,
+      executeTurn: async ({ prompt }) => `Harness response to: ${prompt}`,
+    }),
+  );
   app.route('/api/notifications', createNotificationsRoutes({ db, broadcast }));
 
   return { db, app, events, broadcast };
