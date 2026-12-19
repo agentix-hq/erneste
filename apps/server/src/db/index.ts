@@ -671,6 +671,15 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   if (!chatSessionCols.some((c) => c.name === 'context_tier_override')) {
     sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN context_tier_override TEXT');
   }
+  if (!chatSessionCols.some((c) => c.name === 'harness_session_id')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN harness_session_id TEXT');
+  }
+  if (!chatSessionCols.some((c) => c.name === 'paused_reason')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN paused_reason TEXT');
+  }
+  if (!chatSessionCols.some((c) => c.name === 'paused_at')) {
+    sqlite.exec('ALTER TABLE chat_sessions ADD COLUMN paused_at TEXT');
+  }
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS harness_model_preferences (
       connection_id TEXT NOT NULL,
