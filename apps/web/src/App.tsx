@@ -8,6 +8,7 @@ import {
   listSessionFilters,
   listSessions,
   rpc,
+  resumeSession,
   streamMessage,
   updateSessionFilter,
   type Agent,
@@ -297,6 +298,45 @@ export default function App() {
     source.addEventListener('connected', sync);
     source.addEventListener('handoff', sync);
     source.addEventListener('sandbox:status', () => void refresh());
+    source.addEventListener('session:paused', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as {
+          sessionId?: string;
+          reason?: string;
+          pausedAt?: string;
+        };
+        if (data.sessionId && data.sessionId === selectedSession.current) {
+          setDetail((prev) =>
+            prev && prev.session.id === data.sessionId
+              ? {
+                  ...prev,
+                  session: {
+                    ...prev.session,
+                    pausedReason: data.reason ?? 'paused_after_crash',
+                    pausedAt: data.pausedAt ?? new Date().toISOString(),
+                  },
+                }
+              : prev,
+          );
+          void loadSession();
+        }
+      } catch {}
+    });
+    source.addEventListener('session:resumed', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as { sessionId?: string };
+        if (data.sessionId && data.sessionId === selectedSession.current) {
+          setDetail((prev) =>
+            prev && prev.session.id === data.sessionId
+              ? {
+                  ...prev,
+                  session: { ...prev.session, pausedReason: null, pausedAt: null },
+                }
+              : prev,
+          );
+        }
+      } catch {}
+    });
     source.addEventListener('approval:created', loadSession);
     source.addEventListener('approval:resolved', loadSession);
     source.addEventListener('workspace:file_edited', (event) => {
@@ -557,6 +597,22 @@ export default function App() {
     try {
       await streamMessage(id, content, (event, data) => {
         if (event === 'error') throw new Error(data.error);
+        if (event === 'paused') {
+          setDetail((prev) =>
+            prev && prev.session.id === id
+              ? {
+                  ...prev,
+                  session: {
+                    ...prev.session,
+                    pausedReason: data.reason,
+                    pausedAt: data.pausedAt,
+                  },
+                }
+              : prev,
+          );
+          setNotice('Pi sandbox crashed — turn paused. Click Resume or send a follow-up message.');
+          return;
+        }
         if (event === 'routing_started') {
           setRoutingStates((prev) => ({
             ...prev,
@@ -1157,6 +1213,64 @@ export default function App() {
         approvals={currentDetail?.approvals ?? []}
         sandboxes={sandboxes}
         busy={Boolean(turn)}
+        onResumeSession={() => {
+          if (!sessionId || turn) return;
+          const id = sessionId;
+          const createdAt = new Date().toISOString();
+          let assistant: Message = {
+            id: crypto.randomUUID(),
+            sessionId: id,
+            role: 'assistant',
+            content: '',
+            createdAt,
+            toolCallsJson: '',
+            thinkingText: '',
+          };
+          const userPlaceholder: Message = {
+            id: `resume-${crypto.randomUUID()}`,
+            sessionId: id,
+            role: 'system',
+            content: 'Resuming from durable checkpoint…',
+            createdAt,
+          };
+          setPending((turns) => ({ ...turns, [id]: { user: userPlaceholder, assistant } }));
+          void resumeSession(id, (event, data) => {
+            if (event === 'error') throw new Error(data.error);
+            if (event === 'resumed') {
+              setDetail((prev) =>
+                prev && prev.session.id === id
+                  ? { ...prev, session: { ...prev.session, pausedReason: null, pausedAt: null } }
+                  : prev,
+              );
+              return;
+            }
+            if (event === 'paused') {
+              setDetail((prev) =>
+                prev && prev.session.id === id
+                  ? { ...prev, session: { ...prev.session, pausedReason: data.reason, pausedAt: data.pausedAt } }
+                  : prev,
+              );
+              setNotice('Pi sandbox crashed again while resuming.');
+              return;
+            }
+            if (event === 'text_delta') {
+              assistant = { ...assistant, content: assistant.content + data.delta };
+              setPending((turns) => ({ ...turns, [id]: { user: userPlaceholder, assistant } }));
+            }
+          })
+            .then(async () => {
+              await loadSession();
+              void refresh();
+            })
+            .catch((error) => setNotice(String(error)))
+            .finally(() => {
+              setPending((turns) => {
+                const next = { ...turns };
+                delete next[id];
+                return next;
+              });
+            });
+        }}
         onChange={(changes) => void changeSession(changes)}
         onSend={send}
         onRefresh={() => void loadSession()}

@@ -345,6 +345,22 @@ export class AcpClient {
     const result = await this.request("session/new", { cwd, mcpServers });
     return result.sessionId as string;
   }
+  async resumeSession(
+    sessionId: string,
+    cwd: string,
+    mcpServers: McpServerConfig[] = [],
+  ) {
+    const result = await this.request("session/resume", {
+      sessionId,
+      cwd,
+      mcpServers,
+    });
+    return {
+      sessionId: String(result?.sessionId ?? sessionId),
+      resumed: Boolean(result?.resumed ?? true),
+      hasPendingWork: Boolean(result?.hasPendingWork),
+    };
+  }
   async setConfigOption(sessionId: string, configId: string, value: string) {
     return this.request("session/set_config_option", {
       sessionId,

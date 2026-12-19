@@ -2,7 +2,7 @@ import { voiceRoutes } from './voice';
 import { createScheduledTasksRoutes } from './routes/scheduled-tasks';
 import { createBotsRoutes } from './routes/bots';
 import { createBotHooksRoutes } from './bot-triggers';
-import { createNotificationsRoutes } from './routes/notifications';
+import { createNotificationsRoutes, emitNotification } from './routes/notifications';
 import { registerProviderLoginRoutes } from './provider-logins';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -190,6 +190,11 @@ type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name'
   headers?: Record<string, string>;
 };
 type Credentials = { email: string; password: string };
+
+function isSandboxCrashError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return /ACP subprocess exited|bridge exited|EPIPE|ECONNRESET|socket hang up|not running|container .* exited|killed|SIGKILL|SIGTERM/i.test(msg);
+}
 
 export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime; dataDir?: string } = {}) {
   const app = new Hono();
@@ -1579,6 +1584,9 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         let emittedTitle = false;
         let currentSession = session;
         let currentProfile = profile;
+        let currentAdapterHarness: string = currentSession.harness;
+        let activeToolCallsRef: Map<string, Record<string, unknown>> | null = null;
+        let activePendingMsgIdRef: string | null = null;
         try {
           // Turn-1 Router execution (locks session to routed agent for follow-up turns)
           if (currentSession.routerId && !currentSession.routedToAgentId) {
@@ -1789,10 +1797,15 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           };
           const adapter = runtime.adapters.get(currentSession.harness as Harness);
           if (!adapter) throw new Error('Unknown harness');
+          currentAdapterHarness = adapter.harness;
           let active = runtime.harnessSessions.get(id);
           await generateIdentityLayer(effectiveIdentity);
-          const starting = !active || active.harness !== currentSession.harness;
-          if (!active || starting) {
+          const resumingPaused =
+            currentSession.pausedReason === 'paused_after_crash' &&
+            Boolean(currentSession.harnessSessionId) &&
+            typeof adapter.resumeSession === 'function';
+          const starting = !resumingPaused && (!active || active.harness !== currentSession.harness);
+          if (resumingPaused || !active || starting) {
             const workspace = runtime.resolveSessionWorkspaceDir(currentSession);
             let mcpToken = runtime.sandboxMcpTokens.get(currentSession.id);
             if (!mcpToken) {
@@ -1814,7 +1827,29 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               url: runtime.sandboxMcpUrl,
               headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
             }];
-            const harnessSessionId = await adapter.startSession(workspace, mcpServers);
+            let harnessSessionId: string;
+            if (resumingPaused && adapter.resumeSession && currentSession.harnessSessionId) {
+              const resumed = await adapter.resumeSession(
+                currentSession.harnessSessionId,
+                workspace,
+                mcpServers,
+              );
+              harnessSessionId = resumed.sessionId;
+              const resumedAt = new Date().toISOString();
+              db.update(schema.chatSessions)
+                .set({ pausedReason: null, pausedAt: null, updatedAt: resumedAt })
+                .where(eq(schema.chatSessions.id, id))
+                .run();
+              currentSession = { ...currentSession, pausedReason: null, pausedAt: null };
+              runtime.broadcast('session:resumed', { sessionId: id, harnessSessionId, resumedAt });
+            } else {
+              harnessSessionId = await adapter.startSession(workspace, mcpServers);
+              db.update(schema.chatSessions)
+                .set({ harnessSessionId, pausedReason: null, pausedAt: null, updatedAt: new Date().toISOString() })
+                .where(eq(schema.chatSessions.id, id))
+                .run();
+              currentSession = { ...currentSession, harnessSessionId, pausedReason: null, pausedAt: null };
+            }
             active = { harness: currentSession.harness, id: harnessSessionId };
             runtime.harnessSessions.set(id, active);
           }
@@ -1945,6 +1980,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             createdAt: string;
           }> = [];
           const pendingAssistantMsgId = `msg-${crypto.randomUUID()}`;
+          activeToolCallsRef = streamedToolCalls;
+          activePendingMsgIdRef = pendingAssistantMsgId;
           runtime.setActiveTurnMessageId(id, pendingAssistantMsgId);
           try {
           for await (const event of adapter.sendPrompt(harnessSession, prompt)) {
@@ -2094,6 +2131,240 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             runtime.workspaceFileService.getEditedFilesByMessage(id)[assistantMsg.id] ?? [];
           await stream.writeSSE({ event: 'done', data: JSON.stringify({ message: assistantMsg, editedFiles }) });
         } catch (error) {
+          if ((currentSession.harness === 'pi' || currentAdapterHarness === 'pi') && isSandboxCrashError(error)) {
+            const pausedAt = new Date().toISOString();
+            const errorText = error instanceof Error ? error.message : String(error);
+            runtime.harnessSessions.delete(id);
+            db.update(schema.chatSessions)
+              .set({ pausedReason: 'paused_after_crash', pausedAt, updatedAt: pausedAt })
+              .where(eq(schema.chatSessions.id, id))
+              .run();
+            let partialMessage: { id: string; sessionId: string; role: string; content: string; toolCallsJson: string | null; createdAt: string } | undefined;
+            if (replyText || (activeToolCallsRef && activeToolCallsRef.size > 0)) {
+              partialMessage = {
+                id: activePendingMsgIdRef ?? `msg-${crypto.randomUUID()}`,
+                sessionId: id,
+                role: 'assistant',
+                content: replyText,
+                toolCallsJson: activeToolCallsRef && activeToolCallsRef.size > 0 ? JSON.stringify([...activeToolCallsRef.values()]) : null,
+                createdAt: pausedAt,
+              };
+              db.insert(schema.messages).values(partialMessage).run();
+            }
+            emitNotification(db, runtime.broadcast, {
+              kind: 'error',
+              title: 'Pi sandbox crashed — turn paused',
+              body: `Session "${currentSession.title}" paused after a sandbox crash (${errorText.slice(0, 160)}). Checkpoint saved in durable.sqlite — click Resume or send a follow-up message.`,
+              actionType: null,
+            });
+            runtime.broadcast('session:paused', {
+              sessionId: id,
+              reason: 'paused_after_crash',
+              pausedAt,
+              error: errorText,
+            });
+            await stream.writeSSE({
+              event: 'paused',
+              data: JSON.stringify({
+                sessionId: id,
+                reason: 'paused_after_crash',
+                pausedAt,
+                error: errorText,
+                ...(partialMessage ? { message: partialMessage } : {}),
+              }),
+            });
+            return;
+          }
+          await stream.writeSSE({ event: 'error', data: JSON.stringify({ error: String(error) }) });
+        }
+      });
+    })
+
+    .post('/api/sessions/:id/resume', async (c) => {
+      const id = c.req.param('id');
+      const session = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
+      if (!session) return c.json({ error: 'Not found' }, 404);
+      if (session.pausedReason !== 'paused_after_crash') {
+        return c.json({ error: 'Session is not paused after a crash' }, 409);
+      }
+      const adapter = runtime.adapters.get(session.harness as Harness);
+      if (!adapter || typeof adapter.resumeSession !== 'function') {
+        return c.json({ error: `Harness "${session.harness}" does not support durable resume` }, 400);
+      }
+      if (!session.harnessSessionId) {
+        return c.json({ error: 'No saved durable session checkpoint found' }, 409);
+      }
+
+      return streamSSE(c, async (stream) => {
+        let replyText = '';
+        const streamedToolCalls = new Map<string, Record<string, unknown>>();
+        let activeThoughtKey: string | null = null;
+        let thoughtCount = 0;
+        const capturedRunUsage: Array<{
+          model: string;
+          inputTokens: number;
+          outputTokens: number;
+          cacheReadTokens: number;
+          cacheWriteTokens: number;
+          rawUsageJson: string;
+          createdAt: string;
+        }> = [];
+        const pendingAssistantMsgId = `msg-${crypto.randomUUID()}`;
+        try {
+          const workspace = runtime.resolveSessionWorkspaceDir(session);
+          let mcpToken = runtime.sandboxMcpTokens.get(session.id);
+          if (!mcpToken) {
+            mcpToken = `erneste_sandbox_${crypto.randomUUID().replace(/-/g, '')}`;
+            db.insert(schema.bearerTokens).values({
+              id: `tok-${crypto.randomUUID().slice(0, 8)}`,
+              label: `sandbox-mcp:${session.id}`,
+              tokenPrefix: mcpToken.slice(0, 12),
+              tokenHash: hashToken(mcpToken),
+              agentProfileId: session.agentProfileId,
+              sessionId: session.id,
+              createdAt: new Date().toISOString(),
+            }).run();
+            runtime.sandboxMcpTokens.set(session.id, mcpToken);
+          }
+          const mcpServers = [{
+            name: 'erneste',
+            type: 'http' as const,
+            url: runtime.sandboxMcpUrl,
+            headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
+          }];
+          const resumed = await adapter.resumeSession!(session.harnessSessionId!, workspace, mcpServers);
+          const resumedAt = new Date().toISOString();
+          db.update(schema.chatSessions)
+            .set({ pausedReason: null, pausedAt: null, updatedAt: resumedAt })
+            .where(eq(schema.chatSessions.id, id))
+            .run();
+          runtime.harnessSessions.set(id, { harness: session.harness, id: resumed.sessionId, model: session.model });
+          runtime.broadcast('session:resumed', { sessionId: id, harnessSessionId: resumed.sessionId, resumedAt });
+          await stream.writeSSE({
+            event: 'resumed',
+            data: JSON.stringify({ sessionId: id, harnessSessionId: resumed.sessionId, hasPendingWork: resumed.hasPendingWork }),
+          });
+
+          runtime.setActiveTurnMessageId(id, pendingAssistantMsgId);
+          try {
+            for await (const event of adapter.sendPrompt(resumed.sessionId, '')) {
+              if (event.type === 'error') throw new Error(event.message);
+              if (event.type === 'text_delta') replyText += event.text;
+              if (event.type === 'thinking_delta') {
+                if (!activeThoughtKey) {
+                  activeThoughtKey = `thought-${++thoughtCount}`;
+                  streamedToolCalls.set(activeThoughtKey, {
+                    kind: 'thought',
+                    toolCallId: activeThoughtKey,
+                    text: '',
+                  });
+                }
+                const prev = streamedToolCalls.get(activeThoughtKey)!;
+                streamedToolCalls.set(activeThoughtKey, {
+                  ...prev,
+                  text: String(prev.text ?? '') + event.text,
+                });
+              }
+              if (event.type === 'tool_call_start' || event.type === 'tool_call_result') {
+                if (event.type === 'tool_call_start') activeThoughtKey = null;
+                const key = String(event.id);
+                const details = event.data;
+                const fields =
+                  typeof details === 'object' && details !== null
+                    ? (details as Record<string, unknown>)
+                    : { details };
+                streamedToolCalls.set(key, { ...streamedToolCalls.get(key), ...fields });
+              }
+              if (event.type === 'usage') {
+                const nowIso = new Date().toISOString();
+                db.insert(schema.usageRecords).values({
+                  id: `usage-${crypto.randomUUID()}`,
+                  sessionId: id,
+                  agentProfileId: session.agentProfileId,
+                  harness: session.harness,
+                  model: event.usage.model || session.model || '',
+                  inputTokens: event.usage.inputTokens,
+                  outputTokens: event.usage.outputTokens,
+                  cacheReadInputTokens: event.usage.cacheReadInputTokens ?? 0,
+                  cacheCreationInputTokens: event.usage.cacheCreationInputTokens ?? 0,
+                  totalCostUsd: event.usage.totalCostUsd !== undefined ? String(event.usage.totalCostUsd) : null,
+                  durationMs: event.usage.durationMs ?? null,
+                  createdAt: nowIso,
+                }).run();
+                capturedRunUsage.push({
+                  model: event.usage.model || session.model || '',
+                  inputTokens: event.usage.inputTokens,
+                  outputTokens: event.usage.outputTokens,
+                  cacheReadTokens: event.usage.cacheReadInputTokens ?? 0,
+                  cacheWriteTokens: event.usage.cacheCreationInputTokens ?? 0,
+                  rawUsageJson: (event.usage as { rawUsageJson?: string }).rawUsageJson ?? JSON.stringify(event.usage),
+                  createdAt: nowIso,
+                });
+              }
+              if (event.type !== 'done') {
+                await stream.writeSSE({
+                  event: event.type,
+                  data: JSON.stringify(event.type === 'text_delta' ? { delta: event.text } : event),
+                });
+              }
+            }
+          } finally {
+            runtime.setActiveTurnMessageId(id, null);
+          }
+
+          const assistantMsg = {
+            id: pendingAssistantMsgId,
+            sessionId: id,
+            role: 'assistant',
+            content: replyText,
+            toolCallsJson: streamedToolCalls.size ? JSON.stringify([...streamedToolCalls.values()]) : null,
+            createdAt: new Date().toISOString(),
+          };
+          db.insert(schema.messages).values(assistantMsg).run();
+          for (const u of capturedRunUsage) {
+            db.insert(schema.runUsageRecords).values({
+              id: `run-usage-${crypto.randomUUID()}`,
+              sessionId: id,
+              messageId: assistantMsg.id,
+              harness: session.harness,
+              model: u.model,
+              inputTokens: u.inputTokens,
+              outputTokens: u.outputTokens,
+              cacheReadTokens: u.cacheReadTokens,
+              cacheWriteTokens: u.cacheWriteTokens,
+              rawUsageJson: u.rawUsageJson,
+              createdAt: u.createdAt,
+            }).run();
+          }
+          const editedFiles = runtime.workspaceFileService.getEditedFilesByMessage(id)[assistantMsg.id] ?? [];
+          await stream.writeSSE({ event: 'done', data: JSON.stringify({ message: assistantMsg, editedFiles }) });
+        } catch (error) {
+          if (isSandboxCrashError(error)) {
+            const pausedAt = new Date().toISOString();
+            const errorText = error instanceof Error ? error.message : String(error);
+            runtime.harnessSessions.delete(id);
+            db.update(schema.chatSessions)
+              .set({ pausedReason: 'paused_after_crash', pausedAt, updatedAt: pausedAt })
+              .where(eq(schema.chatSessions.id, id))
+              .run();
+            emitNotification(db, runtime.broadcast, {
+              kind: 'error',
+              title: 'Pi sandbox crashed — turn paused',
+              body: `Session "${session.title}" paused again while resuming (${errorText.slice(0, 160)}).`,
+              actionType: null,
+            });
+            runtime.broadcast('session:paused', {
+              sessionId: id,
+              reason: 'paused_after_crash',
+              pausedAt,
+              error: errorText,
+            });
+            await stream.writeSSE({
+              event: 'paused',
+              data: JSON.stringify({ sessionId: id, reason: 'paused_after_crash', pausedAt, error: errorText }),
+            });
+            return;
+          }
           await stream.writeSSE({ event: 'error', data: JSON.stringify({ error: String(error) }) });
         }
       });

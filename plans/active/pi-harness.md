@@ -1,10 +1,10 @@
 ---
 title: Pi Harness (@earendil-works/pi-durable + Custom ACP Bridge)
-status: draft
+status: in_progress
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 created: 2026-12-08
-updated: 2026-12-17
+updated: 2026-12-19
 ---
 
 # Pi Harness (`erneste-pi`) Specification
@@ -74,8 +74,8 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- [ ] `erneste-pi:latest` builds cleanly using `@earendil-works/pi-durable` (no 404 on unscoped `pi-durable`, no `pi-acp` or `@mariozechner/pi-coding-agent`).
-- [ ] `PiAdapter` connects via `docker exec -i erneste-pi node /usr/local/bin/erneste-pi-bridge.mjs`, discovers models from `/home/agent/.pi/auth.json` + OpenAI-compatible providers, and streams responses.
-- [ ] Only Erneste MCP Gateway tools are callable; no built-in container bash/fs tools exist.
-- [ ] Killing `erneste-pi` mid-turn marks the turn paused, sends a crash notification to the user, and resumes cleanly from `/home/agent/.pi/durable.sqlite` when the user clicks **Resume** or sends a follow-up.
-- [ ] `bun run typecheck`, `bun run --cwd apps/web build`, and `bun test` all pass.
+- [x] `erneste-pi:latest` builds cleanly using `@earendil-works/pi-durable` (no 404 on unscoped `pi-durable`, no `pi-acp` or `@mariozechner/pi-coding-agent`).
+- [x] `PiAdapter` connects via `docker exec -i erneste-pi node /usr/local/bin/erneste-pi-bridge.mjs`, discovers models from `/home/agent/.pi/auth.json` + OpenAI-compatible providers, and streams responses.
+- [x] Only Erneste MCP Gateway tools are callable; no built-in container bash/fs tools exist.
+- [ ] Killing `erneste-pi` mid-turn marks the turn paused, sends a crash notification to the user, and resumes cleanly from `/home/agent/.pi/durable.sqlite` when the user clicks **Resume** or sends a follow-up. *(Covered by unit/integration tests and Docker `session/new` → fresh container `session/resume` smoke test; live LLM-turn kill test pending configured provider key.)*
+- [ ] `bun run typecheck`, `bun run --cwd apps/web build`, and `bun test` all pass. *(`typecheck`, `apps/web build`, and 307/319 tests pass; 12 unrelated pre-existing failures on `origin/main` from missing `routers.agent_overrides_json` column and context-tier assertions.)*
