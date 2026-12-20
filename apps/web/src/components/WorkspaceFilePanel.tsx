@@ -66,6 +66,40 @@ export function WorkspaceFilePanel({
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<VersionViewMode>('current');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [panelWidth, setPanelWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('erneste:workspace-file-panel-width'));
+      if (Number.isFinite(saved) && saved >= 280 && saved <= 960) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 440;
+  });
+  const [resizing, setResizing] = useState(false);
+
+  function startResize(e: React.PointerEvent<HTMLDivElement>) {
+    e.preventDefault();
+    setResizing(true);
+    const startX = e.clientX;
+    const startWidth = panelWidth;
+    let latestWidth = startWidth;
+    const onMove = (ev: PointerEvent) => {
+      latestWidth = Math.max(280, Math.min(960, Math.round(startWidth - (ev.clientX - startX))));
+      setPanelWidth(latestWidth);
+    };
+    const onUp = () => {
+      setResizing(false);
+      try {
+        localStorage.setItem('erneste:workspace-file-panel-width', String(latestWidth));
+      } catch {
+        // ignore storage errors
+      }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
 
   useEffect(() => {
     setViewMode('current');
@@ -117,8 +151,21 @@ export function WorkspaceFilePanel({
   return (
     <aside
       aria-label="Workspace file viewer"
-      className="flex h-full w-[420px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--side)] xl:w-[480px]"
+      style={{ width: panelWidth, minWidth: panelWidth }}
+      className={
+        (resizing ? 'select-none ' : 'transition-[width] duration-150 ') +
+        'relative flex h-full shrink-0 flex-col border-l border-[var(--border)] bg-[var(--side)]'
+      }
     >
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize workspace file panel"
+        onPointerDown={startResize}
+        className={`absolute top-0 left-0 z-20 h-full w-1.5 cursor-col-resize transition-colors ${
+          resizing ? 'bg-[var(--accent)]/60' : 'hover:bg-[var(--accent)]/35'
+        }`}
+      />
       {/* Option B compact pill tab bar */}
       <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-2 py-1.5">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
