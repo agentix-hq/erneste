@@ -193,6 +193,7 @@ export const remoteMcps = sqliteTable('remote_mcps', {
   authConfigEnc: text('auth_config_enc'),
   oauthJson: text('oauth_json').notNull().default('{}'),
   proxyRef: text('proxy_ref'),
+  allowInsecureCerts: integer('allow_insecure_certs', { mode: 'boolean' }).notNull().default(false),
   createdAt: text('created_at').notNull(),
 });
 

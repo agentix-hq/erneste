@@ -349,8 +349,20 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     return { kind: 'direct' };
   }
 
-  function getProxiedFetch(proxyRef: string | null | undefined) {
-    return proxyRouter.createFetch(() => resolveProxyTarget(proxyRef)) as typeof fetch;
+  function getProxiedFetch(
+    proxyRef: string | null | undefined,
+    options?: { allowInsecureCerts?: boolean },
+  ) {
+    const baseFetch: typeof fetch = options?.allowInsecureCerts
+      ? ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+          fetch(input, {
+            ...(init ?? {}),
+            tls: { rejectUnauthorized: false },
+          } as RequestInit)) as typeof fetch
+      : fetch;
+    return proxyRouter.createFetch(() => resolveProxyTarget(proxyRef), {
+      baseFetch,
+    }) as typeof fetch;
   }
 
   const starterCatalogUrl = new URL(
@@ -445,7 +457,11 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
       } else if (authMode === 'headers' && authConfig.headers) {
         headers = { ...authConfig.headers };
       } else if (authMode === 'oauth') {
-        tokenProvider = createRemoteMcpTokenProvider(db, remote.id);
+        tokenProvider = createRemoteMcpTokenProvider(db, remote.id, (row) =>
+          getProxiedFetch(row.proxyRef, {
+            allowInsecureCerts: Boolean(row.allowInsecureCerts),
+          }),
+        );
       }
       remoteMcpRegistry.register(
         remote.id,
@@ -453,7 +469,9 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
           remote.url,
           headers,
           tokenProvider,
-          getProxiedFetch(remote.proxyRef),
+          getProxiedFetch(remote.proxyRef, {
+            allowInsecureCerts: Boolean(remote.allowInsecureCerts),
+          }),
           remote.name,
         ),
       );

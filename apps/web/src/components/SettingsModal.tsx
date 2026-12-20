@@ -51,6 +51,7 @@ type Item = {
   configJson?: string;
   endpoint?: string;
   proxyRef?: string | null;
+  allowInsecureCerts?: boolean;
   kind?: string;
   hasToken?: boolean;
   status?: string;
@@ -193,6 +194,7 @@ export function SettingsModal({
   const [editMcpName, setEditMcpName] = useState('');
   const [editMcpUrl, setEditMcpUrl] = useState('');
   const [editMcpProxyRef, setEditMcpProxyRef] = useState('');
+  const [editMcpAllowInsecureCerts, setEditMcpAllowInsecureCerts] = useState(false);
   const [editMcpAuthMode, setEditMcpAuthMode] = useState<'none' | 'bearer' | 'headers' | 'oauth'>('none');
   const [editMcpBearerToken, setEditMcpBearerToken] = useState('');
   const [editMcpHeaders, setEditMcpHeaders] = useState<Array<{ key: string; value: string }>>([]);
@@ -2397,6 +2399,7 @@ export function SettingsModal({
                                   setEditMcpName(m.name ?? '');
                                   setEditMcpUrl(m.url ?? '');
                                   setEditMcpProxyRef(m.proxyRef ?? '');
+                                  setEditMcpAllowInsecureCerts(Boolean(m.allowInsecureCerts));
                                   setEditMcpAuthMode((m.authMode as 'none' | 'bearer' | 'headers' | 'oauth') ?? 'none');
                                   setEditMcpBearerToken('');
                                   setEditMcpHeaders(
@@ -3640,6 +3643,7 @@ export function SettingsModal({
                       name: editMcpName.trim(),
                       url: editMcpUrl.trim(),
                       proxyRef: editMcpProxyRef || null,
+                      allowInsecureCerts: editMcpAllowInsecureCerts,
                       authMode: editMcpAuthMode,
                       ...(editMcpAuthMode === 'bearer' && editMcpBearerToken.trim()
                         ? { bearerToken: editMcpBearerToken.trim() }
@@ -3656,6 +3660,15 @@ export function SettingsModal({
                 <label>Server URL<Input type="url" value={editMcpUrl} onChange={(event) => setEditMcpUrl(event.target.value)} required /></label>
                 {renderMcpAuthFields(editMcpAuthMode, setEditMcpAuthMode, editMcpBearerToken, setEditMcpBearerToken, editMcpHeaders, setEditMcpHeaders, true, Boolean(editingMcp?.hasAuthSecret))}
                 <label>Use proxy{renderProxySelect(editMcpProxyRef, setEditMcpProxyRef, 'Edit MCP server proxy')}</label>
+                <label className="m-0! flex! cursor-pointer items-center! gap-2.5! text-xs text-[var(--text)]">
+                  <input
+                    type="checkbox"
+                    className="m-0! size-4! shrink-0!"
+                    checked={editMcpAllowInsecureCerts}
+                    onChange={(event) => setEditMcpAllowInsecureCerts(event.target.checked)}
+                  />
+                  <span>Allow insecure certificates</span>
+                </label>
                 <div className="flex justify-end gap-2">
                   <Button type="button" variant="secondary" onClick={() => setEditingMcp(null)}>Cancel</Button>
                   <Button type="submit">Save changes</Button>

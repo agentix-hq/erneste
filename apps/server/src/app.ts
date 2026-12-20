@@ -184,7 +184,7 @@ function serializeRouterPreset(row: typeof schema.routerPresets.$inferSelect): R
 
 type SessionInput = Partial<Pick<typeof schema.chatSessions.$inferSelect,
   'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'contextTierOverride' | 'guardianReview' | 'routerId' | 'presetId' | 'projectId' | 'archived'>>;
-type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>> & {
+type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef' | 'allowInsecureCerts'>> & {
   authMode?: RemoteMcpAuthMode;
   bearerToken?: string;
   headers?: Record<string, string>;
@@ -2523,6 +2523,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         authConfigEnc,
         oauthJson: '{}',
         proxyRef: body.proxyRef ? String(body.proxyRef) : null,
+        allowInsecureCerts: Boolean(body.allowInsecureCerts),
         createdAt: new Date().toISOString(),
       };
       db.insert(schema.remoteMcps).values(record).run();
@@ -2567,6 +2568,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         ...(body.url !== undefined ? { url: String(body.url) } : {}),
         ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
         ...(body.proxyRef !== undefined ? { proxyRef: body.proxyRef ? String(body.proxyRef) : null } : {}),
+        ...(body.allowInsecureCerts !== undefined ? { allowInsecureCerts: Boolean(body.allowInsecureCerts) } : {}),
         authMode: nextAuthMode,
         authConfigEnc: nextAuthConfigEnc,
         oauthJson: nextOauthJson,
@@ -2588,7 +2590,10 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         const reqOrigin = c.req.header('origin')?.trim();
         const origin = (reqOrigin && /^https?:\/\//i.test(reqOrigin) ? reqOrigin : null) || process.env.ERNESTE_WEB_ORIGIN || new URL(c.req.url).origin;
         const redirectUri = `${origin.replace(/\/+$/, '')}/api/tools/remote-mcps/${encodeURIComponent(id)}/oauth/callback`;
-        const discovery = await discoverMcpOAuth(existing.url);
+        const fetcher = runtime.getProxiedFetch(existing.proxyRef, {
+          allowInsecureCerts: Boolean(existing.allowInsecureCerts),
+        });
+        const discovery = await discoverMcpOAuth(existing.url, fetcher);
         const prev = parseStoredOAuth(existing.oauthJson);
         let clientId = prev.clientId;
         let clientSecretEnc = prev.clientSecretEnc;
@@ -2602,6 +2607,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           const reg = await registerOAuthClient(
             discovery.authorizationServer.registration_endpoint,
             redirectUri,
+            undefined,
+            fetcher,
           );
           clientId = reg.client_id;
           if (reg.client_secret) {
@@ -2659,6 +2666,9 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       }
       try {
         const key = getOAuthSecretKey();
+        const fetcher = runtime.getProxiedFetch(existing.proxyRef, {
+          allowInsecureCerts: Boolean(existing.allowInsecureCerts),
+        });
         const tokens = await exchangeAuthorizationCode({
           tokenEndpoint: prev.tokenEndpoint,
           code,
@@ -2666,7 +2676,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           clientId: prev.clientId,
           codeVerifier: prev.pendingVerifier,
           resource: prev.resource,
-        });
+        }, fetcher);
         const next: StoredRemoteMcpOAuth = {
           status: 'connected',
           resource: prev.resource,
@@ -2719,6 +2729,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         enabled: body.enabled ?? true,
         configJson,
         proxyRef: body.proxyRef ? String(body.proxyRef) : null,
+        allowInsecureCerts: Boolean(body.allowInsecureCerts),
         createdAt: new Date().toISOString(),
       };
       db.insert(schema.plugins).values(record).run();

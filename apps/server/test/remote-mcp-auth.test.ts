@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { createApp } from '../src/app';
 import { createDb } from '../src/db';
 import { createRuntime } from '../src/runtime';
+import { createInsecureAwareFetch } from '../src/oauth-store';
 
 const serversToStop: Array<{ stop: () => void }> = [];
 
@@ -279,6 +280,59 @@ describe('Remote MCP auth modes & Open WebUI credential import', () => {
     expect(listed.remoteMcps.find((m) => m.name === 'Open Server')).toMatchObject({
       authMode: 'none',
       hasAuthSecret: false,
+    });
+  });
+
+  test('persists allowInsecureCerts on remote MCPs and applies tls.rejectUnauthorized=false', async () => {
+    const db = createDb(':memory:');
+    const app = createApp(db, { requireAuth: false });
+
+    const createRes = await app.request('/api/tools/remote-mcps', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Self-signed MCP',
+        url: 'https://piggybudget.home.lab/mcp',
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      remoteMcp: { id: string; allowInsecureCerts: boolean };
+    };
+    expect(created.remoteMcp.allowInsecureCerts).toBe(false);
+
+    const patchRes = await app.request(`/api/tools/remote-mcps/${created.remoteMcp.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ allowInsecureCerts: true }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patched = (await patchRes.json()) as {
+      remoteMcp: { allowInsecureCerts: boolean };
+    };
+    expect(patched.remoteMcp.allowInsecureCerts).toBe(true);
+
+    const listRes = await app.request('/api/tools/remote-mcps');
+    const listed = (await listRes.json()) as {
+      remoteMcps: Array<{ id: string; allowInsecureCerts: boolean }>;
+    };
+    expect(listed.remoteMcps.find((m) => m.id === created.remoteMcp.id)?.allowInsecureCerts).toBe(true);
+
+    let capturedInit: Record<string, unknown> | undefined;
+    const mockFetch = (async (_input: unknown, init?: RequestInit) => {
+      capturedInit = init as Record<string, unknown> | undefined;
+      return new Response('ok');
+    }) as typeof fetch;
+
+    await createInsecureAwareFetch(false, mockFetch)('https://piggybudget.home.lab/mcp');
+    expect(capturedInit).toBeUndefined();
+
+    await createInsecureAwareFetch(true, mockFetch)('https://piggybudget.home.lab/mcp', {
+      method: 'POST',
+    });
+    expect(capturedInit).toMatchObject({
+      method: 'POST',
+      tls: { rejectUnauthorized: false },
     });
   });
 });

@@ -691,7 +691,7 @@ type SessionInput = Partial<
   Pick<Session, 'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId'>
 >;
 export type RemoteMcpAuthMode = 'none' | 'bearer' | 'headers' | 'oauth';
-type RemoteMcpInput = Partial<Pick<typeof Schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>> & {
+type RemoteMcpInput = Partial<Pick<typeof Schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef' | 'allowInsecureCerts'>> & {
   authMode?: RemoteMcpAuthMode;
   bearerToken?: string;
   headers?: Record<string, string>;
