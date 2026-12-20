@@ -39,6 +39,7 @@ export interface LibraryViewProps {
   projects: Project[];
   sessions: Session[];
   initialProjectFilter?: string; // 'all' | 'standalone' | projectId
+  onOpenSession?: (sessionId: string) => void;
   onError?: (message: string) => void;
 }
 
@@ -104,6 +105,7 @@ export function LibraryView({
   projects,
   sessions,
   initialProjectFilter = 'all',
+  onOpenSession,
   onError,
 }: LibraryViewProps) {
   const [selectedFilter, setSelectedFilter] = useState<string>(initialProjectFilter);
@@ -267,6 +269,14 @@ export function LibraryView({
     return sessionMap.get(file.ownerId)?.title ?? 'Standalone Session';
   }
 
+  function getSessionId(file: LibraryFile): string | null {
+    if (file.scope === 'session') return file.ownerId;
+    if ((file as { sessionId?: string | null }).sessionId) {
+      return (file as { sessionId?: string | null }).sessionId!;
+    }
+    return sessions.find((s) => s.projectId === file.ownerId)?.id ?? null;
+  }
+
   function getSessionLabel(file: LibraryFile): string {
     if (file.scope === 'session') {
       return sessionMap.get(file.ownerId)?.title ?? file.ownerName ?? 'Standalone session';
@@ -399,7 +409,9 @@ export function LibraryView({
             {files.map((file) => {
               const project = file.scope === 'project' ? projectMap.get(file.ownerId) : undefined;
               const projectName = file.scope === 'project' ? (project?.name ?? getSourceLabel(file)) : 'No project';
+              const projectFilterKey = file.scope === 'project' ? file.ownerId : 'standalone';
               const sessionLabel = getSessionLabel(file);
+              const targetSessionId = getSessionId(file);
               const ext = getFileExtension(file.name);
               return (
                 <div
@@ -450,16 +462,41 @@ export function LibraryView({
 
                   {/* Project Name (above), File Name & Session Source */}
                   <div className="mt-2 min-w-0">
-                    <div className="truncate text-[12px] text-[var(--muted)]" title={projectName}>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedFilter(projectFilterKey);
+                      }}
+                      title={`Filter library by ${projectName}`}
+                      className="block max-w-full cursor-pointer truncate text-left text-[12px] text-[var(--muted)] underline-offset-2 transition-all duration-150 hover:translate-x-0.5 hover:text-[var(--text)] hover:underline"
+                    >
                       {projectName}
-                    </div>
+                    </button>
                     <div className="mt-0.5 truncate text-[15px] font-medium text-[var(--text)]" title={file.path}>
                       {file.name}
                     </div>
-                    <div className="mt-0.5 truncate text-[13px] text-[var(--muted)]/70" title={sessionLabel}>
-                      <span>from </span>
-                      <span className="text-[var(--muted)]">{sessionLabel}</span>
-                    </div>
+                    {targetSessionId && onOpenSession ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenSession(targetSessionId);
+                        }}
+                        title={`Open session: ${sessionLabel}`}
+                        className="mt-0.5 block max-w-full cursor-pointer truncate text-left text-[13px] text-[var(--muted)]/70 underline-offset-2 transition-all duration-150 hover:translate-x-0.5 hover:text-[var(--text)] hover:underline"
+                      >
+                        <span>from </span>
+                        <span className="text-[var(--muted)] transition-colors duration-150 hover:text-[var(--text)]">
+                          {sessionLabel}
+                        </span>
+                      </button>
+                    ) : (
+                      <div className="mt-0.5 truncate text-[13px] text-[var(--muted)]/70" title={sessionLabel}>
+                        <span>from </span>
+                        <span className="text-[var(--muted)]">{sessionLabel}</span>
+                      </div>
+                    )}
                     <div className="mt-2 text-[11px] text-[var(--muted)]/60">
                       Updated {new Date(file.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                     </div>
