@@ -321,8 +321,11 @@ export function HarnessProviderLogins({
       {/* New Provider Login Dialog */}
       <Dialog open={createOpen} onOpenChange={(open) => !open && setCreateOpen(false)}>
         <DialogPortal>
-          <DialogOverlay />
-          <DialogContent className="max-w-md space-y-4">
+          <DialogOverlay className="overlay nested-overlay" />
+          <DialogContent
+            className="modal nested-dialog space-y-4"
+            aria-describedby={undefined}
+          >
             <DialogTitle>New provider login</DialogTitle>
 
             {createAuthFlow ? (
@@ -346,9 +349,9 @@ export function HarnessProviderLogins({
                 </div>
               </div>
             ) : (
-              <div className="space-y-3 text-xs">
-                <div className="space-y-1">
-                  <label className="block font-medium text-[var(--text)]">Label</label>
+              <div className="flex flex-col gap-3.5 text-xs">
+                <div className="flex flex-col gap-2">
+                  <label className="!m-0 block font-medium text-[var(--text)]">Label</label>
                   <Input
                     value={createLabel}
                     onChange={(e) => setCreateLabel(e.target.value)}
@@ -356,8 +359,8 @@ export function HarnessProviderLogins({
                   />
                 </div>
 
-                <div className="space-y-1">
-                  <label className="block font-medium text-[var(--text)]">Provider</label>
+                <div className="flex flex-col gap-2">
+                  <label className="!m-0 block font-medium text-[var(--text)]">Provider</label>
                   <select
                     value={createPreset}
                     onChange={(e) => setCreatePreset(e.target.value)}
@@ -379,8 +382,8 @@ export function HarnessProviderLogins({
                   )}
                 </div>
 
-                <div className="space-y-1">
-                  <label className="block font-medium text-[var(--text)]">Auth Method</label>
+                <div className="flex flex-col gap-2">
+                  <label className="!m-0 block font-medium text-[var(--text)]">Auth Method</label>
                   <select
                     value={createAuthKind}
                     onChange={(e) =>
@@ -396,8 +399,8 @@ export function HarnessProviderLogins({
                 </div>
 
                 {createAuthKind === 'api_key' && (
-                  <div className="space-y-1">
-                    <label className="block font-medium text-[var(--text)]">API Key</label>
+                  <div className="flex flex-col gap-2">
+                    <label className="!m-0 block font-medium text-[var(--text)]">API Key</label>
                     <Input
                       type="password"
                       autoComplete="off"
@@ -432,14 +435,17 @@ export function HarnessProviderLogins({
       {/* Edit Provider Login Dialog */}
       <Dialog open={Boolean(editing)} onOpenChange={(open) => !open && setEditing(null)}>
         <DialogPortal>
-          <DialogOverlay />
-          <DialogContent className="max-w-md space-y-4">
+          <DialogOverlay className="overlay nested-overlay" />
+          <DialogContent
+            className="modal nested-dialog space-y-4"
+            aria-describedby={undefined}
+          >
             <DialogTitle>Edit provider login</DialogTitle>
 
             {editing && (
-              <div className="space-y-3 text-xs">
-                <div className="space-y-1">
-                  <label className="block font-medium text-[var(--text)]">Label</label>
+              <div className="flex flex-col gap-3.5 text-xs">
+                <div className="flex flex-col gap-2">
+                  <label className="!m-0 block font-medium text-[var(--text)]">Label</label>
                   <Input
                     value={editLabel}
                     onChange={(e) => setEditLabel(e.target.value)}
@@ -447,8 +453,8 @@ export function HarnessProviderLogins({
                   />
                 </div>
 
-                <div className="space-y-1">
-                  <label className="block font-medium text-[var(--text)]">Provider</label>
+                <div className="flex flex-col gap-2">
+                  <label className="!m-0 block font-medium text-[var(--text)]">Provider</label>
                   <Input
                     value={editProvider}
                     onChange={(e) => setEditProvider(e.target.value)}
@@ -457,8 +463,8 @@ export function HarnessProviderLogins({
                 </div>
 
                 {editing.authKind === 'api_key' && (
-                  <div className="space-y-1">
-                    <label className="block font-medium text-[var(--text)]">API Key</label>
+                  <div className="flex flex-col gap-2">
+                    <label className="!m-0 block font-medium text-[var(--text)]">API Key</label>
                     <Input
                       type="password"
                       autoComplete="off"
@@ -530,8 +536,8 @@ export function HarnessProviderLogins({
       {/* Remove Provider Login Confirmation Dialog */}
       <Dialog open={Boolean(removing)} onOpenChange={(open) => !open && setRemoving(null)}>
         <DialogPortal>
-          <DialogOverlay />
-          <DialogContent className="max-w-md space-y-4">
+          <DialogOverlay className="overlay nested-overlay" />
+          <DialogContent className="modal nested-dialog space-y-4">
             <div>
               <DialogTitle>Remove provider login</DialogTitle>
               <DialogDescription className="mt-1 text-xs">
