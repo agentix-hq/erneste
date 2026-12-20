@@ -91,7 +91,9 @@ import {
   generatePkce,
   validateProxyUrl,
   registerOAuthClient,
+  resolveToolPolicy,
   type ProfilePolicy,
+  type ToolPolicyInput,
 } from '../../../packages/mcp-gateway/src/index';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -316,6 +318,63 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       .run();
     runtime.syncConnectionsFromDb();
   }
+  function resolveAgentPolicy(agentProfileId: string): ProfilePolicy {
+    const agentPolicyRows = db
+      .select()
+      .from(schema.toolPolicies)
+      .where(eq(schema.toolPolicies.agentProfileId, agentProfileId))
+      .all();
+    const defaultPolicy =
+      agentPolicyRows.find((p) => p.isDefault) ?? agentPolicyRows[0];
+    if (defaultPolicy) {
+      const policyIds = agentPolicyRows.map((p) => p.id);
+      const allRules =
+        policyIds.length > 0
+          ? db
+              .select()
+              .from(schema.toolPolicyRules)
+              .where(inArray(schema.toolPolicyRules.policyId, policyIds))
+              .all()
+          : [];
+      const rulesByPolicy = new Map<string, typeof allRules>();
+      for (const r of allRules) {
+        const list = rulesByPolicy.get(r.policyId) ?? [];
+        list.push(r);
+        rulesByPolicy.set(r.policyId, list);
+      }
+      const policyInputs: ToolPolicyInput[] = agentPolicyRows.map((p) => ({
+        id: p.id,
+        parentPolicyId: p.parentPolicyId,
+        fallbackAction:
+          p.fallbackAction === 'allow' ||
+          p.fallbackAction === 'ask' ||
+          p.fallbackAction === 'deny'
+            ? p.fallbackAction
+            : 'deny',
+        rules: (rulesByPolicy.get(p.id) ?? []).map((r) => ({
+          toolPattern: r.toolPattern,
+          actionOverride:
+            r.actionOverride === 'allow' ||
+            r.actionOverride === 'ask' ||
+            r.actionOverride === 'deny'
+              ? r.actionOverride
+              : null,
+        })),
+      }));
+      return resolveToolPolicy(policyInputs, defaultPolicy.id);
+    }
+    const rules = db
+      .select()
+      .from(schema.permissionRules)
+      .where(eq(schema.permissionRules.agentProfileId, agentProfileId))
+      .all();
+    return {
+      rules: rules.map((r) => ({
+        pattern: r.toolPattern,
+        decision: r.action as 'allow' | 'ask' | 'deny',
+      })),
+    };
+  }
   const routes = app
     .use('*', cors())
     .get('/api/health', (c) => c.json({ status: 'ok' as const, service: 'erneste-server' as const }))
@@ -372,11 +431,6 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         const tokenHash = hashToken(token);
         const found = db.select().from(schema.bearerTokens).where(eq(schema.bearerTokens.tokenHash, tokenHash)).get();
         if (!found) return null;
-        const rules = db
-          .select()
-          .from(schema.permissionRules)
-          .where(eq(schema.permissionRules.agentProfileId, found.agentProfileId))
-          .all();
         const boundSession = found.sessionId
           ? db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, found.sessionId)).get()
           : undefined;
@@ -384,9 +438,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           profileId: found.agentProfileId,
           sessionId: boundSession ? boundSession.id : `external-${found.id}`,
           tier: (boundSession?.contextTier as ContextTier | undefined) ?? 'standard',
-          policy: {
-            rules: rules.map((r) => ({ pattern: r.toolPattern, decision: r.action as 'allow' | 'ask' | 'deny' })),
-          },
+          policy: resolveAgentPolicy(found.agentProfileId),
         };
       });
     })
@@ -1879,17 +1931,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           }
           let availableToolsBlock = '';
           if (starting || handoff) {
-            const rules = db
-              .select()
-              .from(schema.permissionRules)
-              .where(eq(schema.permissionRules.agentProfileId, currentSession.agentProfileId))
-              .all();
-            const policy: ProfilePolicy = {
-              rules: rules.map((r) => ({
-                pattern: r.toolPattern,
-                decision: r.action as 'allow' | 'ask' | 'deny',
-              })),
-            };
+            const policy: ProfilePolicy = resolveAgentPolicy(currentSession.agentProfileId);
             const byProvider: Record<string, AdvertisedToolDef[]> = {};
             const remotes = db
               .select()

@@ -431,6 +431,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        console.error(`[plugins] Failed to configure plugin "${pl.name}": ${msg}`);
         if (pl.sha256 && /integrity check failed|sha256/i.test(msg)) {
           db.update(schema.plugins)
             .set({ enabled: false, trustState: 'blocked_hash_mismatch' })
