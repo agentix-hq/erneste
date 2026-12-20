@@ -889,7 +889,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
 
     .post(
       '/api/skill-sources',
-      rpcInput<{ json: { name: string; repoUrl: string; branch?: string | null; token?: string | null } }>(),
+      rpcInput<{ json: { name: string; repoUrl: string; branch?: string | null; token?: string | null; allowInsecureCerts?: boolean } }>(),
       async (c) => {
         const body = await c.req.json();
         const name = String(body.name ?? '').trim();
@@ -903,6 +903,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             repoUrl,
             branch: body.branch !== undefined && body.branch !== null ? String(body.branch) : null,
             token: body.token !== undefined && body.token !== null ? String(body.token) : null,
+            allowInsecureCerts: Boolean(body.allowInsecureCerts),
           });
           return c.json(result, 201);
         } catch (err) {
@@ -2807,7 +2808,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     .get('/api/plugin-registries', (c) =>
       c.json({ registries: db.select().from(schema.pluginRegistries).all() }),
     )
-    .post('/api/plugin-registries', rpcInput<{ json: { name: string; source: string } }>(), async (c) => {
+    .post('/api/plugin-registries', rpcInput<{ json: { name: string; source: string; allowInsecureCerts?: boolean } }>(), async (c) => {
       const body = await c.req.json();
       const source = String(body.source ?? '').trim();
       if (!source) return c.json({ error: 'Registry source is required' }, 400);
@@ -2815,6 +2816,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         id: `reg-${crypto.randomUUID().slice(0, 8)}`,
         name: String(body.name ?? 'Plugin Registry').trim() || 'Plugin Registry',
         source,
+        allowInsecureCerts: Boolean(body.allowInsecureCerts),
         lastSyncedAt: null as string | null,
         pluginCount: 0,
         createdAt: new Date().toISOString(),
@@ -2827,7 +2829,10 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const existing = db.select().from(schema.pluginRegistries).where(eq(schema.pluginRegistries.id, id)).get();
       if (!existing) return c.json({ error: 'Registry not found' }, 404);
       try {
-        const manifests = await runtime.pluginHost.loadRegistryForId(existing.id, existing.name, existing.source);
+        const regFetcher = existing.allowInsecureCerts
+          ? runtime.getProxiedFetch(null, { allowInsecureCerts: true })
+          : fetch;
+        const manifests = await runtime.pluginHost.loadRegistryForId(existing.id, existing.name, existing.source, regFetcher);
         const now = new Date().toISOString();
         const updated = { ...existing, lastSyncedAt: now, pluginCount: manifests.length };
         db.update(schema.pluginRegistries).set(updated).where(eq(schema.pluginRegistries.id, id)).run();
@@ -3534,7 +3539,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     .get('/api/tools/web-search', (c) =>
       c.json({ providers: db.select().from(schema.webSearchProviders).all().filter((provider) => !({ 'ws-searxng': 'http://searxng.home.lab', 'ws-firecrawl': 'https://mcp.firecrawl.dev', 'ws-exa': 'https://mcp.exa.ai' } as Record<string, string>)[provider.id] || ({ 'ws-searxng': 'http://searxng.home.lab', 'ws-firecrawl': 'https://mcp.firecrawl.dev', 'ws-exa': 'https://mcp.exa.ai' } as Record<string, string>)[provider.id] !== provider.endpoint).map(serializeSearchProvider) }),
     )
-    .post('/api/tools/web-search', rpcInput<{ json: { name: string; kind: string; endpoint?: string; token?: string; proxyRef?: string | null } }>(), async (c) => {
+    .post('/api/tools/web-search', rpcInput<{ json: { name: string; kind: string; endpoint?: string; token?: string; proxyRef?: string | null; allowInsecureCerts?: boolean } }>(), async (c) => {
       const body = await c.req.json();
       const name = String(body.name ?? '').trim();
       const defaultMcpEndpoints: Record<string, string> = {
@@ -3545,12 +3550,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const endpoint = rawEndpoint || defaultMcpEndpoints[String(body.kind ?? '')] || '';
       if (!name || !endpoint || !['searxng', 'firecrawl', 'exa'].includes(body.kind)) return c.json({ error: 'Name, provider type, and endpoint are required' }, 400);
       try { const url = new URL(endpoint); if (!['http:', 'https:'].includes(url.protocol)) throw new Error(); } catch { return c.json({ error: 'Enter a valid HTTP or HTTPS URL' }, 400); }
-      const provider = { id: `search-${crypto.randomUUID()}`, name, kind: body.kind, endpoint, active: false, tokenEnc: body.token?.trim() && body.kind !== 'searxng' ? encryptSecret(body.token.trim(), getOAuthSecretKey()) : null, proxyRef: body.proxyRef ? String(body.proxyRef) : null, createdAt: new Date().toISOString() };
+      const provider = { id: `search-${crypto.randomUUID()}`, name, kind: body.kind, endpoint, active: false, tokenEnc: body.token?.trim() && body.kind !== 'searxng' ? encryptSecret(body.token.trim(), getOAuthSecretKey()) : null, proxyRef: body.proxyRef ? String(body.proxyRef) : null, allowInsecureCerts: Boolean(body.allowInsecureCerts), createdAt: new Date().toISOString() };
       db.insert(schema.webSearchProviders).values(provider).run();
       runtime.syncToolsFromDb();
       return c.json({ provider: serializeSearchProvider(provider) }, 201);
     })
-    .patch('/api/tools/web-search/:id', rpcInput<{ json: Partial<Pick<typeof schema.webSearchProviders.$inferSelect, 'active' | 'endpoint' | 'proxyRef'>> & { token?: string | null } }>(), async (c) => {
+    .patch('/api/tools/web-search/:id', rpcInput<{ json: Partial<Pick<typeof schema.webSearchProviders.$inferSelect, 'active' | 'endpoint' | 'proxyRef' | 'allowInsecureCerts'>> & { token?: string | null } }>(), async (c) => {
       const id = c.req.param('id');
       const body = await c.req.json();
       const existing = db.select().from(schema.webSearchProviders).where(eq(schema.webSearchProviders.id, id)).get();
@@ -3563,6 +3568,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             ...(body.active !== undefined ? { active: Boolean(body.active) } : {}),
             ...(body.endpoint !== undefined ? { endpoint: String(body.endpoint) } : {}),
             ...(body.proxyRef !== undefined ? { proxyRef: body.proxyRef ? String(body.proxyRef) : null } : {}),
+            ...(body.allowInsecureCerts !== undefined ? { allowInsecureCerts: Boolean(body.allowInsecureCerts) } : {}),
           })
           .where(eq(schema.webSearchProviders.id, id))
           .run();
