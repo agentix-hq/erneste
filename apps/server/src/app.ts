@@ -3943,6 +3943,23 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const logs = [stdout, stderr].filter(Boolean).join('\n').trim();
       return c.json({ harness: conn.id, tail, exitCode, logs: logs || '(no logs yet)' });
     })
+    .post('/api/sandboxes/:harness/models/refresh', async (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const statuses = await runtime.dockerManager.listStatuses([conn.id]);
+      const status = statuses[conn.id] ?? 'missing';
+      if (status !== 'running') {
+        return c.json({ error: 'Sandbox is not running' }, 409);
+      }
+      const adapter = runtime.adapters.get(conn.id);
+      if (!adapter) {
+        return c.json({ error: 'Harness adapter not available' }, 400);
+      }
+      const models = adapter.refreshModels
+        ? await adapter.refreshModels()
+        : await adapter.listModels();
+      return c.json({ harness: conn.id, models });
+    })
     .post('/api/sandboxes/:harness/usage/refresh', async (c) => {
       const conn = resolveConnection(c.req.param('harness'));
       if (!conn) return c.json({ error: 'Unknown harness' }, 400);

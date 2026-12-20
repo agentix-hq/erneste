@@ -83,4 +83,5 @@ export interface HarnessAdapter {
   cancel(sessionId: string): Promise<void>;
   healthCheck(): Promise<boolean>;
   listModels(): Promise<HarnessModel[]>;
+  refreshModels?(): Promise<HarnessModel[]>;
 }

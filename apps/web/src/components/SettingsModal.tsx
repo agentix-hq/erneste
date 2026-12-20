@@ -271,6 +271,7 @@ export function SettingsModal({
   const [tokenType, setTokenType] = useState<'api' | 'mcp'>('api');
   const [tokenScope, setTokenScope] = useState<'full' | 'test'>('full');
   const [refreshingUsage, setRefreshingUsage] = useState(false);
+  const [refreshingModels, setRefreshingModels] = useState(false);
   const [agyQuota, setAgyQuota] = useState<AntigravityQuotaResponse | null>(null);
   const [agyQuotaLoading, setAgyQuotaLoading] = useState(false);
   const [agyQuotaError, setAgyQuotaError] = useState<string | null>(null);
@@ -2005,10 +2006,21 @@ export function SettingsModal({
                         <h4 className="!m-0">Models</h4>
                         <button
                           type="button"
-                          className="harness-refresh !m-0 text-xs"
-                          onClick={onRefresh}
+                          className="harness-refresh !m-0 text-xs disabled:opacity-50"
+                          disabled={refreshingModels || sandboxes.find((item) => item.harness === selectedHarness)?.status !== 'running'}
+                          onClick={() =>
+                            void run(async () => {
+                              if (!selectedHarness) return;
+                              setRefreshingModels(true);
+                              try {
+                                await ernesteApi.sandboxes.refreshModels(selectedHarness);
+                              } finally {
+                                setRefreshingModels(false);
+                              }
+                            })
+                          }
                         >
-                          Rerun discovery
+                          {refreshingModels ? 'Discovering...' : 'Rerun discovery'}
                         </button>
                       </div>
                       {(() => {
