@@ -66,9 +66,9 @@ function LiveWaveformCanvas({
           const live = amplitudeRef.current?.();
           const next =
             live !== null && live !== undefined
-              ? live < 0.06
+              ? live < 0.03
                 ? 0.08
-                : Math.min(1, 0.14 + live * 0.86)
+                : Math.min(1, 0.14 + Math.pow(live, 0.62) * 1.25)
               : fallbackSpeechHeight(stepIndex++);
           samples.push(next);
         }
