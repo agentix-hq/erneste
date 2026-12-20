@@ -8,6 +8,7 @@ import {
   CircleX,
   Copy,
   GitFork,
+  Info,
   RotateCcw,
   Volume2,
   VolumeX,
@@ -17,6 +18,7 @@ import { useAssistantSpeech } from './AssistantSpeech';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { HatIcon } from './HatIcon';
 import { Marker, MarkerContent, MarkerIcon } from './ui/marker';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip';
 
 export interface RoutingStatus {
   phase: 'routing' | 'routed';
@@ -582,15 +584,39 @@ export function AssistantMessage({
           </button>
         )}
         {speech.pickerModal}
-        <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString()}</time>
-        {badge && (
-          <span
-            className="ml-1 text-[11px] text-[var(--muted-foreground)]"
-            title={`Per-run token usage (${runUsage?.model || 'model'})`}
-          >
-            · {badge}
-          </span>
+        {badge && runUsage && (
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`Token usage: ${badge}`}
+                  className="inline-flex items-center gap-1"
+                >
+                  <Info size={14} />
+                  <span className="text-[11px]">{badge}</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top" align="start">
+                <div className="space-y-1">
+                  <div className="font-medium text-[var(--text)]">
+                    Per-run token usage{runUsage.model ? ` · ${runUsage.model}` : ''}
+                  </div>
+                  <div className="font-mono text-[10px] text-[var(--muted-foreground)]">
+                    {runUsage.inputTokens > 0 && <div>In: {runUsage.inputTokens.toLocaleString()}</div>}
+                    {runUsage.outputTokens > 0 && <div>Out: {runUsage.outputTokens.toLocaleString()}</div>}
+                    {((runUsage.cacheReadTokens || 0) + (runUsage.cacheWriteTokens || 0)) > 0 && (
+                      <div>
+                        Cache: {((runUsage.cacheReadTokens || 0) + (runUsage.cacheWriteTokens || 0)).toLocaleString()}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
         )}
+        <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString()}</time>
       </div>
     </div>
   );
