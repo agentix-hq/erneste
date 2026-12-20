@@ -170,6 +170,7 @@ export default function App() {
     completed: boolean;
   }>({ checked: false, hasOwner: false, signedIn: false, completed: false });
   const request = useRef<AbortController | null>(null);
+  const streamControllers = useRef<Record<string, AbortController>>({});
   const selectedSession = useRef('');
   const activeFilterCriteriaRef = useRef<SessionFilterCriteria>({});
   const initializedFiltersRef = useRef(false);
@@ -569,6 +570,15 @@ export default function App() {
     }
   }
 
+  async function stopSession(id: string) {
+    if (!id) return;
+    await ernesteApi.sessions.cancel(id).catch(() => {});
+    const controller = streamControllers.current[id];
+    if (controller && !controller.signal.aborted) {
+      controller.abort();
+    }
+  }
+
   async function send(content: string, options?: { invokedSkillIds?: string[] }) {
     let id = sessionId;
     if (!id) {
@@ -615,6 +625,8 @@ export default function App() {
     let thoughtCount = 0;
 
     const initialReply = assistant;
+    const controller = new AbortController();
+    streamControllers.current[id] = controller;
     setPending((turns) => ({
       ...turns,
       [id]: { user, assistant: initialReply },
@@ -734,10 +746,18 @@ export default function App() {
           ...turns,
           [id]: { user, assistant: update },
         }));
-      }, options);
+      }, { ...options, signal: controller.signal });
     } catch (error) {
-      setNotice(String(error));
+      if (
+        !controller.signal.aborted &&
+        !(error instanceof Error && error.name === 'AbortError')
+      ) {
+        setNotice(String(error));
+      }
     } finally {
+      if (streamControllers.current[id] === controller) {
+        delete streamControllers.current[id];
+      }
       if (selectedSession.current === id) await loadSession();
       setPending((turns) => {
         const next = { ...turns };
@@ -1151,6 +1171,7 @@ export default function App() {
                 busy={Boolean(turn)}
                 onChange={(changes) => void changeSession(changes)}
                 onSend={send}
+                onStop={activeBot.mainSessionId ? () => void stopSession(activeBot.mainSessionId) : undefined}
                 onRefresh={() => void loadSession()}
                 onError={setNotice}
                 onRenameSession={(id, title) => {
@@ -1263,6 +1284,8 @@ export default function App() {
             content: 'Resuming from durable checkpoint…',
             createdAt,
           };
+          const controller = new AbortController();
+          streamControllers.current[id] = controller;
           setPending((turns) => ({ ...turns, [id]: { user: userPlaceholder, assistant } }));
           void resumeSession(id, (event, data) => {
             if (event === 'error') throw new Error(data.error);
@@ -1287,13 +1310,23 @@ export default function App() {
               assistant = { ...assistant, content: assistant.content + data.delta };
               setPending((turns) => ({ ...turns, [id]: { user: userPlaceholder, assistant } }));
             }
-          })
+          }, { signal: controller.signal })
             .then(async () => {
               await loadSession();
               void refresh();
             })
-            .catch((error) => setNotice(String(error)))
+            .catch((error) => {
+              if (
+                !controller.signal.aborted &&
+                !(error instanceof Error && error.name === 'AbortError')
+              ) {
+                setNotice(String(error));
+              }
+            })
             .finally(() => {
+              if (streamControllers.current[id] === controller) {
+                delete streamControllers.current[id];
+              }
               setPending((turns) => {
                 const next = { ...turns };
                 delete next[id];
@@ -1303,6 +1336,7 @@ export default function App() {
         }}
         onChange={(changes) => void changeSession(changes)}
         onSend={send}
+        onStop={sessionId ? () => void stopSession(sessionId) : undefined}
         onRefresh={() => void loadSession()}
         onError={setNotice}
         onRenameSession={(id, title) => {

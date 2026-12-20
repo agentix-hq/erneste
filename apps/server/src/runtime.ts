@@ -882,6 +882,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     agentWorkspaceRoot,
     getAgentWorkspaceDir,
     harnessSessions: new Map<string, { harness: string; id: string; model?: string }>(),
+    activeTurns: new Map<string, { cancelled: boolean; cancel: () => Promise<void> }>(),
     listeners,
     broadcast,
   };

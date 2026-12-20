@@ -179,10 +179,10 @@ export class ClaudeAdapter implements HarnessAdapter {
     }
   }
 
-  async cancel(_sessionId: string): Promise<void> {
+  async cancel(sessionId: string): Promise<void> {
     if (!this.transport) return;
     try {
-      await this.request({ type: "cancel" }, "cancelled", 5_000);
+      await this.request({ type: "cancel", sessionId }, "cancelled", 5_000);
     } catch {
       // best-effort cancel
     }

@@ -5,7 +5,7 @@ import { AssistantMessage, WaitingMarker, type RoutingStatus } from './Assistant
 import { EditedFilesGrid } from './EditedFilesGrid';
 import { WorkspaceFilePanel } from './WorkspaceFilePanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUp, Check, ChevronDown, Copy, GitFork, Loader2, Paperclip, Play, Route, Zap } from 'lucide-react';
+import { AlertTriangle, ArrowUp, Check, ChevronDown, Copy, GitFork, Loader2, Paperclip, Play, Route, Square, Zap } from 'lucide-react';
 import { ernesteApi, type Agent, type Approval, type EditedFileSummary, type Message, type RouterConfig, type RouterPresetConfig, type RunUsageRecord, type Sandbox, type Session, type SessionUsageResponse, type Skill } from '../lib/api';
 import {
   UnifiedCommandPopover,
@@ -44,6 +44,7 @@ export function ChatWorkspace({
   busy,
   onChange,
   onSend,
+  onStop,
   onRefresh,
   onError,
   onForkMessage,
@@ -71,6 +72,7 @@ export function ChatWorkspace({
   busy: boolean;
   onChange: (c: Partial<Session> & { presetId?: string | null }) => void;
   onSend: (s: string, options?: { invokedSkillIds?: string[] }) => Promise<void>;
+  onStop?: () => void | Promise<void>;
   onRefresh: () => void;
   onError: (s: string) => void;
   onForkMessage: (id: string) => void;
@@ -729,31 +731,43 @@ export function ChatWorkspace({
               <Mic size={17} />
             </button>
           )}
-          <button
-            className="composer-send"
-            aria-label={
-              dictation.state === 'recording'
-                ? 'Finish dictation and send message'
-                : 'Send message'
-            }
-            disabled={
-              busy ||
-              sending ||
-              (dictation.state === 'recording'
-                ? false
-                : dictation.state !== 'idle' || !text.trim())
-            }
-            onClick={() => {
-              if (dictation.state === 'recording') {
-                sendOnTranscriptRef.current = true;
-                void dictation.toggle();
-              } else {
-                void send();
+          {(busy || sending) && !text.trim() && dictation.state === 'idle' && onStop ? (
+            <button
+              type="button"
+              className="composer-send"
+              aria-label="Stop generating"
+              title="Stop generating"
+              onClick={() => void onStop()}
+            >
+              <Square size={14} fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              className="composer-send"
+              aria-label={
+                dictation.state === 'recording'
+                  ? 'Finish dictation and send message'
+                  : 'Send message'
               }
-            }}
-          >
-            <ArrowUp size={18} />
-          </button>
+              disabled={
+                busy ||
+                sending ||
+                (dictation.state === 'recording'
+                  ? false
+                  : dictation.state !== 'idle' || !text.trim())
+              }
+              onClick={() => {
+                if (dictation.state === 'recording') {
+                  sendOnTranscriptRef.current = true;
+                  void dictation.toggle();
+                } else {
+                  void send();
+                }
+              }}
+            >
+              <ArrowUp size={18} />
+            </button>
+          )}
         </div>
       </div>
     </div>

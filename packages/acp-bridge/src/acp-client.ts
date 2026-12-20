@@ -369,13 +369,18 @@ export class AcpClient {
     });
   }
   async cancel(sessionId: string) {
-    this.transport.write(
-      JSON.stringify({
-        jsonrpc: "2.0",
-        method: "session/cancel",
-        params: { sessionId },
-      }),
-    );
+    if (this.exitError) return;
+    try {
+      this.transport.write(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          method: "session/cancel",
+          params: { sessionId },
+        }),
+      );
+    } catch {
+      // ignore write errors on closed transport
+    }
   }
   async *prompt(sessionId: string, text: string): AsyncIterable<StreamEvent> {
     if (this.streams.has(sessionId))

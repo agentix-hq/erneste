@@ -96,6 +96,6 @@ describe("ClaudeAdapter", () => {
     expect(usageEvent && usageEvent.type === "usage" ? usageEvent.usage.totalCostUsd : 0).toBe(0.0021);
 
     await adapter.cancel(sessionId);
-    expect(transport.sent.some((m) => m.type === "cancel")).toBe(true);
+    expect(transport.sent.some((m) => m.type === "cancel" && m.sessionId === sessionId)).toBe(true);
   });
 });
