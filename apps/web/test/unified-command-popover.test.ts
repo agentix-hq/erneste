@@ -73,13 +73,55 @@ describe('detectTrigger', () => {
     expect(detectTrigger('/compact ', 9)).toBeNull();
     expect(detectTrigger('$full-stop next', 15)).toBeNull();
   });
+
+  test('switches to skill trigger for /skill and /skill:<query>', () => {
+    expect(detectTrigger('/skill', 6)).toEqual({
+      trigger: '$',
+      query: '',
+      skillPrefix: '/skill:',
+      startIndex: 0,
+      endIndex: 6,
+    });
+    expect(detectTrigger('/skill:', 7)).toEqual({
+      trigger: '$',
+      query: '',
+      skillPrefix: '/skill:',
+      startIndex: 0,
+      endIndex: 7,
+    });
+    const text = 'Please run /skill:full';
+    expect(detectTrigger(text, text.length)).toEqual({
+      trigger: '$',
+      query: 'full',
+      skillPrefix: '/skill:',
+      startIndex: 11,
+      endIndex: 22,
+    });
+    expect(detectTrigger('/SKILL:Code', 11)).toEqual({
+      trigger: '$',
+      query: 'Code',
+      skillPrefix: '/skill:',
+      startIndex: 0,
+      endIndex: 11,
+    });
+  });
+
+  test('keeps /skills as slash command and ignores non-whitespace-prefixed /skill:', () => {
+    expect(detectTrigger('/skills', 7)).toEqual({
+      trigger: '/',
+      query: 'skills',
+      startIndex: 0,
+      endIndex: 7,
+    });
+    expect(detectTrigger('foo/skill:bar', 13)).toBeNull();
+  });
 });
 
 describe('filterUnifiedItems', () => {
   test('returns only / commands for / trigger with case-insensitive filtering', () => {
     const all = filterUnifiedItems('/', '', DEFAULT_SLASH_COMMANDS, sampleSkills);
-    expect(all.length).toBe(2);
-    expect(all.map((i) => i.label)).toEqual(['/compact', '/document']);
+    expect(all.length).toBe(3);
+    expect(all.map((i) => i.label)).toEqual(['/compact', '/document', '/skill']);
     expect(all.every((i) => i.kind === 'command')).toBe(true);
 
     const matched = filterUnifiedItems('/', 'COMP', DEFAULT_SLASH_COMMANDS, sampleSkills);
@@ -89,6 +131,11 @@ describe('filterUnifiedItems', () => {
     const docMatched = filterUnifiedItems('/', 'doc', DEFAULT_SLASH_COMMANDS, sampleSkills);
     expect(docMatched.length).toBe(1);
     expect(docMatched[0].id).toBe('document');
+
+    const skillMatched = filterUnifiedItems('/', 'sk', DEFAULT_SLASH_COMMANDS, sampleSkills);
+    expect(skillMatched.length).toBe(1);
+    expect(skillMatched[0].id).toBe('skill');
+    expect(skillMatched[0].insertion).toBe('/skill:');
 
     const unmatched = filterUnifiedItems('/', 'nonexistent', DEFAULT_SLASH_COMMANDS, sampleSkills);
     expect(unmatched).toEqual([]);
@@ -106,6 +153,11 @@ describe('filterUnifiedItems', () => {
     const byDesc = filterUnifiedItems('$', 'standards', DEFAULT_SLASH_COMMANDS, sampleSkills);
     expect(byDesc.length).toBe(1);
     expect(byDesc[0].label).toBe('$code-review');
+
+    const slashSkill = filterUnifiedItems('$', 'full', DEFAULT_SLASH_COMMANDS, sampleSkills, '/skill:');
+    expect(slashSkill.length).toBe(1);
+    expect(slashSkill[0].label).toBe('/skill:full-stop');
+    expect(slashSkill[0].insertion).toBe('/skill:full-stop');
   });
 });
 
@@ -130,6 +182,23 @@ describe('applyPickerSelection', () => {
       nextCursor: 14,
     });
   });
+
+  test('does not append a trailing space when selecting /skill: so the skill picker stays open', () => {
+    const trigger = detectTrigger('Run /sk', 7);
+    expect(trigger).not.toBeNull();
+    const result = applyPickerSelection('Run /sk', trigger!, '/skill:');
+    expect(result).toEqual({
+      nextText: 'Run /skill:',
+      nextCursor: 11,
+    });
+    expect(detectTrigger(result.nextText, result.nextCursor)).toEqual({
+      trigger: '$',
+      query: '',
+      skillPrefix: '/skill:',
+      startIndex: 4,
+      endIndex: 11,
+    });
+  });
 });
 
 describe('extractInvokedSkillSlugs', () => {
@@ -142,5 +211,12 @@ describe('extractInvokedSkillSlugs', () => {
 
   test('extracts $slug at start of string', () => {
     expect(extractInvokedSkillSlugs('$full-stop please')).toEqual(['full-stop']);
+  });
+
+  test('extracts /skill:slug tokens alongside $slug with deduplication', () => {
+    const slugs = extractInvokedSkillSlugs(
+      '/skill:full-stop then $code-review and /SKILL:Full-Stop; ignore foo/skill:nope.',
+    );
+    expect(slugs).toEqual(['full-stop', 'code-review']);
   });
 });

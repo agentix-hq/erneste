@@ -297,7 +297,13 @@ export function WorkspaceFilePanel({
       </div>
 
       {/* Body */}
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      <div
+        className={`min-h-0 flex-1 overflow-y-auto ${
+          viewMode === 'current' && !error && history?.exists && history.currentContent !== null
+            ? 'bg-[var(--bg)]'
+            : 'p-3'
+        }`}
+      >
         {loading && !history ? (
           <div className="flex items-center gap-2 py-8 text-xs text-[var(--muted)]">
             <Loader2 size={14} className="animate-spin" />
@@ -309,7 +315,7 @@ export function WorkspaceFilePanel({
           </div>
         ) : viewMode === 'current' ? (
           history?.exists && history.currentContent !== null ? (
-            <div className="overflow-hidden rounded-md border border-[var(--border)] bg-[var(--bg)]">
+            <div className="min-h-full bg-[var(--bg)]">
               <PierreFile
                 file={{
                   name: activePath,
