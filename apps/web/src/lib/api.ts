@@ -232,6 +232,86 @@ export interface SessionUsageResponse {
   };
   runs: RunUsageRecord[];
 }
+export type StatisticsRange = '24h' | '7d' | '30d' | '90d';
+export interface ModelPricingEntry {
+  harness: string;
+  modelId: string;
+  inputPerMillionUsd: number;
+  outputPerMillionUsd: number;
+  cacheReadPerMillionUsd: number | null;
+  cacheWritePerMillionUsd: number | null;
+  updatedAt: string;
+}
+export interface StatisticsResponse {
+  range: StatisticsRange;
+  harness: string | null;
+  since: string;
+  bucketUnit: 'hour' | 'day';
+  totals: {
+    sessions: number;
+    records: number;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    processedTokens: number;
+    costUsd: number;
+    inputCostUsd: number;
+    outputCostUsd: number;
+    cacheReadCostUsd: number;
+    cacheWriteCostUsd: number;
+    cacheSavingsUsd: number;
+    reportedCostFallbackUsd: number;
+  };
+  byHarness: Array<{
+    harness: string;
+    sessions: number;
+    records: number;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    processedTokens: number;
+    costUsd: number;
+    shareCost: number;
+    shareTokens: number;
+  }>;
+  series: Array<{
+    bucket: string;
+    label: string;
+    totalCostUsd: number;
+    totalTokens: number;
+    byHarness: Record<string, { costUsd: number; tokens: number }>;
+  }>;
+  byModel: Array<{
+    harness: string;
+    model: string;
+    sessions: number;
+    records: number;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    processedTokens: number;
+    costUsd: number;
+    shareCost: number;
+    shareTokens: number;
+    hasPricing: boolean;
+  }>;
+  byBucket: Array<{
+    bucket: string;
+    label: string;
+    sessions: number;
+    records: number;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    processedTokens: number;
+    costUsd: number;
+  }>;
+  pricing: ModelPricingEntry[];
+}
 export interface AntigravityQuotaWindow {
   label: string;
   usedPercent: number;
@@ -1123,6 +1203,40 @@ export const ernesteApi = {
       readSuccess(rpc.api.tools['web-search'][':id'].$patch({ param: idParam(id), json })),
   },
   auditLogs: () => readSuccess(rpc.api['audit-logs'].$get()),
+  modelPricing: {
+    list: () => fetchJson<{ pricing: ModelPricingEntry[] }>('/api/model-pricing'),
+    upsert: (json: {
+      harness: string;
+      modelId: string;
+      inputPerMillionUsd: number;
+      outputPerMillionUsd: number;
+      cacheReadPerMillionUsd?: number | null;
+      cacheWritePerMillionUsd?: number | null;
+    }) =>
+      fetchJson<{ pricing: ModelPricingEntry }>('/api/model-pricing', {
+        method: 'PUT',
+        body: JSON.stringify(json),
+      }),
+    delete: (harness: string, modelId: string) =>
+      fetchJson<{ deleted: boolean }>(
+        `/api/model-pricing?harness=${encodeURIComponent(harness)}&modelId=${encodeURIComponent(modelId)}`,
+        { method: 'DELETE' },
+      ),
+  },
+  statistics: {
+    get: (opts?: { range?: StatisticsRange; harness?: string | null; signal?: AbortSignal }) => {
+      const params = new URLSearchParams();
+      if (opts?.range) params.set('range', opts.range);
+      if (opts?.harness) params.set('harness', opts.harness);
+      const qs = params.toString();
+      return readJson<StatisticsResponse>(
+        fetch(`/api/statistics${qs ? `?${qs}` : ''}`, {
+          credentials: 'include',
+          signal: opts?.signal,
+        }),
+      );
+    },
+  },
   connectors: {
     list: (signal?: AbortSignal) =>
       readSuccess(rpc.api.connectors.$get({}, { init: { signal } })),

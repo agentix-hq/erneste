@@ -390,6 +390,16 @@ CREATE TABLE IF NOT EXISTS run_usage_records (
   raw_usage_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS model_pricing (
+  harness TEXT NOT NULL,
+  model_id TEXT NOT NULL,
+  input_per_million_usd TEXT NOT NULL DEFAULT '0',
+  output_per_million_usd TEXT NOT NULL DEFAULT '0',
+  cache_read_per_million_usd TEXT,
+  cache_write_per_million_usd TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS model_pricing_harness_model_idx ON model_pricing (harness, model_id);
 CREATE TABLE IF NOT EXISTS harness_provider_logins (
   id TEXT PRIMARY KEY,
   harness TEXT NOT NULL,
