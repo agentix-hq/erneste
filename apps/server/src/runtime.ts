@@ -604,7 +604,11 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
         );
       case 'pi':
         return new PiAdapter(
-          () => new DockerExecAcpTransport(container, ['pi-acp', '--no-builtin-tools']),
+          () =>
+            new DockerExecAcpTransport(container, [
+              'node',
+              '/usr/local/bin/erneste-pi-bridge.mjs',
+            ]),
           '/home/agent',
         );
       case 'claude':

@@ -107,6 +107,9 @@ export interface Session {
   guardianReview?: boolean;
   routerId?: string | null;
   routedToAgentId?: string | null;
+  harnessSessionId?: string | null;
+  pausedReason?: string | null;
+  pausedAt?: string | null;
   lastMessagePreview?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -1567,6 +1570,8 @@ type MessageEvents = {
     fallback?: boolean;
   };
   session_title: { type: 'session_title'; title: string };
+  paused: { sessionId: string; reason: string; pausedAt: string; error: string; message?: Message };
+  resumed: { sessionId: string; harnessSessionId: string; hasPendingWork?: boolean };
   done: { message: Message };
   error: { error: string };
 };
@@ -1579,6 +1584,8 @@ type WorkspaceEvents = {
   connected: { ts: number };
   handoff: { sessionId: string; from: string; to: string; tier: string };
   'sandbox:status': { harness: HarnessType; status: 'running' | 'stopped' };
+  'session:paused': { sessionId: string; reason: string; pausedAt: string; error?: string };
+  'session:resumed': { sessionId: string; harnessSessionId?: string; resumedAt?: string };
   'approval:created': ApprovalRequest;
   'approval:resolved':
     | { id: string; status: ApprovalDecision }
@@ -1597,27 +1604,11 @@ function subscribeToEvents<Name extends keyof WorkspaceEvents>(
   return () => source.close();
 }
 
-export async function streamMessage(
-  id: string,
-  content: string,
+async function consumeSseMessageStream(
+  response: Response,
   onEvent: (...args: EventArgs<MessageEvents>) => void,
-  options?: { invokedSkillIds?: string[] },
 ) {
-  const response = await demoFetch(`/api/sessions/${encodeURIComponent(id)}/messages`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-    },
-    body: JSON.stringify({
-      content,
-      ...(options?.invokedSkillIds?.length ? { invokedSkillIds: options.invokedSkillIds } : {}),
-    }),
-  });
-  if (!response.ok || !response.body)
-    throw new Error(`Message failed (${response.status})`);
-
+  if (!response.body) throw new Error(`Stream failed (${response.status})`);
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -1663,4 +1654,45 @@ export async function streamMessage(
     await reader.cancel();
     reader.releaseLock();
   }
+}
+
+export async function streamMessage(
+  id: string,
+  content: string,
+  onEvent: (...args: EventArgs<MessageEvents>) => void,
+  options?: { invokedSkillIds?: string[] },
+) {
+  const response = await demoFetch(`/api/sessions/${encodeURIComponent(id)}/messages`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify({
+      content,
+      ...(options?.invokedSkillIds?.length ? { invokedSkillIds: options.invokedSkillIds } : {}),
+    }),
+  });
+  if (!response.ok || !response.body)
+    throw new Error(`Message failed (${response.status})`);
+  await consumeSseMessageStream(response, onEvent);
+}
+
+export async function resumeSession(
+  id: string,
+  onEvent: (...args: EventArgs<MessageEvents>) => void,
+) {
+  const response = await demoFetch(`/api/sessions/${encodeURIComponent(id)}/resume`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      Accept: 'text/event-stream',
+    },
+  });
+  if (!response.ok || !response.body) {
+    const errText = await response.text().catch(() => '');
+    throw new Error(errText || `Resume failed (${response.status})`);
+  }
+  await consumeSseMessageStream(response, onEvent);
 }

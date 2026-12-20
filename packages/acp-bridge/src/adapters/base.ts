@@ -31,6 +31,15 @@ export class AcpAdapter implements HarnessAdapter {
     await (this.initialized ??= client.initialize());
     return client.startSession(this.defaultCwd ?? cwd, mcpServers);
   }
+  async resumeSession(
+    sessionId: string,
+    cwd: string,
+    mcpServers: McpServerConfig[] = [],
+  ) {
+    const client = this.getClient();
+    await (this.initialized ??= client.initialize());
+    return client.resumeSession(sessionId, this.defaultCwd ?? cwd, mcpServers);
+  }
   async setModel(sessionId: string, modelId: string) {
     if (!modelId) return;
     const client = this.getClient();
