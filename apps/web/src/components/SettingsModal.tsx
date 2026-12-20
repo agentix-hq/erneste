@@ -1680,6 +1680,7 @@ export function SettingsModal({
                             );
                           })()}
                         </div>
+                    {selectedKind !== 'pi' && selectedKind !== 'opencode' && (
                     <div className="harness-detail-section">
                       {(() => {
                         const sb = sandboxes.find((item) => item.harness === selectedHarness);
@@ -1968,6 +1969,7 @@ export function SettingsModal({
                       )}
                       {loginOutput[selectedHarness] && <pre>{loginOutput[selectedHarness]}</pre>}
                     </div>
+                    )}
                     {(selectedKind === 'fx' || selectedKind === 'pi' || selectedKind === 'opencode') && (
                       <HarnessProviderLogins harness={selectedKind} onError={onError} />
                     )}
