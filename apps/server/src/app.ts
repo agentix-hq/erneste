@@ -5126,7 +5126,11 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   app.route('/api/hooks/bots', createBotHooksRoutes({ db, broadcast }));
   app.route('/api/notifications', createNotificationsRoutes({ db, broadcast }));
 
-  registerProviderLoginRoutes(app, { db, harnessAuth: runtime.harnessAuth });
+  registerProviderLoginRoutes(app, {
+    db,
+    harnessAuth: runtime.harnessAuth,
+    onChanged: () => runtime.syncConnectionsFromDb(),
+  });
 
   // Mount modular Projects, Library, and Session Filter routes
   app.route('/', createProjectRoutes(db, runtime));

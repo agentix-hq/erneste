@@ -136,9 +136,9 @@ export type ProviderLoginHarnessAuth = Pick<HarnessAuth, 'checkProviderLoginStat
 
 export function registerProviderLoginRoutes(
   app: Hono,
-  deps: { db: ErnesteDb; harnessAuth?: ProviderLoginHarnessAuth },
+  deps: { db: ErnesteDb; harnessAuth?: ProviderLoginHarnessAuth; onChanged?: () => void },
 ) {
-  const { db, harnessAuth } = deps;
+  const { db, harnessAuth, onChanged } = deps;
 
   app.get('/api/harnesses/:harness/provider-logins', async (c) => {
     const harness = c.req.param('harness');
@@ -273,6 +273,7 @@ export function registerProviderLoginRoutes(
     };
 
     db.insert(schema.harnessProviderLogins).values(record).run();
+    onChanged?.();
 
     const created = db
       .select()
@@ -416,6 +417,7 @@ export function registerProviderLoginRoutes(
       })
       .where(and(eq(schema.harnessProviderLogins.id, id), eq(schema.harnessProviderLogins.harness, harness)))
       .run();
+    onChanged?.();
 
     const updated = db
       .select()
@@ -483,6 +485,7 @@ export function registerProviderLoginRoutes(
     db.delete(schema.harnessProviderLogins)
       .where(and(eq(schema.harnessProviderLogins.id, id), eq(schema.harnessProviderLogins.harness, harness)))
       .run();
+    onChanged?.();
 
     return c.json({ ok: true, id });
   });

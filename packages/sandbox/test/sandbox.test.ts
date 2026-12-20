@@ -24,6 +24,28 @@ test("proxy allows gateway and rejects other hosts", async () => {
     upstream.stop();
   }
 });
+test("proxy allows explicit host:port entries and blocks other ports", async () => {
+  const upstream = Bun.serve({ port: 0, fetch: () => new Response("provider-ok") });
+  const proxy = new EgressProxy({
+    allowedDomains: [`127.0.0.1:${upstream.port}`],
+    gateway: { host: "gateway.internal", port: 3001 },
+  });
+  const port = await proxy.start();
+  try {
+    const allowed = await fetch(`http://127.0.0.1:${upstream.port}/v1/models`, {
+      proxy: `http://127.0.0.1:${port}`,
+    });
+    expect(allowed.status).toBe(200);
+    expect(await allowed.text()).toBe("provider-ok");
+    const wrongPort = await fetch(`http://127.0.0.1:${upstream.port === 8081 ? 8082 : 8081}/`, {
+      proxy: `http://127.0.0.1:${port}`,
+    });
+    expect(wrongPort.status).toBe(403);
+  } finally {
+    await proxy.stop();
+    upstream.stop();
+  }
+});
 test("identity tiers filter hints and skills", async () => {
   const root = await mkdtemp(
     join(process.cwd(), "packages/sandbox/test/identity-"),
