@@ -304,6 +304,7 @@ async function withClonedRepo<T>(
   repoUrl: string,
   branch: string | null | undefined,
   token: string | null | undefined,
+  allowInsecureCerts: boolean,
   fn: (repoDir: string, headCommit: string) => Promise<T>,
 ): Promise<T> {
   const workDir = await mkdtemp(join(tmpdir(), 'erneste-skills-'));
@@ -311,6 +312,7 @@ async function withClonedRepo<T>(
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     GIT_TERMINAL_PROMPT: '0',
+    ...(allowInsecureCerts ? { GIT_SSL_NO_VERIFY: 'true' } : {}),
   };
 
   try {
@@ -349,6 +351,7 @@ function toSkillSource(row: typeof skillSources.$inferSelect): SkillSource {
     kind: row.kind as SkillSourceKind,
     repoUrl: row.repoUrl ?? null,
     branch: row.branch ?? null,
+    allowInsecureCerts: Boolean(row.allowInsecureCerts),
     hasToken: Boolean(row.encryptedToken),
     pinnedCommit: row.pinnedCommit ?? null,
     latestCommit: row.latestCommit ?? null,
@@ -381,6 +384,7 @@ export interface CreateGitSourceInput {
   repoUrl: string;
   branch?: string | null;
   token?: string | null;
+  allowInsecureCerts?: boolean;
 }
 
 export interface ImportManualSkillInput {
@@ -408,7 +412,8 @@ export class SkillsService {
       ? encryptSecret(input.token.trim(), this.encryptionKey)
       : null;
 
-    return withClonedRepo(input.repoUrl, input.branch, input.token, async (repoDir, headCommit) => {
+    const allowInsecureCerts = Boolean(input.allowInsecureCerts);
+    return withClonedRepo(input.repoUrl, input.branch, input.token, allowInsecureCerts, async (repoDir, headCommit) => {
       const discovered = await discoverSkillsInRepo(repoDir);
 
       this.db
@@ -419,6 +424,7 @@ export class SkillsService {
           kind: 'git',
           repoUrl: input.repoUrl.trim(),
           branch: input.branch?.trim() || null,
+          allowInsecureCerts,
           encryptedToken,
           pinnedCommit: headCommit,
           latestCommit: headCommit,
@@ -487,7 +493,7 @@ export class SkillsService {
       ? decryptSecret(source.encryptedToken, this.encryptionKey)
       : null;
 
-    return withClonedRepo(source.repoUrl, source.branch, token, async (repoDir, latestCommit) => {
+    return withClonedRepo(source.repoUrl, source.branch, token, Boolean(source.allowInsecureCerts), async (repoDir, latestCommit) => {
       const now = new Date().toISOString();
       const existingSkills = this.db.select().from(skills).where(eq(skills.sourceId, id)).all();
       const existingBySlug = new Map(existingSkills.map((s) => [s.slug, s]));
@@ -566,7 +572,7 @@ export class SkillsService {
       ? decryptSecret(source.encryptedToken, this.encryptionKey)
       : null;
 
-    return withClonedRepo(source.repoUrl, source.branch, token, async (repoDir, latestCommit) => {
+    return withClonedRepo(source.repoUrl, source.branch, token, Boolean(source.allowInsecureCerts), async (repoDir, latestCommit) => {
       const now = new Date().toISOString();
       const existingSkills = this.db.select().from(skills).where(eq(skills.sourceId, id)).all();
       const existingBySlug = new Map(existingSkills.map((s) => [s.slug, s]));

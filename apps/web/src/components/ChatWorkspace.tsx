@@ -5,7 +5,7 @@ import { AssistantMessage, WaitingMarker, formatTokenCount, type RoutingStatus }
 import { EditedFilesGrid } from './EditedFilesGrid';
 import { WorkspaceFilePanel } from './WorkspaceFilePanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronDown, Copy, GitFork, Loader2, Paperclip, Route, Zap } from 'lucide-react';
+import { AlertTriangle, ArrowUp, Check, ChevronDown, Copy, GitFork, Loader2, Paperclip, Play, Route, Zap } from 'lucide-react';
 import { ernesteApi, type Agent, type Approval, type EditedFileSummary, type Message, type RouterConfig, type RouterPresetConfig, type RunUsageRecord, type Sandbox, type Session, type SessionUsageResponse, type Skill } from '../lib/api';
 import {
   UnifiedCommandPopover,
@@ -50,6 +50,8 @@ export function ChatWorkspace({
   onRenameSession,
   onForkSession,
   onDeleteSession,
+  onResumeSession,
+  resuming = false,
   hideHeader = false,
 }: {
   agent?: Agent;
@@ -75,6 +77,8 @@ export function ChatWorkspace({
   onRenameSession: (id: string, title: string) => void;
   onForkSession: (id: string) => void;
   onDeleteSession: (id: string) => void;
+  onResumeSession?: () => void;
+  resuming?: boolean;
   hideHeader?: boolean;
 }) {
   const [text, setText] = useState('');
@@ -972,6 +976,33 @@ export function ChatWorkspace({
               onError={onError}
             />
           ))}
+          {session?.pausedReason === 'paused_after_crash' && (
+            <div
+              role="alert"
+              className="mx-auto my-3 flex w-full max-w-3xl items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-[var(--text)]"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <AlertTriangle size={16} className="shrink-0 text-amber-400" aria-hidden="true" />
+                <div className="min-w-0">
+                  <div className="font-medium">Paused after sandbox crash</div>
+                  <div className="text-xs text-[var(--muted-foreground)]">
+                    Checkpoint saved in durable.sqlite. Click Resume or send a follow-up message to continue.
+                  </div>
+                </div>
+              </div>
+              {onResumeSession && (
+                <button
+                  type="button"
+                  disabled={busy || resuming}
+                  onClick={onResumeSession}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-amber-500/50 bg-amber-500/20 px-3 py-1.5 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-500/30 disabled:opacity-50"
+                >
+                  {resuming ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
+                  {resuming ? 'Resuming…' : 'Resume'}
+                </button>
+              )}
+            </div>
+          )}
           <div ref={bottom} />
         </div>
       </ScrollArea>

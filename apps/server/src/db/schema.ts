@@ -82,6 +82,9 @@ export const chatSessions = sqliteTable('chat_sessions', {
   routedToAgentId: text('routed_to_agent_id'),
   compactedSummary: text('compacted_summary'),
   compactedAtMessageId: text('compacted_at_message_id'),
+  harnessSessionId: text('harness_session_id'),
+  pausedReason: text('paused_reason'),
+  pausedAt: text('paused_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
@@ -190,6 +193,7 @@ export const remoteMcps = sqliteTable('remote_mcps', {
   authConfigEnc: text('auth_config_enc'),
   oauthJson: text('oauth_json').notNull().default('{}'),
   proxyRef: text('proxy_ref'),
+  allowInsecureCerts: integer('allow_insecure_certs', { mode: 'boolean' }).notNull().default(false),
   createdAt: text('created_at').notNull(),
 });
 
@@ -242,6 +246,7 @@ export const pluginRegistries = sqliteTable('plugin_registries', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   source: text('source').notNull(),
+  allowInsecureCerts: integer('allow_insecure_certs', { mode: 'boolean' }).notNull().default(false),
   lastSyncedAt: text('last_synced_at'),
   pluginCount: integer('plugin_count').notNull().default(0),
   createdAt: text('created_at').notNull(),
@@ -255,6 +260,7 @@ export const webSearchProviders = sqliteTable('web_search_providers', {
   tokenEnc: text('token_enc'),
   active: integer('active', { mode: 'boolean' }).notNull().default(false),
   proxyRef: text('proxy_ref'),
+  allowInsecureCerts: integer('allow_insecure_certs', { mode: 'boolean' }).notNull().default(false),
   createdAt: text('created_at').notNull(),
 });
 
@@ -369,6 +375,17 @@ export const harnessModelPreferences = sqliteTable(
   (table) => [uniqueIndex('harness_model_prefs_conn_model_idx').on(table.connectionId, table.modelId)],
 );
 
+export const sandboxProxyProfiles = sqliteTable('sandbox_proxy_profiles', {
+  connectionId: text('connection_id').primaryKey(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(false),
+  tokenHash: text('token_hash'),
+  tokenPrefix: text('token_prefix'),
+  allowedProvidersJson: text('allowed_providers_json').notNull().default('{}'),
+  revokedAt: text('revoked_at'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
 export const directApiProviders = sqliteTable('direct_api_providers', {
   id: text('id').primaryKey(),
   kind: text('kind').notNull().default('openai'),
@@ -437,6 +454,7 @@ export const harnessProviderLogins = sqliteTable('harness_provider_logins', {
   label: text('label').notNull(),
   authKind: text('auth_kind').notNull().default('api_key'),
   encryptedSecret: text('encrypted_secret'),
+  baseUrl: text('base_url'),
   status: text('status').notNull().default('disconnected'),
   lastCheckedAt: text('last_checked_at'),
   createdAt: text('created_at').notNull(),
@@ -449,6 +467,7 @@ export const skillSources = sqliteTable('skill_sources', {
   kind: text('kind').notNull(),
   repoUrl: text('repo_url'),
   branch: text('branch'),
+  allowInsecureCerts: integer('allow_insecure_certs', { mode: 'boolean' }).notNull().default(false),
   encryptedToken: text('encrypted_token'),
   pinnedCommit: text('pinned_commit'),
   latestCommit: text('latest_commit'),

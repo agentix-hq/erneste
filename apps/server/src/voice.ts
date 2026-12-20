@@ -40,6 +40,7 @@ const inputProviderSchema = z.discriminatedUnion('provider', [
   z.object({
     id: field, name: field, active: z.boolean(),
     provider: z.literal('openai'), model: field, baseUrl: httpUrl, apiKey: apiKeyField,
+    allowInsecureCerts: z.boolean().optional(),
     pluginId: field.optional(),
   }),
   z.object({
@@ -56,6 +57,7 @@ const outputProviderSchema = z.discriminatedUnion('provider', [
   z.object({
     id: field, name: field, active: z.boolean(),
     provider: z.literal('openai'), model: field, voice: field.optional(), voices: z.array(field).max(512).optional(), baseUrl: httpUrl, apiKey: apiKeyField,
+    allowInsecureCerts: z.boolean().optional(),
     pluginId: field.optional(),
   }),
   z.object({
@@ -65,6 +67,7 @@ const outputProviderSchema = z.discriminatedUnion('provider', [
   z.object({
     id: field, name: field, active: z.boolean(),
     provider: z.literal('gemini'), model: field, voice: field.optional(), baseUrl: httpUrl.optional(), apiKey: apiKeyField,
+    allowInsecureCerts: z.boolean().optional(),
   }),
 ]);
 
@@ -73,6 +76,7 @@ const voicePluginTestSchema = z.object({
   kind: z.literal('air-voice'),
   baseUrl: httpUrl,
   apiKey: apiKeyField,
+  allowInsecureCerts: z.boolean().optional(),
 });
 
 const voicePluginConnectSchema = z.object({
@@ -80,6 +84,7 @@ const voicePluginConnectSchema = z.object({
   kind: z.literal('air-voice'),
   baseUrl: httpUrl,
   apiKey: apiKeyField,
+  allowInsecureCerts: z.boolean().optional(),
 });
 
 const multiConfigSchema = z.object({
@@ -166,6 +171,7 @@ export type StoredVoicePlugin = {
   kind: 'air-voice';
   name: string;
   baseUrl: string;
+  allowInsecureCerts?: boolean;
   keyEnc?: string;
   connected: boolean;
   lastSyncedAt?: string;
@@ -219,6 +225,7 @@ export async function discoverAirModels(
   baseUrl: string,
   apiKey: string | undefined,
   signal: AbortSignal,
+  allowInsecureCerts = false,
 ): Promise<{
   inputModels: string[];
   outputModels: string[];
@@ -227,13 +234,15 @@ export async function discoverAirModels(
 }> {
   const base = normalizeAirBaseUrl(baseUrl);
   const headers: Record<string, string> = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
+  const tlsOption = allowInsecureCerts ? { tls: { rejectUnauthorized: false } } : {};
 
   const modelsRes = await fetch(`${base}/v1/models`, {
     method: 'GET',
     headers,
     signal,
     redirect: 'error',
-  });
+    ...tlsOption,
+  } as RequestInit);
   if (!modelsRes.ok) {
     throw new Error(await readAirError(modelsRes, signal));
   }
@@ -259,7 +268,8 @@ export async function discoverAirModels(
       headers,
       signal,
       redirect: 'error',
-    });
+      ...tlsOption,
+    } as RequestInit);
     if (voicesRes.ok) {
       const voicesBody = (await read(voicesRes.body, responseLimit, signal)).toString().trim();
       const parsedVoices = airVoicesResponseSchema.parse(JSON.parse(voicesBody));
@@ -346,7 +356,7 @@ export async function syncAirVoicePlugin(
   const apiKey = plugin.keyEnc ? decryptSecret(plugin.keyEnc, getOAuthSecretKey()) : undefined;
 
   try {
-    const discovered = await discoverAirModels(plugin.baseUrl, apiKey, signal);
+    const discovered = await discoverAirModels(plugin.baseUrl, apiKey, signal, Boolean(plugin.allowInsecureCerts));
     const normalizedBase = normalizeAirBaseUrl(plugin.baseUrl);
 
     // Reconcile voice input providers
@@ -371,6 +381,7 @@ export async function syncAirVoicePlugin(
         provider: 'openai' as const,
         baseUrl: normalizedBase,
         model: modelId,
+        allowInsecureCerts: Boolean(plugin.allowInsecureCerts),
         pluginId: plugin.id,
         ...(plugin.keyEnc ? { keyEnc: plugin.keyEnc } : {}),
       };
@@ -409,6 +420,7 @@ export async function syncAirVoicePlugin(
         model: modelId,
         ...(voice ? { voice } : {}),
         ...(discovered.voices && discovered.voices.length > 0 ? { voices: discovered.voices } : {}),
+        allowInsecureCerts: Boolean(plugin.allowInsecureCerts),
         pluginId: plugin.id,
         ...(plugin.keyEnc ? { keyEnc: plugin.keyEnc } : {}),
       };
@@ -483,7 +495,7 @@ export function startVoicePluginSyncLoop(
 
 type Stored =
   | { provider: 'off' }
-  | { provider: 'openai'; model: string; baseUrl: string; keyEnc?: string }
+  | { provider: 'openai'; model: string; baseUrl: string; allowInsecureCerts?: boolean; keyEnc?: string }
   | { provider: 'wyoming'; model?: string; host: string; port: number };
 
 async function read(body: ReadableStream<Uint8Array> | null, limit: number, signal: AbortSignal) {
@@ -593,7 +605,8 @@ async function transcribe(config: Exclude<Stored, { provider: 'off' }>, audio: B
     const response = await fetch(base + '/v1/audio/transcriptions', {
       method: 'POST', body: form, signal, redirect: 'error',
       headers: config.keyEnc ? { Authorization: 'Bearer ' + decryptSecret(config.keyEnc, getOAuthSecretKey()) } : {},
-    });
+      ...(config.allowInsecureCerts ? { tls: { rejectUnauthorized: false } } : {}),
+    } as RequestInit);
     if (!response.ok) {
       const errBody = await read(response.body, 4096, signal).then((b) => b.toString().trim()).catch(() => '');
       let detail = '';
@@ -632,8 +645,8 @@ async function transcribe(config: Exclude<Stored, { provider: 'off' }>, audio: B
 function toLegacySettings(provider?: StoredInputProvider): Stored {
   if (!provider || provider.provider === 'browser') return { provider: 'off' };
   if (provider.provider === 'openai') {
-    const { baseUrl, model, keyEnc } = provider;
-    return { provider: 'openai', baseUrl, model, ...(keyEnc ? { keyEnc } : {}) };
+    const { baseUrl, model, keyEnc, allowInsecureCerts } = provider;
+    return { provider: 'openai', baseUrl, model, ...(allowInsecureCerts ? { allowInsecureCerts } : {}), ...(keyEnc ? { keyEnc } : {}) };
   }
   const { host, port, model } = provider;
   return { provider: 'wyoming', host, port, ...(model ? { model } : {}) };
@@ -719,6 +732,7 @@ async function synthesizeGeminiSpeech(
     },
     signal,
     redirect: 'error',
+    ...(target.allowInsecureCerts ? { tls: { rejectUnauthorized: false } } : {}),
     body: JSON.stringify({
       contents: [{ parts: [{ text }] }],
       generationConfig: {
@@ -847,7 +861,7 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
         resolvedKey = decryptSecret(existing.keyEnc, getOAuthSecretKey());
       }
       try {
-        const result = await discoverAirModels(parsed.baseUrl, resolvedKey, signal);
+        const result = await discoverAirModels(parsed.baseUrl, resolvedKey, signal, Boolean(parsed.allowInsecureCerts));
         return c.json({
           ok: true,
           inputModels: result.inputModels,
@@ -897,6 +911,7 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
         kind: 'air-voice',
         name: 'AIR Voice',
         baseUrl: normalizedBase,
+        allowInsecureCerts: Boolean(parsed.allowInsecureCerts),
         ...(keyEnc ? { keyEnc } : {}),
         connected: true,
         lastSyncedAt: existing?.lastSyncedAt,
@@ -1032,6 +1047,7 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
           headers,
           signal,
           redirect: 'error',
+          ...(target.allowInsecureCerts ? { tls: { rejectUnauthorized: false } } : {}),
           body: JSON.stringify({
             model: target.model,
             input: parsed.text,

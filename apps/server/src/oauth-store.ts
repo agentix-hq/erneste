@@ -92,6 +92,18 @@ export function decryptRemoteMcpAuthConfig(enc: string | null | undefined): Stor
   }
 }
 
+export function createInsecureAwareFetch(
+  allowInsecureCerts: boolean,
+  baseFetch: typeof fetch = fetch,
+): typeof fetch {
+  if (!allowInsecureCerts) return baseFetch;
+  return ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+    baseFetch(input, {
+      ...(init ?? {}),
+      tls: { rejectUnauthorized: false },
+    } as RequestInit)) as typeof fetch;
+}
+
 export function serializeRemoteMcp(row: typeof schema.remoteMcps.$inferSelect) {
   const oauth = parseStoredOAuth(row.oauthJson);
   const authMode = parseRemoteMcpAuthMode(row.authMode, row.oauthJson);
@@ -114,6 +126,7 @@ export function serializeRemoteMcp(row: typeof schema.remoteMcps.$inferSelect) {
     hasAuthSecret,
     headerNames,
     proxyRef: row.proxyRef ?? null,
+    allowInsecureCerts: Boolean(row.allowInsecureCerts),
     createdAt: row.createdAt,
     oauthStatus: (oauth.status ?? 'none') as RemoteMcpOAuthStatus,
     oauthError: oauth.error ?? null,
@@ -123,6 +136,7 @@ export function serializeRemoteMcp(row: typeof schema.remoteMcps.$inferSelect) {
 export function createRemoteMcpTokenProvider(
   db: ErnesteDb,
   remoteId: string,
+  getFetch?: (row: typeof schema.remoteMcps.$inferSelect) => typeof fetch,
 ): RemoteMcpTokenProvider {
   return {
     async getAccessToken(forceRefresh = false) {
@@ -141,6 +155,9 @@ export function createRemoteMcpTokenProvider(
 
       if ((forceRefresh || isExpiringSoon) && stored.refreshTokenEnc && stored.tokenEndpoint && stored.clientId) {
         try {
+          const fetcher = getFetch
+            ? getFetch(row)
+            : createInsecureAwareFetch(Boolean(row.allowInsecureCerts));
           const refreshed = await refreshOAuthToken({
             tokenEndpoint: stored.tokenEndpoint,
             refreshToken: decryptSecret(stored.refreshTokenEnc, key),
@@ -149,7 +166,7 @@ export function createRemoteMcpTokenProvider(
               ? decryptSecret(stored.clientSecretEnc, key)
               : undefined,
             resource: stored.resource,
-          });
+          }, fetcher);
           const next: StoredRemoteMcpOAuth = {
             ...stored,
             status: 'connected',

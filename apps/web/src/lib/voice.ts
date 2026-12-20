@@ -14,14 +14,14 @@ export type VoiceSettings =
 
 export type VoiceInputProvider =
   | { id: string; name: string; active: boolean; provider: 'browser'; lang?: string }
-  | { id: string; name: string; active: boolean; provider: 'openai'; baseUrl: string; model: string; hasKey?: boolean; apiKey?: string; pluginId?: string }
+  | { id: string; name: string; active: boolean; provider: 'openai'; baseUrl: string; model: string; allowInsecureCerts?: boolean; hasKey?: boolean; apiKey?: string; pluginId?: string }
   | { id: string; name: string; active: boolean; provider: 'wyoming'; host: string; port: number; model?: string };
 
 export type VoiceOutputProvider =
   | { id: string; name: string; active: boolean; provider: 'browser'; voiceURI?: string }
-  | { id: string; name: string; active: boolean; provider: 'openai'; baseUrl?: string; model: string; voice?: string; voices?: string[]; hasKey?: boolean; apiKey?: string; pluginId?: string }
+  | { id: string; name: string; active: boolean; provider: 'openai'; baseUrl?: string; model: string; voice?: string; voices?: string[]; allowInsecureCerts?: boolean; hasKey?: boolean; apiKey?: string; pluginId?: string }
   | { id: string; name: string; active: boolean; provider: 'wyoming'; host: string; port: number; voice?: string }
-  | { id: string; name: string; active: boolean; provider: 'gemini'; baseUrl?: string; model: string; voice?: string; hasKey?: boolean; apiKey?: string };
+  | { id: string; name: string; active: boolean; provider: 'gemini'; baseUrl?: string; model: string; voice?: string; allowInsecureCerts?: boolean; hasKey?: boolean; apiKey?: string };
 
 export const GEMINI_TTS_MODELS = [
   'gemini-2.5-flash-preview-tts',
@@ -44,6 +44,7 @@ export type VoiceProviderPlugin = {
   kind: 'air-voice';
   name: string;
   baseUrl: string;
+  allowInsecureCerts?: boolean;
   hasKey?: boolean;
   connected: boolean;
   lastSyncedAt?: string;

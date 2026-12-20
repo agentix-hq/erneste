@@ -2,8 +2,8 @@ import { AcpClient, StdioTransport, type Transport } from "../acp-client";
 import type { HarnessAdapter, HarnessModel, HarnessType, McpServerConfig } from "../types";
 export class AcpAdapter implements HarnessAdapter {
   private client?: AcpClient;
-  private initialized?: Promise<unknown>;
-  private discoveredModels?: Promise<HarnessModel[]>;
+  protected initialized?: Promise<unknown>;
+  protected discoveredModels?: Promise<HarnessModel[]>;
   constructor(
     public readonly id: string,
     public readonly harness: HarnessType,
@@ -11,7 +11,7 @@ export class AcpAdapter implements HarnessAdapter {
     private transport?: Transport | (() => Transport),
     private defaultCwd?: string,
   ) {}
-  private getClient() {
+  protected getClient() {
     if (!this.client) {
       const transport =
         typeof this.transport === "function"
@@ -30,6 +30,15 @@ export class AcpAdapter implements HarnessAdapter {
     const client = this.getClient();
     await (this.initialized ??= client.initialize());
     return client.startSession(this.defaultCwd ?? cwd, mcpServers);
+  }
+  async resumeSession(
+    sessionId: string,
+    cwd: string,
+    mcpServers: McpServerConfig[] = [],
+  ) {
+    const client = this.getClient();
+    await (this.initialized ??= client.initialize());
+    return client.resumeSession(sessionId, this.defaultCwd ?? cwd, mcpServers);
   }
   async setModel(sessionId: string, modelId: string) {
     if (!modelId) return;
@@ -68,13 +77,11 @@ export class AcpAdapter implements HarnessAdapter {
       throw error;
     }));
   }
-  private async discoverModels(): Promise<HarnessModel[]> {
-    const client = this.getClient();
-    await (this.initialized ??= client.initialize());
-    const session = await client.request('session/new', {
-      cwd: this.defaultCwd ?? process.cwd(),
-      mcpServers: [],
-    });
+  refreshModels(): Promise<HarnessModel[]> {
+    this.discoveredModels = undefined;
+    return this.listModels();
+  }
+  protected parseModelsResponse(session: any): HarnessModel[] {
     const options = Array.isArray(session?.configOptions)
       ? session.configOptions.find(
           (option: any) => option.category === 'model' || option.id === 'model' || option.configId === 'model',
@@ -91,5 +98,14 @@ export class AcpAdapter implements HarnessAdapter {
               name: String(model.name ?? model.modelId ?? model.id ?? ''),
             })).filter((model: HarnessModel) => model.id && model.name)
           : []);
+  }
+  private async discoverModels(): Promise<HarnessModel[]> {
+    const client = this.getClient();
+    await (this.initialized ??= client.initialize());
+    const session = await client.request('session/new', {
+      cwd: this.defaultCwd ?? process.cwd(),
+      mcpServers: [],
+    });
+    return this.parseModelsResponse(session);
   }
 }

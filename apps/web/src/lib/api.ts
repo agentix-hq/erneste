@@ -107,6 +107,9 @@ export interface Session {
   guardianReview?: boolean;
   routerId?: string | null;
   routedToAgentId?: string | null;
+  harnessSessionId?: string | null;
+  pausedReason?: string | null;
+  pausedAt?: string | null;
   lastMessagePreview?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -263,6 +266,7 @@ export interface ProviderLoginItem {
   label: string;
   authKind: ProviderLoginAuthKind;
   hasSecret: boolean;
+  baseUrl?: string | null;
   status: ProviderLoginStatus;
   lastCheckedAt: string | null;
   createdAt: string;
@@ -687,7 +691,7 @@ type SessionInput = Partial<
   Pick<Session, 'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'guardianReview' | 'routerId'>
 >;
 export type RemoteMcpAuthMode = 'none' | 'bearer' | 'headers' | 'oauth';
-type RemoteMcpInput = Partial<Pick<typeof Schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>> & {
+type RemoteMcpInput = Partial<Pick<typeof Schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef' | 'allowInsecureCerts'>> & {
   authMode?: RemoteMcpAuthMode;
   bearerToken?: string;
   headers?: Record<string, string>;
@@ -712,6 +716,27 @@ function mcpHeaders(token: string, sessionId?: string) {
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (sessionId) headers['Mcp-Session-Id'] = sessionId;
   return headers;
+}
+
+export interface SandboxProxyProfile {
+  connectionId: string;
+  enabled: boolean;
+  hasToken: boolean;
+  tokenPrefix: string | null;
+  allowedProviders: Record<string, string[] | '*'>;
+  revokedAt: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface SandboxProxyProviderSummary {
+  id: string;
+  slug: string;
+  name: string;
+  kind: string;
+  baseUrl: string;
+  enabled: boolean;
+  models: string[];
 }
 
 export const ernesteApi = {
@@ -1013,7 +1038,7 @@ export const ernesteApi = {
   },
   pluginRegistries: {
     list: () => fetchJson<{ registries: PluginRegistryItem[] }>('/api/plugin-registries'),
-    create: (json: { name: string; source: string }) =>
+    create: (json: { name: string; source: string; allowInsecureCerts?: boolean }) =>
       fetchJson<{ registry: PluginRegistryItem }>('/api/plugin-registries', {
         method: 'POST',
         body: JSON.stringify(json),
@@ -1077,8 +1102,8 @@ export const ernesteApi = {
   },
   webSearch: {
     list: () => readSuccess(rpc.api.tools['web-search'].$get()),
-    create: (json: { name: string; kind: string; endpoint?: string; token?: string; proxyRef?: string | null }) => readSuccess(rpc.api.tools['web-search'].$post({ json })),
-    update: (id: string, json: Partial<Pick<WebSearchProvider, 'active' | 'endpoint' | 'proxyRef'>> & { token?: string | null }) =>
+    create: (json: { name: string; kind: string; endpoint?: string; token?: string; proxyRef?: string | null; allowInsecureCerts?: boolean }) => readSuccess(rpc.api.tools['web-search'].$post({ json })),
+    update: (id: string, json: Partial<Pick<WebSearchProvider, 'active' | 'endpoint' | 'proxyRef' | 'allowInsecureCerts'>> & { token?: string | null }) =>
       readSuccess(rpc.api.tools['web-search'][':id'].$patch({ param: idParam(id), json })),
   },
   auditLogs: () => readSuccess(rpc.api['audit-logs'].$get()),
@@ -1132,6 +1157,38 @@ export const ernesteApi = {
       readSuccess(rpc.api.sandboxes[':harness'].logout.$post({ param: { harness } })),
     refreshUsage: (harness: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].usage.refresh.$post({ param: { harness } })),
+    refreshModels: (harness: string) =>
+      readSuccess(rpc.api.sandboxes[':harness'].models.refresh.$post({ param: { harness } })),
+    getProxyProfile: (harness: string) =>
+      readJson<{ profile: SandboxProxyProfile; providers: SandboxProxyProviderSummary[] }>(
+        fetch(`/api/sandboxes/${encodeURIComponent(harness)}/proxy-profile`, { credentials: 'include' }),
+      ),
+    updateProxyProfile: (
+      harness: string,
+      json: { enabled?: boolean; allowedProviders?: Record<string, string[] | '*'> },
+    ) =>
+      readJson<{ profile: SandboxProxyProfile; providers: SandboxProxyProviderSummary[]; token?: string }>(
+        fetch(`/api/sandboxes/${encodeURIComponent(harness)}/proxy-profile`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(json),
+        }),
+      ),
+    rotateProxyProfileToken: (harness: string) =>
+      readJson<{ profile: SandboxProxyProfile; token: string }>(
+        fetch(`/api/sandboxes/${encodeURIComponent(harness)}/proxy-profile/rotate`, {
+          method: 'POST',
+          credentials: 'include',
+        }),
+      ),
+    revokeProxyProfileToken: (harness: string) =>
+      readJson<{ profile: SandboxProxyProfile }>(
+        fetch(`/api/sandboxes/${encodeURIComponent(harness)}/proxy-profile/revoke`, {
+          method: 'POST',
+          credentials: 'include',
+        }),
+      ),
     logs: (harness: string, tail = 100) =>
       readSuccess(rpc.api.sandboxes[':harness'].logs.$get({ param: { harness }, query: { tail: String(tail) } })),
     getAntigravityUsageSettings: () =>
@@ -1155,6 +1212,7 @@ export const ernesteApi = {
         label: string;
         authKind: ProviderLoginAuthKind;
         secret?: string;
+        baseUrl?: string | null;
       },
     ) =>
       readJson<{
@@ -1175,6 +1233,7 @@ export const ernesteApi = {
         provider?: string;
         label?: string;
         secret?: string;
+        baseUrl?: string | null;
         reconnect?: boolean;
       },
     ) =>
@@ -1464,7 +1523,7 @@ export const ernesteApi = {
   events: subscribeToEvents,
   skillSources: {
     list: () => fetchJson<SkillSource[]>('/api/skill-sources'),
-    createGit: (input: { name: string; repoUrl: string; branch?: string; token?: string }) =>
+    createGit: (input: { name: string; repoUrl: string; branch?: string; token?: string; allowInsecureCerts?: boolean }) =>
       fetchJson<{ source: SkillSource; skills: Skill[] }>('/api/skill-sources', {
         method: 'POST',
         body: JSON.stringify(input),
@@ -1567,6 +1626,8 @@ type MessageEvents = {
     fallback?: boolean;
   };
   session_title: { type: 'session_title'; title: string };
+  paused: { sessionId: string; reason: string; pausedAt: string; error: string; message?: Message };
+  resumed: { sessionId: string; harnessSessionId: string; hasPendingWork?: boolean };
   done: { message: Message };
   error: { error: string };
 };
@@ -1579,6 +1640,8 @@ type WorkspaceEvents = {
   connected: { ts: number };
   handoff: { sessionId: string; from: string; to: string; tier: string };
   'sandbox:status': { harness: HarnessType; status: 'running' | 'stopped' };
+  'session:paused': { sessionId: string; reason: string; pausedAt: string; error?: string };
+  'session:resumed': { sessionId: string; harnessSessionId?: string; resumedAt?: string };
   'approval:created': ApprovalRequest;
   'approval:resolved':
     | { id: string; status: ApprovalDecision }
@@ -1597,27 +1660,11 @@ function subscribeToEvents<Name extends keyof WorkspaceEvents>(
   return () => source.close();
 }
 
-export async function streamMessage(
-  id: string,
-  content: string,
+async function consumeSseMessageStream(
+  response: Response,
   onEvent: (...args: EventArgs<MessageEvents>) => void,
-  options?: { invokedSkillIds?: string[] },
 ) {
-  const response = await demoFetch(`/api/sessions/${encodeURIComponent(id)}/messages`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-    },
-    body: JSON.stringify({
-      content,
-      ...(options?.invokedSkillIds?.length ? { invokedSkillIds: options.invokedSkillIds } : {}),
-    }),
-  });
-  if (!response.ok || !response.body)
-    throw new Error(`Message failed (${response.status})`);
-
+  if (!response.body) throw new Error(`Stream failed (${response.status})`);
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -1663,4 +1710,45 @@ export async function streamMessage(
     await reader.cancel();
     reader.releaseLock();
   }
+}
+
+export async function streamMessage(
+  id: string,
+  content: string,
+  onEvent: (...args: EventArgs<MessageEvents>) => void,
+  options?: { invokedSkillIds?: string[] },
+) {
+  const response = await demoFetch(`/api/sessions/${encodeURIComponent(id)}/messages`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify({
+      content,
+      ...(options?.invokedSkillIds?.length ? { invokedSkillIds: options.invokedSkillIds } : {}),
+    }),
+  });
+  if (!response.ok || !response.body)
+    throw new Error(`Message failed (${response.status})`);
+  await consumeSseMessageStream(response, onEvent);
+}
+
+export async function resumeSession(
+  id: string,
+  onEvent: (...args: EventArgs<MessageEvents>) => void,
+) {
+  const response = await demoFetch(`/api/sessions/${encodeURIComponent(id)}/resume`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      Accept: 'text/event-stream',
+    },
+  });
+  if (!response.ok || !response.body) {
+    const errText = await response.text().catch(() => '');
+    throw new Error(errText || `Resume failed (${response.status})`);
+  }
+  await consumeSseMessageStream(response, onEvent);
 }

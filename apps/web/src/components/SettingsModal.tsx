@@ -1,6 +1,7 @@
 import { VoiceSettings } from './VoiceSettings';
 import { TestPipelinesSettings } from './TestPipelinesSettings';
 import { SkillsSettings } from './SkillsSettings';
+import { SandboxProxyProfileSection } from './SandboxProxyProfileSection';
 import { Mic, FlaskConical, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff, Braces, Check, X } from 'lucide-react';
@@ -29,6 +30,7 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs';
 import { Switch } from './ui/switch';
 import { Button } from './ui/button';
+import { AllowInsecureCertsCheckbox } from './ui/allow-insecure-certs-checkbox';
 import { Input } from './ui/input';
 import { Badge } from './ui/badge';
 import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
@@ -51,6 +53,7 @@ type Item = {
   configJson?: string;
   endpoint?: string;
   proxyRef?: string | null;
+  allowInsecureCerts?: boolean;
   kind?: string;
   hasToken?: boolean;
   status?: string;
@@ -181,11 +184,13 @@ export function SettingsModal({
   const [editSearchEndpoint, setEditSearchEndpoint] = useState('');
   const [editSearchToken, setEditSearchToken] = useState('');
   const [editSearchProxyRef, setEditSearchProxyRef] = useState('');
+  const [editSearchAllowInsecureCerts, setEditSearchAllowInsecureCerts] = useState(false);
   const [editingPlugin, setEditingPlugin] = useState<Item | null>(null);
   const [editPluginConfig, setEditPluginConfig] = useState('{}');
   const [editPluginProxyRef, setEditPluginProxyRef] = useState('');
   const [addingMcp, setAddingMcp] = useState(false);
   const [serverProxyRef, setServerProxyRef] = useState('');
+  const [serverAllowInsecureCerts, setServerAllowInsecureCerts] = useState(false);
   const [serverAuthMode, setServerAuthMode] = useState<'none' | 'bearer' | 'headers' | 'oauth'>('none');
   const [serverBearerToken, setServerBearerToken] = useState('');
   const [serverHeaders, setServerHeaders] = useState<Array<{ key: string; value: string }>>([]);
@@ -193,6 +198,7 @@ export function SettingsModal({
   const [editMcpName, setEditMcpName] = useState('');
   const [editMcpUrl, setEditMcpUrl] = useState('');
   const [editMcpProxyRef, setEditMcpProxyRef] = useState('');
+  const [editMcpAllowInsecureCerts, setEditMcpAllowInsecureCerts] = useState(false);
   const [editMcpAuthMode, setEditMcpAuthMode] = useState<'none' | 'bearer' | 'headers' | 'oauth'>('none');
   const [editMcpBearerToken, setEditMcpBearerToken] = useState('');
   const [editMcpHeaders, setEditMcpHeaders] = useState<Array<{ key: string; value: string }>>([]);
@@ -221,6 +227,7 @@ export function SettingsModal({
   const [searchKind, setSearchKind] = useState('searxng');
   const [searchEndpoint, setSearchEndpoint] = useState('');
   const [searchToken, setSearchToken] = useState('');
+  const [searchAllowInsecureCerts, setSearchAllowInsecureCerts] = useState(false);
   const [searchTokens, setSearchTokens] = useState<Record<string, string>>({});
   const [connectorRevision, setConnectorRevision] = useState(0);
   const [theme, setTheme] = useState(
@@ -269,6 +276,7 @@ export function SettingsModal({
   const [tokenType, setTokenType] = useState<'api' | 'mcp'>('api');
   const [tokenScope, setTokenScope] = useState<'full' | 'test'>('full');
   const [refreshingUsage, setRefreshingUsage] = useState(false);
+  const [refreshingModels, setRefreshingModels] = useState(false);
   const [agyQuota, setAgyQuota] = useState<AntigravityQuotaResponse | null>(null);
   const [agyQuotaLoading, setAgyQuotaLoading] = useState(false);
   const [agyQuotaError, setAgyQuotaError] = useState<string | null>(null);
@@ -364,6 +372,7 @@ export function SettingsModal({
   const [addingRegistry, setAddingRegistry] = useState(false);
   const [regName, setRegName] = useState('');
   const [regSource, setRegSource] = useState('');
+  const [regAllowInsecureCerts, setRegAllowInsecureCerts] = useState(false);
   const [openWebUiJson, setOpenWebUiJson] = useState('');
   const [importSummary, setImportSummary] = useState('');
   useEffect(() => {
@@ -1998,15 +2007,33 @@ export function SettingsModal({
                         </div>
                       </div>
                     </div>
+                    {(selectedKind === 'pi' || selectedKind === 'opencode' || selectedKind === 'fx') && selectedHarness && (
+                      <SandboxProxyProfileSection
+                        harness={selectedHarness}
+                        onError={onError}
+                        onChanged={() => void onRefresh()}
+                      />
+                    )}
                     <div className="harness-detail-section">
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <h4 className="!m-0">Models</h4>
                         <button
                           type="button"
-                          className="harness-refresh !m-0 text-xs"
-                          onClick={onRefresh}
+                          className="harness-refresh !m-0 text-xs disabled:opacity-50"
+                          disabled={refreshingModels || sandboxes.find((item) => item.harness === selectedHarness)?.status !== 'running'}
+                          onClick={() =>
+                            void run(async () => {
+                              if (!selectedHarness) return;
+                              setRefreshingModels(true);
+                              try {
+                                await ernesteApi.sandboxes.refreshModels(selectedHarness);
+                              } finally {
+                                setRefreshingModels(false);
+                              }
+                            })
+                          }
                         >
-                          Rerun discovery
+                          {refreshingModels ? 'Discovering...' : 'Rerun discovery'}
                         </button>
                       </div>
                       {(() => {
@@ -2397,6 +2424,7 @@ export function SettingsModal({
                                   setEditMcpName(m.name ?? '');
                                   setEditMcpUrl(m.url ?? '');
                                   setEditMcpProxyRef(m.proxyRef ?? '');
+                                  setEditMcpAllowInsecureCerts(Boolean(m.allowInsecureCerts));
                                   setEditMcpAuthMode((m.authMode as 'none' | 'bearer' | 'headers' | 'oauth') ?? 'none');
                                   setEditMcpBearerToken('');
                                   setEditMcpHeaders(
@@ -2527,6 +2555,7 @@ export function SettingsModal({
                                   setEditSearchEndpoint(p.endpoint ?? '');
                                   setEditSearchToken('');
                                   setEditSearchProxyRef(p.proxyRef ?? '');
+                                  setEditSearchAllowInsecureCerts(Boolean(p.allowInsecureCerts));
                                   setEditingSearch(p);
                                 }}
                               >
@@ -2708,6 +2737,10 @@ export function SettingsModal({
                                 onChange={(e) => setRegSource(e.target.value)}
                               />
                             </label>
+                            <AllowInsecureCertsCheckbox
+                              checked={regAllowInsecureCerts}
+                              onChange={setRegAllowInsecureCerts}
+                            />
                             <div className="flex gap-2">
                               <Button
                                 type="button"
@@ -2717,9 +2750,11 @@ export function SettingsModal({
                                     await ernesteApi.pluginRegistries.create({
                                       name: regName.trim() || 'Plugin Registry',
                                       source: regSource.trim(),
+                                      allowInsecureCerts: regAllowInsecureCerts,
                                     });
                                     setRegName('');
                                     setRegSource('');
+                                    setRegAllowInsecureCerts(false);
                                     setAddingRegistry(false);
                                   })
                                 }
@@ -3613,11 +3648,15 @@ export function SettingsModal({
             <DialogOverlay className="overlay nested-overlay" />
             <DialogContent className="modal nested-dialog" aria-describedby={undefined}>
               <div className="modalhead"><DialogTitle>Add MCP server</DialogTitle><DialogClose aria-label="Close">×</DialogClose></div>
-              <form className="nested-form" onSubmit={(event) => { event.preventDefault(); void run(async () => { await ernesteApi.remoteMcps.create({ name: serverName.trim(), url: url.trim(), proxyRef: serverProxyRef || null, authMode: serverAuthMode, ...(serverAuthMode === 'bearer' && serverBearerToken.trim() ? { bearerToken: serverBearerToken.trim() } : {}), ...(serverAuthMode === 'headers' ? { headers: toHeaderRecord(serverHeaders) } : {}) }); setServerName(''); setUrl(''); setServerProxyRef(''); setServerAuthMode('none'); setServerBearerToken(''); setServerHeaders([]); setAddingMcp(false); }); }}>
+              <form className="nested-form" onSubmit={(event) => { event.preventDefault(); void run(async () => { await ernesteApi.remoteMcps.create({ name: serverName.trim(), url: url.trim(), proxyRef: serverProxyRef || null, allowInsecureCerts: serverAllowInsecureCerts, authMode: serverAuthMode, ...(serverAuthMode === 'bearer' && serverBearerToken.trim() ? { bearerToken: serverBearerToken.trim() } : {}), ...(serverAuthMode === 'headers' ? { headers: toHeaderRecord(serverHeaders) } : {}) }); setServerName(''); setUrl(''); setServerProxyRef(''); setServerAllowInsecureCerts(false); setServerAuthMode('none'); setServerBearerToken(''); setServerHeaders([]); setAddingMcp(false); }); }}>
                 <label>Name<Input value={serverName} onChange={(event) => setServerName(event.target.value)} required /></label>
                 <label>Server URL<Input type="url" value={url} onChange={(event) => setUrl(event.target.value)} required /></label>
                 {renderMcpAuthFields(serverAuthMode, setServerAuthMode, serverBearerToken, setServerBearerToken, serverHeaders, setServerHeaders, false)}
                 <label>Use proxy{renderProxySelect(serverProxyRef, setServerProxyRef, 'MCP server proxy')}</label>
+                <AllowInsecureCertsCheckbox
+                  checked={serverAllowInsecureCerts}
+                  onChange={setServerAllowInsecureCerts}
+                />
                 <Button type="submit">Add server</Button>
               </form>
             </DialogContent>
@@ -3640,6 +3679,7 @@ export function SettingsModal({
                       name: editMcpName.trim(),
                       url: editMcpUrl.trim(),
                       proxyRef: editMcpProxyRef || null,
+                      allowInsecureCerts: editMcpAllowInsecureCerts,
                       authMode: editMcpAuthMode,
                       ...(editMcpAuthMode === 'bearer' && editMcpBearerToken.trim()
                         ? { bearerToken: editMcpBearerToken.trim() }
@@ -3656,6 +3696,10 @@ export function SettingsModal({
                 <label>Server URL<Input type="url" value={editMcpUrl} onChange={(event) => setEditMcpUrl(event.target.value)} required /></label>
                 {renderMcpAuthFields(editMcpAuthMode, setEditMcpAuthMode, editMcpBearerToken, setEditMcpBearerToken, editMcpHeaders, setEditMcpHeaders, true, Boolean(editingMcp?.hasAuthSecret))}
                 <label>Use proxy{renderProxySelect(editMcpProxyRef, setEditMcpProxyRef, 'Edit MCP server proxy')}</label>
+                <AllowInsecureCertsCheckbox
+                  checked={editMcpAllowInsecureCerts}
+                  onChange={setEditMcpAllowInsecureCerts}
+                />
                 <div className="flex justify-end gap-2">
                   <Button type="button" variant="secondary" onClick={() => setEditingMcp(null)}>Cancel</Button>
                   <Button type="submit">Save changes</Button>
@@ -3808,7 +3852,7 @@ export function SettingsModal({
                   const target = editingSearch;
                   void run(async () => {
                     await ernesteApi.webSearch.update(target.id, {
-                      ...(target.kind === 'searxng' ? { endpoint: editSearchEndpoint.trim() } : {}),
+                      ...(target.kind === 'searxng' ? { endpoint: editSearchEndpoint.trim(), allowInsecureCerts: editSearchAllowInsecureCerts } : {}),
                       proxyRef: editSearchProxyRef || null,
                       ...(editSearchToken.trim() ? { token: editSearchToken.trim() } : {}),
                     });
@@ -3817,10 +3861,16 @@ export function SettingsModal({
                 }}
               >
                 {editingSearch?.kind === 'searxng' && (
-                  <label>
-                    Endpoint URL
-                    <Input type="url" value={editSearchEndpoint} onChange={(e) => setEditSearchEndpoint(e.target.value)} required />
-                  </label>
+                  <>
+                    <label>
+                      Endpoint URL
+                      <Input type="url" value={editSearchEndpoint} onChange={(e) => setEditSearchEndpoint(e.target.value)} required />
+                    </label>
+                    <AllowInsecureCertsCheckbox
+                      checked={editSearchAllowInsecureCerts}
+                      onChange={setEditSearchAllowInsecureCerts}
+                    />
+                  </>
                 )}
                 {(editingSearch?.kind === 'firecrawl' || editingSearch?.kind === 'exa') && (
                   <div className="space-y-2">
@@ -3980,10 +4030,10 @@ export function SettingsModal({
                   <label>Model ID<Input value={directModelId} onChange={(e) => setDirectModelId(e.target.value)} placeholder="jev-latest" /></label>
                 )}
                 <label>API Key (optional)<Input type="password" autoComplete="off" value={directApiKey} onChange={(e) => setDirectApiKey(e.target.value)} placeholder={directModal?.provider?.hasApiKey ? 'Leave blank to keep current key' : 'sk-...'} /></label>
-                <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--card)] px-3 py-2">
-                  <span className="text-xs">Skip SSL/TLS verification</span>
-                  <Switch checked={directInsecureTls} onCheckedChange={setDirectInsecureTls} />
-                </div>
+                <AllowInsecureCertsCheckbox
+                  checked={directInsecureTls}
+                  onChange={setDirectInsecureTls}
+                />
                 {directModal?.kind === 'openai' && (
                   <div className="space-y-2 rounded-md border border-[var(--border)] bg-[var(--card)] p-3">
                     <div className="text-xs font-medium">Model Warm-Up (optional)</div>
@@ -4056,7 +4106,7 @@ export function SettingsModal({
                         await ernesteApi.webSearch.create({
                           name: resolvedName,
                           kind: searchKind,
-                          ...(searchKind === 'searxng' ? { endpoint: searchEndpoint.trim() } : {}),
+                          ...(searchKind === 'searxng' ? { endpoint: searchEndpoint.trim(), allowInsecureCerts: searchAllowInsecureCerts } : {}),
                           ...(searchKind !== 'searxng' && searchToken.trim() ? { token: searchToken.trim() } : {}),
                           proxyRef: searchProxyRef || null,
                         });
@@ -4064,6 +4114,7 @@ export function SettingsModal({
                         setSearchEndpoint('');
                         setSearchToken('');
                         setSearchProxyRef('');
+                        setSearchAllowInsecureCerts(false);
                         setAddingSearch(false);
                       });
                     }}
@@ -4095,7 +4146,15 @@ export function SettingsModal({
                         <option value="exa">Exa</option>
                       </select>
                     </label>
-                    {searchKind === 'searxng' && <label>Endpoint URL<Input type="url" value={searchEndpoint} onChange={(event) => setSearchEndpoint(event.target.value)} required /></label>}
+                    {searchKind === 'searxng' && (
+                      <>
+                        <label>Endpoint URL<Input type="url" value={searchEndpoint} onChange={(event) => setSearchEndpoint(event.target.value)} required /></label>
+                        <AllowInsecureCertsCheckbox
+                          checked={searchAllowInsecureCerts}
+                          onChange={setSearchAllowInsecureCerts}
+                        />
+                      </>
+                    )}
                     {searchKind !== 'searxng' && <label>API token (optional)<Input type="password" autoComplete="off" value={searchToken} onChange={(event) => setSearchToken(event.target.value)} /></label>}
                     <label>Use proxy{renderProxySelect(searchProxyRef, setSearchProxyRef, 'New web search provider proxy')}</label>
                     <Button type="submit">Add provider</Button>

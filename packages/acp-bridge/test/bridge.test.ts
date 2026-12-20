@@ -215,3 +215,80 @@ test("ACP handles session/request_permission and extracts cachedReadTokens", asy
     expect(usageEvent.usage.cacheReadInputTokens).toBe(64);
   }
 });
+
+test("PiAdapter refreshModels triggers models/refresh and updates cached list", async () => {
+  const { PiAdapter } = await import("../src");
+  const methods: string[] = [];
+  let version = 1;
+  const transport = new MockTransport((m, respond) => {
+    methods.push(m.method);
+    if (m.method === "initialize") {
+      respond({ jsonrpc: "2.0", id: m.id, result: {} });
+    } else if (m.method === "session/new") {
+      respond({
+        jsonrpc: "2.0",
+        id: m.id,
+        result: {
+          sessionId: "s",
+          configOptions: [
+            {
+              category: "model",
+              options: [{ value: `local/v${version}`, name: `Model v${version}` }],
+            },
+          ],
+        },
+      });
+    } else if (m.method === "models/refresh") {
+      version += 1;
+      respond({
+        jsonrpc: "2.0",
+        id: m.id,
+        result: {
+          configOptions: [
+            {
+              category: "model",
+              options: [{ value: `local/v${version}`, name: `Model v${version}` }],
+            },
+          ],
+        },
+      });
+    }
+  });
+  const adapter = new PiAdapter(transport);
+  expect(await adapter.listModels()).toEqual([{ id: "local/v1", name: "Model v1" }]);
+  expect(await adapter.refreshModels()).toEqual([{ id: "local/v2", name: "Model v2" }]);
+  expect(await adapter.listModels()).toEqual([{ id: "local/v2", name: "Model v2" }]);
+  expect(methods).toEqual(["initialize", "session/new", "models/refresh"]);
+});
+
+test("PiAdapter refreshModels falls back to session/new when method is not found", async () => {
+  const { PiAdapter } = await import("../src");
+  let sessionCount = 0;
+  const transport = new MockTransport((m, respond) => {
+    if (m.method === "initialize") {
+      respond({ jsonrpc: "2.0", id: m.id, result: {} });
+    } else if (m.method === "models/refresh") {
+      respond({
+        jsonrpc: "2.0",
+        id: m.id,
+        error: { code: -32601, message: "Method not found: models/refresh" },
+      });
+    } else if (m.method === "session/new") {
+      sessionCount += 1;
+      respond({
+        jsonrpc: "2.0",
+        id: m.id,
+        result: {
+          sessionId: `s-${sessionCount}`,
+          models: {
+            availableModels: [{ modelId: `local/m${sessionCount}`, name: `M${sessionCount}` }],
+          },
+        },
+      });
+    }
+  });
+  const adapter = new PiAdapter(transport);
+  expect(await adapter.listModels()).toEqual([{ id: "local/m1", name: "M1" }]);
+  expect(await adapter.refreshModels()).toEqual([{ id: "local/m2", name: "M2" }]);
+  expect(sessionCount).toBe(2);
+});

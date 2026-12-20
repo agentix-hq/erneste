@@ -349,8 +349,20 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     return { kind: 'direct' };
   }
 
-  function getProxiedFetch(proxyRef: string | null | undefined) {
-    return proxyRouter.createFetch(() => resolveProxyTarget(proxyRef)) as typeof fetch;
+  function getProxiedFetch(
+    proxyRef: string | null | undefined,
+    options?: { allowInsecureCerts?: boolean },
+  ) {
+    const baseFetch: typeof fetch = options?.allowInsecureCerts
+      ? ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+          fetch(input, {
+            ...(init ?? {}),
+            tls: { rejectUnauthorized: false },
+          } as RequestInit)) as typeof fetch
+      : fetch;
+    return proxyRouter.createFetch(() => resolveProxyTarget(proxyRef), {
+      baseFetch,
+    }) as typeof fetch;
   }
 
   const starterCatalogUrl = new URL(
@@ -370,8 +382,11 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
       .loadRegistryForId('builtin', 'Built-in Starter', starterCatalogUrl)
       .catch(() => []);
     for (const reg of registries) {
+      const regFetcher = reg.allowInsecureCerts
+        ? getProxiedFetch(null, { allowInsecureCerts: true })
+        : fetch;
       await pluginHost
-        .loadRegistryForId(reg.id, reg.name, reg.source)
+        .loadRegistryForId(reg.id, reg.name, reg.source, regFetcher)
         .catch(() => []);
     }
 
@@ -445,7 +460,11 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
       } else if (authMode === 'headers' && authConfig.headers) {
         headers = { ...authConfig.headers };
       } else if (authMode === 'oauth') {
-        tokenProvider = createRemoteMcpTokenProvider(db, remote.id);
+        tokenProvider = createRemoteMcpTokenProvider(db, remote.id, (row) =>
+          getProxiedFetch(row.proxyRef, {
+            allowInsecureCerts: Boolean(row.allowInsecureCerts),
+          }),
+        );
       }
       remoteMcpRegistry.register(
         remote.id,
@@ -453,7 +472,9 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
           remote.url,
           headers,
           tokenProvider,
-          getProxiedFetch(remote.proxyRef),
+          getProxiedFetch(remote.proxyRef, {
+            allowInsecureCerts: Boolean(remote.allowInsecureCerts),
+          }),
           remote.name,
         ),
       );
@@ -463,7 +484,9 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     const activeProviders: WebSearchProvider[] = [];
     for (const provider of providers) {
       const headers: Record<string, string> = provider.tokenEnc ? { authorization: `Bearer ${decryptSecret(provider.tokenEnc, getOAuthSecretKey())}` } : {};
-      const fetcher = getProxiedFetch(provider.proxyRef);
+      const fetcher = getProxiedFetch(provider.proxyRef, {
+        allowInsecureCerts: Boolean(provider.allowInsecureCerts),
+      });
       switch (provider.kind) {
         case 'searxng':
           activeProviders.push(new SearxngProvider(provider.endpoint, fetcher));
@@ -604,7 +627,13 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
         );
       case 'pi':
         return new PiAdapter(
-          () => new DockerExecAcpTransport(container, ['pi-acp', '--no-builtin-tools']),
+          () =>
+            new DockerExecAcpTransport(container, [
+              'env',
+              'NODE_USE_ENV_PROXY=1',
+              'node',
+              '/usr/local/bin/erneste-pi-bridge.mjs',
+            ]),
           '/home/agent',
         );
       case 'claude':
@@ -650,6 +679,20 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
         if (Array.isArray(parsed)) {
           for (const d of parsed) {
             if (typeof d === 'string' && d.trim()) extraDomains.push(d.trim());
+          }
+        }
+      } catch {}
+    }
+    const providerLogins = db.select().from(schema.harnessProviderLogins).all();
+    for (const login of providerLogins) {
+      if (!login.baseUrl) continue;
+      try {
+        const u = new URL(login.baseUrl);
+        if (u.protocol === 'http:' || u.protocol === 'https:') {
+          const host = u.hostname.toLowerCase();
+          if (host) {
+            const port = u.port ? Number(u.port) : null;
+            extraDomains.push(port ? `${host.includes(':') ? `[${host}]` : host}:${port}` : host);
           }
         }
       } catch {}

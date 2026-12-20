@@ -2,8 +2,18 @@ import { voiceRoutes } from './voice';
 import { createScheduledTasksRoutes } from './routes/scheduled-tasks';
 import { createBotsRoutes } from './routes/bots';
 import { createBotHooksRoutes } from './bot-triggers';
-import { createNotificationsRoutes } from './routes/notifications';
+import { createNotificationsRoutes, emitNotification } from './routes/notifications';
 import { registerProviderLoginRoutes } from './provider-logins';
+import {
+  createLlmProxyRoutes,
+  generateProxyToken,
+  listDirectApiProviderSummaries,
+  parseAllowedProviders,
+  resolveAllowedModelsForProfile,
+  serializeProxyProfile,
+  syncSandboxProxyConfigFiles,
+  type AllowedProvidersMap,
+} from './llm-proxy';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -184,12 +194,17 @@ function serializeRouterPreset(row: typeof schema.routerPresets.$inferSelect): R
 
 type SessionInput = Partial<Pick<typeof schema.chatSessions.$inferSelect,
   'title' | 'harness' | 'model' | 'thinkingLevel' | 'contextTier' | 'contextTierOverride' | 'guardianReview' | 'routerId' | 'presetId' | 'projectId' | 'archived'>>;
-type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef'>> & {
+type RemoteMcpInput = Partial<Pick<typeof schema.remoteMcps.$inferSelect, 'name' | 'url' | 'enabled' | 'proxyRef' | 'allowInsecureCerts'>> & {
   authMode?: RemoteMcpAuthMode;
   bearerToken?: string;
   headers?: Record<string, string>;
 };
 type Credentials = { email: string; password: string };
+
+function isSandboxCrashError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return /ACP subprocess exited|bridge exited|EPIPE|ECONNRESET|socket hang up|not running|container .* exited|killed|SIGKILL|SIGTERM/i.test(msg);
+}
 
 export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime; dataDir?: string } = {}) {
   const app = new Hono();
@@ -382,6 +397,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         path === '/api/health' ||
         path.startsWith('/api/auth/') ||
         path === '/api/mcp' ||
+        path.startsWith('/api/llm-proxy/') ||
         path.startsWith('/api/hooks/bots/') ||
         /^\/api\/tools\/remote-mcps\/[^/]+\/oauth\/callback$/.test(path)
       ) {
@@ -873,7 +889,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
 
     .post(
       '/api/skill-sources',
-      rpcInput<{ json: { name: string; repoUrl: string; branch?: string | null; token?: string | null } }>(),
+      rpcInput<{ json: { name: string; repoUrl: string; branch?: string | null; token?: string | null; allowInsecureCerts?: boolean } }>(),
       async (c) => {
         const body = await c.req.json();
         const name = String(body.name ?? '').trim();
@@ -887,6 +903,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             repoUrl,
             branch: body.branch !== undefined && body.branch !== null ? String(body.branch) : null,
             token: body.token !== undefined && body.token !== null ? String(body.token) : null,
+            allowInsecureCerts: Boolean(body.allowInsecureCerts),
           });
           return c.json(result, 201);
         } catch (err) {
@@ -1579,6 +1596,9 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         let emittedTitle = false;
         let currentSession = session;
         let currentProfile = profile;
+        let currentAdapterHarness: string = currentSession.harness;
+        let activeToolCallsRef: Map<string, Record<string, unknown>> | null = null;
+        let activePendingMsgIdRef: string | null = null;
         try {
           // Turn-1 Router execution (locks session to routed agent for follow-up turns)
           if (currentSession.routerId && !currentSession.routedToAgentId) {
@@ -1789,10 +1809,15 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           };
           const adapter = runtime.adapters.get(currentSession.harness as Harness);
           if (!adapter) throw new Error('Unknown harness');
+          currentAdapterHarness = adapter.harness;
           let active = runtime.harnessSessions.get(id);
           await generateIdentityLayer(effectiveIdentity);
-          const starting = !active || active.harness !== currentSession.harness;
-          if (!active || starting) {
+          const resumingPaused =
+            currentSession.pausedReason === 'paused_after_crash' &&
+            Boolean(currentSession.harnessSessionId) &&
+            typeof adapter.resumeSession === 'function';
+          const starting = !resumingPaused && (!active || active.harness !== currentSession.harness);
+          if (resumingPaused || !active || starting) {
             const workspace = runtime.resolveSessionWorkspaceDir(currentSession);
             let mcpToken = runtime.sandboxMcpTokens.get(currentSession.id);
             if (!mcpToken) {
@@ -1814,7 +1839,29 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
               url: runtime.sandboxMcpUrl,
               headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
             }];
-            const harnessSessionId = await adapter.startSession(workspace, mcpServers);
+            let harnessSessionId: string;
+            if (resumingPaused && adapter.resumeSession && currentSession.harnessSessionId) {
+              const resumed = await adapter.resumeSession(
+                currentSession.harnessSessionId,
+                workspace,
+                mcpServers,
+              );
+              harnessSessionId = resumed.sessionId;
+              const resumedAt = new Date().toISOString();
+              db.update(schema.chatSessions)
+                .set({ pausedReason: null, pausedAt: null, updatedAt: resumedAt })
+                .where(eq(schema.chatSessions.id, id))
+                .run();
+              currentSession = { ...currentSession, pausedReason: null, pausedAt: null };
+              runtime.broadcast('session:resumed', { sessionId: id, harnessSessionId, resumedAt });
+            } else {
+              harnessSessionId = await adapter.startSession(workspace, mcpServers);
+              db.update(schema.chatSessions)
+                .set({ harnessSessionId, pausedReason: null, pausedAt: null, updatedAt: new Date().toISOString() })
+                .where(eq(schema.chatSessions.id, id))
+                .run();
+              currentSession = { ...currentSession, harnessSessionId, pausedReason: null, pausedAt: null };
+            }
             active = { harness: currentSession.harness, id: harnessSessionId };
             runtime.harnessSessions.set(id, active);
           }
@@ -1945,6 +1992,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             createdAt: string;
           }> = [];
           const pendingAssistantMsgId = `msg-${crypto.randomUUID()}`;
+          activeToolCallsRef = streamedToolCalls;
+          activePendingMsgIdRef = pendingAssistantMsgId;
           runtime.setActiveTurnMessageId(id, pendingAssistantMsgId);
           try {
           for await (const event of adapter.sendPrompt(harnessSession, prompt)) {
@@ -2094,6 +2143,240 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             runtime.workspaceFileService.getEditedFilesByMessage(id)[assistantMsg.id] ?? [];
           await stream.writeSSE({ event: 'done', data: JSON.stringify({ message: assistantMsg, editedFiles }) });
         } catch (error) {
+          if ((currentSession.harness === 'pi' || currentAdapterHarness === 'pi') && isSandboxCrashError(error)) {
+            const pausedAt = new Date().toISOString();
+            const errorText = error instanceof Error ? error.message : String(error);
+            runtime.harnessSessions.delete(id);
+            db.update(schema.chatSessions)
+              .set({ pausedReason: 'paused_after_crash', pausedAt, updatedAt: pausedAt })
+              .where(eq(schema.chatSessions.id, id))
+              .run();
+            let partialMessage: { id: string; sessionId: string; role: string; content: string; toolCallsJson: string | null; createdAt: string } | undefined;
+            if (replyText || (activeToolCallsRef && activeToolCallsRef.size > 0)) {
+              partialMessage = {
+                id: activePendingMsgIdRef ?? `msg-${crypto.randomUUID()}`,
+                sessionId: id,
+                role: 'assistant',
+                content: replyText,
+                toolCallsJson: activeToolCallsRef && activeToolCallsRef.size > 0 ? JSON.stringify([...activeToolCallsRef.values()]) : null,
+                createdAt: pausedAt,
+              };
+              db.insert(schema.messages).values(partialMessage).run();
+            }
+            emitNotification(db, runtime.broadcast, {
+              kind: 'error',
+              title: 'Pi sandbox crashed — turn paused',
+              body: `Session "${currentSession.title}" paused after a sandbox crash (${errorText.slice(0, 160)}). Checkpoint saved in durable.sqlite — click Resume or send a follow-up message.`,
+              actionType: null,
+            });
+            runtime.broadcast('session:paused', {
+              sessionId: id,
+              reason: 'paused_after_crash',
+              pausedAt,
+              error: errorText,
+            });
+            await stream.writeSSE({
+              event: 'paused',
+              data: JSON.stringify({
+                sessionId: id,
+                reason: 'paused_after_crash',
+                pausedAt,
+                error: errorText,
+                ...(partialMessage ? { message: partialMessage } : {}),
+              }),
+            });
+            return;
+          }
+          await stream.writeSSE({ event: 'error', data: JSON.stringify({ error: String(error) }) });
+        }
+      });
+    })
+
+    .post('/api/sessions/:id/resume', async (c) => {
+      const id = c.req.param('id');
+      const session = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
+      if (!session) return c.json({ error: 'Not found' }, 404);
+      if (session.pausedReason !== 'paused_after_crash') {
+        return c.json({ error: 'Session is not paused after a crash' }, 409);
+      }
+      const adapter = runtime.adapters.get(session.harness as Harness);
+      if (!adapter || typeof adapter.resumeSession !== 'function') {
+        return c.json({ error: `Harness "${session.harness}" does not support durable resume` }, 400);
+      }
+      if (!session.harnessSessionId) {
+        return c.json({ error: 'No saved durable session checkpoint found' }, 409);
+      }
+
+      return streamSSE(c, async (stream) => {
+        let replyText = '';
+        const streamedToolCalls = new Map<string, Record<string, unknown>>();
+        let activeThoughtKey: string | null = null;
+        let thoughtCount = 0;
+        const capturedRunUsage: Array<{
+          model: string;
+          inputTokens: number;
+          outputTokens: number;
+          cacheReadTokens: number;
+          cacheWriteTokens: number;
+          rawUsageJson: string;
+          createdAt: string;
+        }> = [];
+        const pendingAssistantMsgId = `msg-${crypto.randomUUID()}`;
+        try {
+          const workspace = runtime.resolveSessionWorkspaceDir(session);
+          let mcpToken = runtime.sandboxMcpTokens.get(session.id);
+          if (!mcpToken) {
+            mcpToken = `erneste_sandbox_${crypto.randomUUID().replace(/-/g, '')}`;
+            db.insert(schema.bearerTokens).values({
+              id: `tok-${crypto.randomUUID().slice(0, 8)}`,
+              label: `sandbox-mcp:${session.id}`,
+              tokenPrefix: mcpToken.slice(0, 12),
+              tokenHash: hashToken(mcpToken),
+              agentProfileId: session.agentProfileId,
+              sessionId: session.id,
+              createdAt: new Date().toISOString(),
+            }).run();
+            runtime.sandboxMcpTokens.set(session.id, mcpToken);
+          }
+          const mcpServers = [{
+            name: 'erneste',
+            type: 'http' as const,
+            url: runtime.sandboxMcpUrl,
+            headers: [{ name: 'Authorization', value: `Bearer ${mcpToken}` }],
+          }];
+          const resumed = await adapter.resumeSession!(session.harnessSessionId!, workspace, mcpServers);
+          const resumedAt = new Date().toISOString();
+          db.update(schema.chatSessions)
+            .set({ pausedReason: null, pausedAt: null, updatedAt: resumedAt })
+            .where(eq(schema.chatSessions.id, id))
+            .run();
+          runtime.harnessSessions.set(id, { harness: session.harness, id: resumed.sessionId, model: session.model });
+          runtime.broadcast('session:resumed', { sessionId: id, harnessSessionId: resumed.sessionId, resumedAt });
+          await stream.writeSSE({
+            event: 'resumed',
+            data: JSON.stringify({ sessionId: id, harnessSessionId: resumed.sessionId, hasPendingWork: resumed.hasPendingWork }),
+          });
+
+          runtime.setActiveTurnMessageId(id, pendingAssistantMsgId);
+          try {
+            for await (const event of adapter.sendPrompt(resumed.sessionId, '')) {
+              if (event.type === 'error') throw new Error(event.message);
+              if (event.type === 'text_delta') replyText += event.text;
+              if (event.type === 'thinking_delta') {
+                if (!activeThoughtKey) {
+                  activeThoughtKey = `thought-${++thoughtCount}`;
+                  streamedToolCalls.set(activeThoughtKey, {
+                    kind: 'thought',
+                    toolCallId: activeThoughtKey,
+                    text: '',
+                  });
+                }
+                const prev = streamedToolCalls.get(activeThoughtKey)!;
+                streamedToolCalls.set(activeThoughtKey, {
+                  ...prev,
+                  text: String(prev.text ?? '') + event.text,
+                });
+              }
+              if (event.type === 'tool_call_start' || event.type === 'tool_call_result') {
+                if (event.type === 'tool_call_start') activeThoughtKey = null;
+                const key = String(event.id);
+                const details = event.data;
+                const fields =
+                  typeof details === 'object' && details !== null
+                    ? (details as Record<string, unknown>)
+                    : { details };
+                streamedToolCalls.set(key, { ...streamedToolCalls.get(key), ...fields });
+              }
+              if (event.type === 'usage') {
+                const nowIso = new Date().toISOString();
+                db.insert(schema.usageRecords).values({
+                  id: `usage-${crypto.randomUUID()}`,
+                  sessionId: id,
+                  agentProfileId: session.agentProfileId,
+                  harness: session.harness,
+                  model: event.usage.model || session.model || '',
+                  inputTokens: event.usage.inputTokens,
+                  outputTokens: event.usage.outputTokens,
+                  cacheReadInputTokens: event.usage.cacheReadInputTokens ?? 0,
+                  cacheCreationInputTokens: event.usage.cacheCreationInputTokens ?? 0,
+                  totalCostUsd: event.usage.totalCostUsd !== undefined ? String(event.usage.totalCostUsd) : null,
+                  durationMs: event.usage.durationMs ?? null,
+                  createdAt: nowIso,
+                }).run();
+                capturedRunUsage.push({
+                  model: event.usage.model || session.model || '',
+                  inputTokens: event.usage.inputTokens,
+                  outputTokens: event.usage.outputTokens,
+                  cacheReadTokens: event.usage.cacheReadInputTokens ?? 0,
+                  cacheWriteTokens: event.usage.cacheCreationInputTokens ?? 0,
+                  rawUsageJson: (event.usage as { rawUsageJson?: string }).rawUsageJson ?? JSON.stringify(event.usage),
+                  createdAt: nowIso,
+                });
+              }
+              if (event.type !== 'done') {
+                await stream.writeSSE({
+                  event: event.type,
+                  data: JSON.stringify(event.type === 'text_delta' ? { delta: event.text } : event),
+                });
+              }
+            }
+          } finally {
+            runtime.setActiveTurnMessageId(id, null);
+          }
+
+          const assistantMsg = {
+            id: pendingAssistantMsgId,
+            sessionId: id,
+            role: 'assistant',
+            content: replyText,
+            toolCallsJson: streamedToolCalls.size ? JSON.stringify([...streamedToolCalls.values()]) : null,
+            createdAt: new Date().toISOString(),
+          };
+          db.insert(schema.messages).values(assistantMsg).run();
+          for (const u of capturedRunUsage) {
+            db.insert(schema.runUsageRecords).values({
+              id: `run-usage-${crypto.randomUUID()}`,
+              sessionId: id,
+              messageId: assistantMsg.id,
+              harness: session.harness,
+              model: u.model,
+              inputTokens: u.inputTokens,
+              outputTokens: u.outputTokens,
+              cacheReadTokens: u.cacheReadTokens,
+              cacheWriteTokens: u.cacheWriteTokens,
+              rawUsageJson: u.rawUsageJson,
+              createdAt: u.createdAt,
+            }).run();
+          }
+          const editedFiles = runtime.workspaceFileService.getEditedFilesByMessage(id)[assistantMsg.id] ?? [];
+          await stream.writeSSE({ event: 'done', data: JSON.stringify({ message: assistantMsg, editedFiles }) });
+        } catch (error) {
+          if (isSandboxCrashError(error)) {
+            const pausedAt = new Date().toISOString();
+            const errorText = error instanceof Error ? error.message : String(error);
+            runtime.harnessSessions.delete(id);
+            db.update(schema.chatSessions)
+              .set({ pausedReason: 'paused_after_crash', pausedAt, updatedAt: pausedAt })
+              .where(eq(schema.chatSessions.id, id))
+              .run();
+            emitNotification(db, runtime.broadcast, {
+              kind: 'error',
+              title: 'Pi sandbox crashed — turn paused',
+              body: `Session "${session.title}" paused again while resuming (${errorText.slice(0, 160)}).`,
+              actionType: null,
+            });
+            runtime.broadcast('session:paused', {
+              sessionId: id,
+              reason: 'paused_after_crash',
+              pausedAt,
+              error: errorText,
+            });
+            await stream.writeSSE({
+              event: 'paused',
+              data: JSON.stringify({ sessionId: id, reason: 'paused_after_crash', pausedAt, error: errorText }),
+            });
+            return;
+          }
           await stream.writeSSE({ event: 'error', data: JSON.stringify({ error: String(error) }) });
         }
       });
@@ -2252,6 +2535,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         authConfigEnc,
         oauthJson: '{}',
         proxyRef: body.proxyRef ? String(body.proxyRef) : null,
+        allowInsecureCerts: Boolean(body.allowInsecureCerts),
         createdAt: new Date().toISOString(),
       };
       db.insert(schema.remoteMcps).values(record).run();
@@ -2296,6 +2580,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         ...(body.url !== undefined ? { url: String(body.url) } : {}),
         ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
         ...(body.proxyRef !== undefined ? { proxyRef: body.proxyRef ? String(body.proxyRef) : null } : {}),
+        ...(body.allowInsecureCerts !== undefined ? { allowInsecureCerts: Boolean(body.allowInsecureCerts) } : {}),
         authMode: nextAuthMode,
         authConfigEnc: nextAuthConfigEnc,
         oauthJson: nextOauthJson,
@@ -2317,7 +2602,10 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         const reqOrigin = c.req.header('origin')?.trim();
         const origin = (reqOrigin && /^https?:\/\//i.test(reqOrigin) ? reqOrigin : null) || process.env.ERNESTE_WEB_ORIGIN || new URL(c.req.url).origin;
         const redirectUri = `${origin.replace(/\/+$/, '')}/api/tools/remote-mcps/${encodeURIComponent(id)}/oauth/callback`;
-        const discovery = await discoverMcpOAuth(existing.url);
+        const fetcher = runtime.getProxiedFetch(existing.proxyRef, {
+          allowInsecureCerts: Boolean(existing.allowInsecureCerts),
+        });
+        const discovery = await discoverMcpOAuth(existing.url, fetcher);
         const prev = parseStoredOAuth(existing.oauthJson);
         let clientId = prev.clientId;
         let clientSecretEnc = prev.clientSecretEnc;
@@ -2331,6 +2619,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           const reg = await registerOAuthClient(
             discovery.authorizationServer.registration_endpoint,
             redirectUri,
+            undefined,
+            fetcher,
           );
           clientId = reg.client_id;
           if (reg.client_secret) {
@@ -2388,6 +2678,9 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       }
       try {
         const key = getOAuthSecretKey();
+        const fetcher = runtime.getProxiedFetch(existing.proxyRef, {
+          allowInsecureCerts: Boolean(existing.allowInsecureCerts),
+        });
         const tokens = await exchangeAuthorizationCode({
           tokenEndpoint: prev.tokenEndpoint,
           code,
@@ -2395,7 +2688,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           clientId: prev.clientId,
           codeVerifier: prev.pendingVerifier,
           resource: prev.resource,
-        });
+        }, fetcher);
         const next: StoredRemoteMcpOAuth = {
           status: 'connected',
           resource: prev.resource,
@@ -2448,6 +2741,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         enabled: body.enabled ?? true,
         configJson,
         proxyRef: body.proxyRef ? String(body.proxyRef) : null,
+        allowInsecureCerts: Boolean(body.allowInsecureCerts),
         createdAt: new Date().toISOString(),
       };
       db.insert(schema.plugins).values(record).run();
@@ -2514,7 +2808,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     .get('/api/plugin-registries', (c) =>
       c.json({ registries: db.select().from(schema.pluginRegistries).all() }),
     )
-    .post('/api/plugin-registries', rpcInput<{ json: { name: string; source: string } }>(), async (c) => {
+    .post('/api/plugin-registries', rpcInput<{ json: { name: string; source: string; allowInsecureCerts?: boolean } }>(), async (c) => {
       const body = await c.req.json();
       const source = String(body.source ?? '').trim();
       if (!source) return c.json({ error: 'Registry source is required' }, 400);
@@ -2522,6 +2816,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         id: `reg-${crypto.randomUUID().slice(0, 8)}`,
         name: String(body.name ?? 'Plugin Registry').trim() || 'Plugin Registry',
         source,
+        allowInsecureCerts: Boolean(body.allowInsecureCerts),
         lastSyncedAt: null as string | null,
         pluginCount: 0,
         createdAt: new Date().toISOString(),
@@ -2534,7 +2829,10 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const existing = db.select().from(schema.pluginRegistries).where(eq(schema.pluginRegistries.id, id)).get();
       if (!existing) return c.json({ error: 'Registry not found' }, 404);
       try {
-        const manifests = await runtime.pluginHost.loadRegistryForId(existing.id, existing.name, existing.source);
+        const regFetcher = existing.allowInsecureCerts
+          ? runtime.getProxiedFetch(null, { allowInsecureCerts: true })
+          : fetch;
+        const manifests = await runtime.pluginHost.loadRegistryForId(existing.id, existing.name, existing.source, regFetcher);
         const now = new Date().toISOString();
         const updated = { ...existing, lastSyncedAt: now, pluginCount: manifests.length };
         db.update(schema.pluginRegistries).set(updated).where(eq(schema.pluginRegistries.id, id)).run();
@@ -3241,7 +3539,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     .get('/api/tools/web-search', (c) =>
       c.json({ providers: db.select().from(schema.webSearchProviders).all().filter((provider) => !({ 'ws-searxng': 'http://searxng.home.lab', 'ws-firecrawl': 'https://mcp.firecrawl.dev', 'ws-exa': 'https://mcp.exa.ai' } as Record<string, string>)[provider.id] || ({ 'ws-searxng': 'http://searxng.home.lab', 'ws-firecrawl': 'https://mcp.firecrawl.dev', 'ws-exa': 'https://mcp.exa.ai' } as Record<string, string>)[provider.id] !== provider.endpoint).map(serializeSearchProvider) }),
     )
-    .post('/api/tools/web-search', rpcInput<{ json: { name: string; kind: string; endpoint?: string; token?: string; proxyRef?: string | null } }>(), async (c) => {
+    .post('/api/tools/web-search', rpcInput<{ json: { name: string; kind: string; endpoint?: string; token?: string; proxyRef?: string | null; allowInsecureCerts?: boolean } }>(), async (c) => {
       const body = await c.req.json();
       const name = String(body.name ?? '').trim();
       const defaultMcpEndpoints: Record<string, string> = {
@@ -3252,12 +3550,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const endpoint = rawEndpoint || defaultMcpEndpoints[String(body.kind ?? '')] || '';
       if (!name || !endpoint || !['searxng', 'firecrawl', 'exa'].includes(body.kind)) return c.json({ error: 'Name, provider type, and endpoint are required' }, 400);
       try { const url = new URL(endpoint); if (!['http:', 'https:'].includes(url.protocol)) throw new Error(); } catch { return c.json({ error: 'Enter a valid HTTP or HTTPS URL' }, 400); }
-      const provider = { id: `search-${crypto.randomUUID()}`, name, kind: body.kind, endpoint, active: false, tokenEnc: body.token?.trim() && body.kind !== 'searxng' ? encryptSecret(body.token.trim(), getOAuthSecretKey()) : null, proxyRef: body.proxyRef ? String(body.proxyRef) : null, createdAt: new Date().toISOString() };
+      const provider = { id: `search-${crypto.randomUUID()}`, name, kind: body.kind, endpoint, active: false, tokenEnc: body.token?.trim() && body.kind !== 'searxng' ? encryptSecret(body.token.trim(), getOAuthSecretKey()) : null, proxyRef: body.proxyRef ? String(body.proxyRef) : null, allowInsecureCerts: Boolean(body.allowInsecureCerts), createdAt: new Date().toISOString() };
       db.insert(schema.webSearchProviders).values(provider).run();
       runtime.syncToolsFromDb();
       return c.json({ provider: serializeSearchProvider(provider) }, 201);
     })
-    .patch('/api/tools/web-search/:id', rpcInput<{ json: Partial<Pick<typeof schema.webSearchProviders.$inferSelect, 'active' | 'endpoint' | 'proxyRef'>> & { token?: string | null } }>(), async (c) => {
+    .patch('/api/tools/web-search/:id', rpcInput<{ json: Partial<Pick<typeof schema.webSearchProviders.$inferSelect, 'active' | 'endpoint' | 'proxyRef' | 'allowInsecureCerts'>> & { token?: string | null } }>(), async (c) => {
       const id = c.req.param('id');
       const body = await c.req.json();
       const existing = db.select().from(schema.webSearchProviders).where(eq(schema.webSearchProviders.id, id)).get();
@@ -3270,6 +3568,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             ...(body.active !== undefined ? { active: Boolean(body.active) } : {}),
             ...(body.endpoint !== undefined ? { endpoint: String(body.endpoint) } : {}),
             ...(body.proxyRef !== undefined ? { proxyRef: body.proxyRef ? String(body.proxyRef) : null } : {}),
+            ...(body.allowInsecureCerts !== undefined ? { allowInsecureCerts: Boolean(body.allowInsecureCerts) } : {}),
           })
           .where(eq(schema.webSearchProviders.id, id))
           .run();
@@ -3660,6 +3959,208 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       ]);
       const logs = [stdout, stderr].filter(Boolean).join('\n').trim();
       return c.json({ harness: conn.id, tail, exitCode, logs: logs || '(no logs yet)' });
+    })
+    .get('/api/sandboxes/:harness/proxy-profile', (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const row = db
+        .select()
+        .from(schema.sandboxProxyProfiles)
+        .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+        .get();
+      return c.json({
+        profile: serializeProxyProfile(conn.id, row),
+        providers: listDirectApiProviderSummaries(db),
+      });
+    })
+    .put('/api/sandboxes/:harness/proxy-profile', async (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const body = (await c.req.json().catch(() => ({}))) as {
+        enabled?: boolean;
+        allowedProviders?: AllowedProvidersMap;
+      };
+      const existing = db
+        .select()
+        .from(schema.sandboxProxyProfiles)
+        .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+        .get();
+      const now = new Date().toISOString();
+      const enabled = body.enabled !== undefined ? Boolean(body.enabled) : Boolean(existing?.enabled);
+      const allowedProviders =
+        body.allowedProviders !== undefined
+          ? parseAllowedProviders(JSON.stringify(body.allowedProviders))
+          : parseAllowedProviders(existing?.allowedProvidersJson);
+      let newToken: string | undefined;
+      let tokenHash = existing?.tokenHash ?? null;
+      let tokenPrefix = existing?.tokenPrefix ?? null;
+      let revokedAt = existing?.revokedAt ?? null;
+      if (enabled && (!tokenHash || revokedAt)) {
+        const generated = generateProxyToken();
+        newToken = generated.token;
+        tokenHash = generated.hash;
+        tokenPrefix = generated.prefix;
+        revokedAt = null;
+      }
+      db.insert(schema.sandboxProxyProfiles)
+        .values({
+          connectionId: conn.id,
+          enabled,
+          tokenHash,
+          tokenPrefix,
+          allowedProvidersJson: JSON.stringify(allowedProviders),
+          revokedAt,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: schema.sandboxProxyProfiles.connectionId,
+          set: {
+            enabled,
+            tokenHash,
+            tokenPrefix,
+            allowedProvidersJson: JSON.stringify(allowedProviders),
+            revokedAt,
+            updatedAt: now,
+          },
+        })
+        .run();
+      const saved = db
+        .select()
+        .from(schema.sandboxProxyProfiles)
+        .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+        .get()!;
+      const proxyBaseUrl = `${new URL(runtime.sandboxMcpUrl).origin}/api/llm-proxy/v1`;
+      if (!enabled) {
+        syncSandboxProxyConfigFiles({
+          authRootDir: process.env.ERNESTE_SANDBOX_AUTH_DIR || undefined,
+          proxyBaseUrl,
+          connectionId: conn.id,
+          kind: conn.kind,
+          enabled: false,
+          token: null,
+        });
+      } else if (newToken) {
+        const models = resolveAllowedModelsForProfile(db, saved).map((m) => m.qualifiedId);
+        syncSandboxProxyConfigFiles({
+          authRootDir: process.env.ERNESTE_SANDBOX_AUTH_DIR || undefined,
+          proxyBaseUrl,
+          connectionId: conn.id,
+          kind: conn.kind,
+          enabled: true,
+          token: newToken,
+          models,
+        });
+      }
+      return c.json({
+        profile: serializeProxyProfile(conn.id, saved),
+        providers: listDirectApiProviderSummaries(db),
+        ...(newToken ? { token: newToken } : {}),
+      });
+    })
+    .post('/api/sandboxes/:harness/proxy-profile/rotate', (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const existing = db
+        .select()
+        .from(schema.sandboxProxyProfiles)
+        .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+        .get();
+      const now = new Date().toISOString();
+      const generated = generateProxyToken();
+      const enabled = existing ? Boolean(existing.enabled) : true;
+      db.insert(schema.sandboxProxyProfiles)
+        .values({
+          connectionId: conn.id,
+          enabled,
+          tokenHash: generated.hash,
+          tokenPrefix: generated.prefix,
+          allowedProvidersJson: existing?.allowedProvidersJson ?? '{}',
+          revokedAt: null,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: schema.sandboxProxyProfiles.connectionId,
+          set: {
+            enabled,
+            tokenHash: generated.hash,
+            tokenPrefix: generated.prefix,
+            revokedAt: null,
+            updatedAt: now,
+          },
+        })
+        .run();
+      const saved = db
+        .select()
+        .from(schema.sandboxProxyProfiles)
+        .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+        .get()!;
+      const proxyBaseUrl = `${new URL(runtime.sandboxMcpUrl).origin}/api/llm-proxy/v1`;
+      const models = resolveAllowedModelsForProfile(db, saved).map((m) => m.qualifiedId);
+      syncSandboxProxyConfigFiles({
+        authRootDir: process.env.ERNESTE_SANDBOX_AUTH_DIR || undefined,
+        proxyBaseUrl,
+        connectionId: conn.id,
+        kind: conn.kind,
+        enabled,
+        token: generated.token,
+        models,
+      });
+      return c.json({
+        profile: serializeProxyProfile(conn.id, saved),
+        token: generated.token,
+      });
+    })
+    .post('/api/sandboxes/:harness/proxy-profile/revoke', (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const existing = db
+        .select()
+        .from(schema.sandboxProxyProfiles)
+        .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+        .get();
+      if (existing) {
+        const now = new Date().toISOString();
+        db.update(schema.sandboxProxyProfiles)
+          .set({ tokenHash: null, tokenPrefix: null, revokedAt: now, updatedAt: now })
+          .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+          .run();
+      }
+      const proxyBaseUrl = `${new URL(runtime.sandboxMcpUrl).origin}/api/llm-proxy/v1`;
+      syncSandboxProxyConfigFiles({
+        authRootDir: process.env.ERNESTE_SANDBOX_AUTH_DIR || undefined,
+        proxyBaseUrl,
+        connectionId: conn.id,
+        kind: conn.kind,
+        enabled: false,
+        token: null,
+      });
+      const saved = db
+        .select()
+        .from(schema.sandboxProxyProfiles)
+        .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+        .get();
+      return c.json({
+        profile: serializeProxyProfile(conn.id, saved),
+      });
+    })
+    .post('/api/sandboxes/:harness/models/refresh', async (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const statuses = await runtime.dockerManager.listStatuses([conn.id]);
+      const status = statuses[conn.id] ?? 'missing';
+      if (status !== 'running') {
+        return c.json({ error: 'Sandbox is not running' }, 409);
+      }
+      const adapter = runtime.adapters.get(conn.id);
+      if (!adapter) {
+        return c.json({ error: 'Harness adapter not available' }, 400);
+      }
+      const models = adapter.refreshModels
+        ? await adapter.refreshModels()
+        : await adapter.listModels();
+      return c.json({ harness: conn.id, models });
     })
     .post('/api/sandboxes/:harness/usage/refresh', async (c) => {
       const conn = resolveConnection(c.req.param('harness'));
@@ -4824,10 +5325,15 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       },
     }),
   );
+  app.route('/api/llm-proxy', createLlmProxyRoutes({ db, getSecretKey: getOAuthSecretKey }));
   app.route('/api/hooks/bots', createBotHooksRoutes({ db, broadcast }));
   app.route('/api/notifications', createNotificationsRoutes({ db, broadcast }));
 
-  registerProviderLoginRoutes(app, { db, harnessAuth: runtime.harnessAuth });
+  registerProviderLoginRoutes(app, {
+    db,
+    harnessAuth: runtime.harnessAuth,
+    onChanged: () => runtime.syncConnectionsFromDb(),
+  });
 
   // Mount modular Projects, Library, and Session Filter routes
   app.route('/', createProjectRoutes(db, runtime));

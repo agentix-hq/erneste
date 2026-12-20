@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
+import { AllowInsecureCertsCheckbox } from './ui/allow-insecure-certs-checkbox';
 import {
   Dialog,
   DialogContent,
@@ -53,6 +54,7 @@ export function VoiceSettings() {
   // AIR Voice plugin dialog state
   const [airDialogOpen, setAirDialogOpen] = useState(false);
   const [airBaseUrl, setAirBaseUrl] = useState('');
+  const [airAllowInsecureCerts, setAirAllowInsecureCerts] = useState(false);
   const [airApiKey, setAirApiKey] = useState('');
   const [airHasKey, setAirHasKey] = useState(false);
   const [airClearKey, setAirClearKey] = useState(false);
@@ -77,6 +79,7 @@ export function VoiceSettings() {
   const [inputPort, setInputPort] = useState('10300');
   const [inputModel, setInputModel] = useState('');
   const [inputBaseUrl, setInputBaseUrl] = useState('');
+  const [inputAllowInsecureCerts, setInputAllowInsecureCerts] = useState(false);
   const [inputApiKey, setInputApiKey] = useState('');
   const [inputHasKey, setInputHasKey] = useState(false);
   const [inputClearKey, setInputClearKey] = useState(false);
@@ -92,6 +95,7 @@ export function VoiceSettings() {
   const [outputHost, setOutputHost] = useState('');
   const [outputPort, setOutputPort] = useState('10200');
   const [outputBaseUrl, setOutputBaseUrl] = useState('');
+  const [outputAllowInsecureCerts, setOutputAllowInsecureCerts] = useState(false);
   const [outputModel, setOutputModel] = useState('');
   const [outputVoice, setOutputVoice] = useState('');
   const [outputApiKey, setOutputApiKey] = useState('');
@@ -193,6 +197,7 @@ export function VoiceSettings() {
     setInputPort('10300');
     setInputModel('');
     setInputBaseUrl('');
+    setInputAllowInsecureCerts(false);
     setInputApiKey('');
     setInputHasKey(false);
     setInputClearKey(false);
@@ -211,6 +216,7 @@ export function VoiceSettings() {
       setInputPort('10300');
       setInputModel('');
       setInputBaseUrl('');
+      setInputAllowInsecureCerts(false);
       setInputApiKey('');
       setInputHasKey(false);
       setInputClearKey(false);
@@ -220,11 +226,13 @@ export function VoiceSettings() {
       setInputPort(String(p.port));
       setInputModel(p.model ?? '');
       setInputBaseUrl('');
+      setInputAllowInsecureCerts(false);
       setInputApiKey('');
       setInputHasKey(false);
       setInputClearKey(false);
     } else {
       setInputBaseUrl(p.baseUrl);
+      setInputAllowInsecureCerts(Boolean(p.allowInsecureCerts));
       setInputModel(p.model);
       setInputApiKey('');
       setInputHasKey(Boolean(p.hasKey));
@@ -262,6 +270,7 @@ export function VoiceSettings() {
               provider: 'openai' as const,
               baseUrl: inputBaseUrl.trim(),
               model: inputModel.trim(),
+              ...(inputAllowInsecureCerts ? { allowInsecureCerts: true } : {}),
               ...(inputClearKey ? { apiKey: '' } : inputApiKey ? { apiKey: inputApiKey } : {}),
             };
       const result = await voiceRequest<{ models?: string[] }>('test', {
@@ -317,6 +326,7 @@ export function VoiceSettings() {
         provider: 'openai',
         baseUrl: inputBaseUrl.trim(),
         model: inputModel.trim(),
+        allowInsecureCerts: inputAllowInsecureCerts,
         ...(inputClearKey ? { apiKey: '' } : inputApiKey ? { apiKey: inputApiKey } : {}),
       };
     }
@@ -337,6 +347,7 @@ export function VoiceSettings() {
     setOutputHost('');
     setOutputPort('10200');
     setOutputBaseUrl('');
+    setOutputAllowInsecureCerts(false);
     setOutputModel('');
     setOutputVoice('');
     setOutputApiKey('');
@@ -354,6 +365,7 @@ export function VoiceSettings() {
       setOutputHost('');
       setOutputPort('10200');
       setOutputBaseUrl('');
+      setOutputAllowInsecureCerts(false);
       setOutputModel('');
       setOutputVoice('');
       setOutputApiKey('');
@@ -365,12 +377,14 @@ export function VoiceSettings() {
       setOutputVoice(p.voice ?? '');
       setOutputVoiceUri('');
       setOutputBaseUrl('');
+      setOutputAllowInsecureCerts(false);
       setOutputModel('');
       setOutputApiKey('');
       setOutputHasKey(false);
       setOutputClearKey(false);
     } else if (p.provider === 'gemini') {
       setOutputBaseUrl(p.baseUrl ?? '');
+      setOutputAllowInsecureCerts(Boolean(p.allowInsecureCerts));
       setOutputModel(p.model);
       setOutputVoice(p.voice ?? GEMINI_TTS_VOICES[0]);
       setOutputApiKey('');
@@ -381,6 +395,7 @@ export function VoiceSettings() {
       setOutputPort('10200');
     } else {
       setOutputBaseUrl(p.baseUrl ?? '');
+      setOutputAllowInsecureCerts(Boolean(p.allowInsecureCerts));
       setOutputModel(p.model);
       setOutputVoice(p.voice ?? '');
       setOutputApiKey('');
@@ -427,6 +442,7 @@ export function VoiceSettings() {
         model: outputModel.trim() || GEMINI_TTS_MODELS[0],
         ...(outputVoice.trim() ? { voice: outputVoice.trim() } : {}),
         ...(outputBaseUrl.trim() ? { baseUrl: outputBaseUrl.trim() } : {}),
+        allowInsecureCerts: outputAllowInsecureCerts,
         ...(outputClearKey ? { apiKey: '' } : outputApiKey ? { apiKey: outputApiKey } : {}),
       };
     } else {
@@ -437,6 +453,7 @@ export function VoiceSettings() {
         provider: 'openai',
         baseUrl: outputBaseUrl.trim(),
         model: outputModel.trim(),
+        allowInsecureCerts: outputAllowInsecureCerts,
         ...(outputVoice.trim() ? { voice: outputVoice.trim() } : {}),
         ...(outputClearKey ? { apiKey: '' } : outputApiKey ? { apiKey: outputApiKey } : {}),
       };
@@ -460,6 +477,7 @@ export function VoiceSettings() {
 
   function openAirDialog() {
     setAirBaseUrl(airPlugin?.baseUrl ?? '');
+    setAirAllowInsecureCerts(Boolean(airPlugin?.allowInsecureCerts));
     setAirApiKey('');
     setAirHasKey(Boolean(airPlugin?.hasKey));
     setAirClearKey(false);
@@ -482,6 +500,7 @@ export function VoiceSettings() {
           ...(airPlugin ? { pluginId: airPlugin.id } : {}),
           kind: 'air-voice',
           baseUrl: airBaseUrl.trim(),
+          allowInsecureCerts: airAllowInsecureCerts,
           ...(airClearKey ? { apiKey: '' } : airApiKey.trim() ? { apiKey: airApiKey.trim() } : {}),
         }),
       });
@@ -516,6 +535,7 @@ export function VoiceSettings() {
           id: airPlugin?.id ?? 'air-voice',
           kind: 'air-voice',
           baseUrl: airBaseUrl.trim(),
+          allowInsecureCerts: airAllowInsecureCerts,
           ...(airClearKey ? { apiKey: '' } : airApiKey.trim() ? { apiKey: airApiKey.trim() } : {}),
         }),
       });
@@ -1076,6 +1096,10 @@ export function VoiceSettings() {
                     onChange={(e) => setInputBaseUrl(e.target.value)}
                   />
                 </label>
+                <AllowInsecureCertsCheckbox
+                  checked={inputAllowInsecureCerts}
+                  onChange={setInputAllowInsecureCerts}
+                />
                 <label className="block space-y-1">
                   <span>Model ID</span>
                   <Input
@@ -1242,6 +1266,10 @@ export function VoiceSettings() {
                     onChange={(e) => setOutputBaseUrl(e.target.value)}
                   />
                 </label>
+                <AllowInsecureCertsCheckbox
+                  checked={outputAllowInsecureCerts}
+                  onChange={setOutputAllowInsecureCerts}
+                />
                 <label className="block space-y-1">
                   <span>Model ID</span>
                   <Input
@@ -1336,6 +1364,10 @@ export function VoiceSettings() {
                     onChange={(e) => setOutputBaseUrl(e.target.value)}
                   />
                 </label>
+                <AllowInsecureCertsCheckbox
+                  checked={outputAllowInsecureCerts}
+                  onChange={setOutputAllowInsecureCerts}
+                />
               </>
             )}
             <div className="flex justify-end gap-2 pt-2">
@@ -1518,6 +1550,10 @@ export function VoiceSettings() {
                 onChange={(e) => setAirBaseUrl(e.target.value)}
               />
             </label>
+            <AllowInsecureCertsCheckbox
+              checked={airAllowInsecureCerts}
+              onChange={setAirAllowInsecureCerts}
+            />
             <label className="block space-y-1">
               <span>API key (optional)</span>
               <Input

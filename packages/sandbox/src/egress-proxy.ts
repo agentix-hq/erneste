@@ -17,15 +17,39 @@ export class AllowlistEgressProxy {
     this.options.allowedDomains = [...new Set(domains)];
   }
   private allowed(host: string, port: number) {
-    host = host.toLowerCase();
-    return (
-      (this.options.allowedDomains.some(
-        (domain) => domain.toLowerCase() === host,
-      ) &&
-        (port === 80 || port === 443)) ||
-      (host === this.options.gateway.host.toLowerCase() &&
-        port === this.options.gateway.port)
-    );
+    host = host.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+      host === this.options.gateway.host.toLowerCase().replace(/^\[|\]$/g, "") &&
+      port === this.options.gateway.port
+    ) {
+      return true;
+    }
+    return this.options.allowedDomains.some((rawEntry) => {
+      const entry = rawEntry.trim().toLowerCase();
+      if (!entry) return false;
+      // Support explicit host:port entries (including IPv6 like [::1]:1235)
+      if (entry.startsWith("[")) {
+        const closeIdx = entry.indexOf("]");
+        if (closeIdx > 0) {
+          const entryHost = entry.slice(1, closeIdx);
+          const rest = entry.slice(closeIdx + 1);
+          if (rest.startsWith(":")) {
+            const entryPort = Number(rest.slice(1));
+            return Number.isInteger(entryPort) && entryPort > 0 && entryHost === host && entryPort === port;
+          }
+          return entryHost === host && (port === 80 || port === 443);
+        }
+      }
+      const colonIdx = entry.lastIndexOf(":");
+      if (colonIdx > 0 && entry.indexOf(":") === colonIdx) {
+        const entryHost = entry.slice(0, colonIdx);
+        const entryPort = Number(entry.slice(colonIdx + 1));
+        if (Number.isInteger(entryPort) && entryPort > 0) {
+          return entryHost === host && entryPort === port;
+        }
+      }
+      return entry === host && (port === 80 || port === 443);
+    });
   }
   async start(): Promise<number> {
     if (this.server) throw new Error("Proxy already started");

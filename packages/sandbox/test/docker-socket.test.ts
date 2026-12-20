@@ -333,6 +333,71 @@ describe("DockerSocketRunner over Unix socket", () => {
     expect(await manager.getStatus("antigravity")).toBe("missing");
   });
 
+  test("parses --rm and --entrypoint for foreground docker run and waits for exit", async () => {
+    socketPath = path.join(
+      os.tmpdir(),
+      `erneste-docker-entrypoint-${Date.now()}-${Math.random().toString(16).slice(2)}.sock`,
+    );
+
+    let capturedCreateBody: any = null;
+    let waited = false;
+
+    server = http.createServer(async (req, res) => {
+      const url = new URL(req.url || "/", "http://localhost");
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const rawBody = Buffer.concat(chunks).toString("utf8");
+      const jsonBody = rawBody ? JSON.parse(rawBody) : undefined;
+
+      if (req.method === "POST" && url.pathname === "/containers/create") {
+        capturedCreateBody = jsonBody;
+        res.writeHead(201, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ Id: "cid-init" }));
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/containers/cid-init/start") {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/containers/cid-init/wait") {
+        waited = true;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ StatusCode: 0 }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => server!.listen(socketPath, resolve));
+
+    const runner = new DockerSocketRunner(socketPath);
+    const res = await runner.run([
+      "docker",
+      "run",
+      "--rm",
+      "--entrypoint",
+      "sh",
+      "-v",
+      "/tmp/auth/pi:/target",
+      "erneste-pi",
+      "-c",
+      "cp -an /home/agent/. /target/ 2>/dev/null || true",
+    ]);
+
+    expect(res.exitCode).toBe(0);
+    expect(capturedCreateBody.Image).toBe("erneste-pi");
+    expect(capturedCreateBody.Entrypoint).toEqual(["sh"]);
+    expect(capturedCreateBody.Cmd).toEqual([
+      "-c",
+      "cp -an /home/agent/. /target/ 2>/dev/null || true",
+    ]);
+    expect(capturedCreateBody.HostConfig.Binds).toEqual(["/tmp/auth/pi:/target"]);
+    expect(capturedCreateBody.HostConfig.AutoRemove).toBe(true);
+    expect(waited).toBe(true);
+  });
+
   test("talks to real Docker daemon over /var/run/docker.sock when available", async () => {
     if (!existsSync("/var/run/docker.sock")) {
       return;
