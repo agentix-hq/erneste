@@ -135,6 +135,7 @@ export function ChatWorkspace({
   const fileInput = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
+  const forceScrollToBottomRef = useRef(true);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
   const [sessionUsage, setSessionUsage] = useState<SessionUsageResponse | null>(null);
   const [openFileTabs, setOpenFileTabs] = useState<string[]>([]);
@@ -143,6 +144,7 @@ export function ChatWorkspace({
   useEffect(() => {
     setOpenFileTabs([]);
     setActiveFilePath(null);
+    forceScrollToBottomRef.current = true;
   }, [session?.id]);
 
   const fileOpsByPath = useMemo(() => {
@@ -355,13 +357,18 @@ export function ChatWorkspace({
     const viewport = bottom.current?.closest(
       '[data-radix-scroll-area-viewport]',
     );
-    if (
-      viewport &&
-      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 120
-    ) {
+    if (!viewport) return;
+    const nearBottom =
+      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 120;
+    if (forceScrollToBottomRef.current) {
+      viewport.scrollTop = viewport.scrollHeight;
+      if (messages.length > 0 || approvals.length > 0) {
+        forceScrollToBottomRef.current = false;
+      }
+    } else if (nearBottom) {
       viewport.scrollTop = viewport.scrollHeight;
     }
-  }, [messages, approvals]);
+  }, [messages, approvals, session?.id]);
   useEffect(() => {
     const profileId = session?.agentProfileId;
     if (!profileId) {
@@ -467,6 +474,11 @@ export function ChatWorkspace({
     setCursorPos(0);
     setPopoverDismissed(false);
     if (textarea.current) textarea.current.style.height = 'auto';
+    forceScrollToBottomRef.current = true;
+    requestAnimationFrame(() => {
+      const viewport = bottom.current?.closest('[data-radix-scroll-area-viewport]');
+      if (viewport) viewport.scrollTop = viewport.scrollHeight;
+    });
     setSending(true);
     try {
       await onSend(
