@@ -19,6 +19,7 @@ import { HarnessLifecycleHooksProposalPage } from './proposals/harness-lifecycle
 import { NewSessionPreviousSessionsGridProposalPage } from './proposals/new-session-previous-sessions-grid/page';
 import { SidebarGeneratingSpinnerProposalPage } from './proposals/sidebar-generating-spinner/page';
 import { ErnesteMetaToolProviderProposalPage } from './proposals/erneste-meta-tool-provider/page';
+import { VoicePipelinesProposalPage } from './proposals/voice-pipelines/page';
 
 export interface MetadesignComponentEntry {
   slug: string;
@@ -118,6 +119,15 @@ export const componentShowcases: MetadesignComponentEntry[] = [
 ];
 
 export const activeProposals: MetadesignProposalEntry[] = [
+  {
+    slug: 'voice-pipelines',
+    title: 'Voice Pipelines & Settings Tabs',
+    description:
+      'Two-column 1fr/2fr master-detail layout under Settings → Voice Pipelines tab: pipeline list on the left, interactive dot-grid graph with curved edges and clean nodes on top right, and selected step form directly below.',
+    targetComponent: 'VoiceSettings.tsx · VoicePipelinesTab.tsx',
+    variantCount: 1,
+    component: VoicePipelinesProposalPage,
+  },
   {
     slug: 'erneste-meta-tool-provider',
     title: 'Erneste-Meta inside Tool Provider Display',

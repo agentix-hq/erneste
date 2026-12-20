@@ -661,3 +661,64 @@ export const notifications = sqliteTable('notifications', {
   readAt: text('read_at'),
   createdAt: text('created_at').notNull(),
 });
+
+export const wakeWordModels = sqliteTable('wake_word_models', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  slug: text('slug').notNull().unique(),
+  filePath: text('file_path').notNull(),
+  sha256: text('sha256').notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  defaultThreshold: text('default_threshold').notNull().default('0.5'),
+  engine: text('engine').notNull().default('openwakeword_onnx'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const voicePipelines = sqliteTable('voice_pipelines', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+  wakeWordIdsJson: text('wake_word_ids_json').notNull().default('[]'),
+  wakeThresholdOverride: text('wake_threshold_override'),
+  sttProviderId: text('stt_provider_id'),
+  ttsProviderId: text('tts_provider_id'),
+  ttsVoice: text('tts_voice'),
+  staticCommandSetIdsJson: text('static_command_set_ids_json').notNull().default('[]'),
+  useDecisionClassifier: integer('use_decision_classifier', { mode: 'boolean' }).notNull().default(false),
+  targetKind: text('target_kind').notNull(), // 'agent' | 'router'
+  targetJson: text('target_json').notNull(), // validated VoicePipelineTarget
+  permissionScope: text('permission_scope').notNull().default('read_only_ask'),
+  sensitiveToolsJson: text('sensitive_tools_json').notNull().default('[]'),
+  instructionsAppend: text('instructions_append'),
+  sessionIdleTimeoutMs: integer('session_idle_timeout_ms').notNull().default(600_000),
+  approvalTimeoutMs: integer('approval_timeout_ms').notNull().default(90_000),
+  vadSilenceMs: integer('vad_silence_ms').notNull().default(1_200),
+  maxCaptureMs: integer('max_capture_ms').notNull().default(15_000),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const voiceSatellites = sqliteTable('voice_satellites', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  tokenHash: text('token_hash'),
+  pairingCodeHash: text('pairing_code_hash'),
+  pairingExpiresAt: text('pairing_expires_at'),
+  status: text('status').notNull().default('pending'), // 'pending' | 'paired' | 'revoked'
+  enabledPipelineIdsJson: text('enabled_pipeline_ids_json'), // null => all enabled
+  capabilitiesJson: text('capabilities_json').notNull().default('{}'),
+  lastSeenAt: text('last_seen_at'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const voiceSatelliteSessions = sqliteTable('voice_satellite_sessions', {
+  id: text('id').primaryKey(),
+  satelliteId: text('satellite_id').notNull(),
+  pipelineId: text('pipeline_id').notNull(),
+  resolvedAgentProfileId: text('resolved_agent_profile_id').notNull(),
+  sessionId: text('session_id').notNull(),
+  lastActiveAt: text('last_active_at').notNull(),
+});
