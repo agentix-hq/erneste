@@ -315,6 +315,9 @@ export class DockerSocketClient {
     binds: string[];
     workdir?: string;
     env: string[];
+    entrypoint?: string[];
+    autoRemove?: boolean;
+    detach?: boolean;
     image: string;
     cmd: string[];
   }): Promise<CommandResult> {
@@ -328,8 +331,12 @@ export class DockerSocketClient {
         Binds: options.binds,
         ExtraHosts: options.extraHosts,
         ...(options.network ? { NetworkMode: options.network } : {}),
+        ...(options.autoRemove ? { AutoRemove: true } : {}),
       },
     };
+    if (options.entrypoint && options.entrypoint.length > 0) {
+      createBody.Entrypoint = options.entrypoint;
+    }
     if (options.workdir) {
       createBody.WorkingDir = options.workdir;
     }
@@ -367,6 +374,29 @@ export class DockerSocketClient {
           `container start failed (${startRes.status})`,
         ),
       };
+    }
+    if (options.detach === false) {
+      const waitRes = await this.request(
+        "POST",
+        `/containers/${encodeURIComponent(created.Id)}/wait`,
+      );
+      if (waitRes.status === 404 && options.autoRemove) {
+        return { exitCode: 0, stdout: `${created.Id}\n`, stderr: "" };
+      }
+      if (!waitRes.ok) {
+        return {
+          exitCode: 1,
+          stdout: "",
+          stderr: await this.extractError(
+            waitRes,
+            `container wait failed (${waitRes.status})`,
+          ),
+        };
+      }
+      const waitData = (await waitRes.json()) as { StatusCode?: number };
+      const statusCode =
+        typeof waitData.StatusCode === "number" ? waitData.StatusCode : 0;
+      return { exitCode: statusCode, stdout: `${created.Id}\n`, stderr: "" };
     }
     return { exitCode: 0, stdout: `${created.Id}\n`, stderr: "" };
   }
@@ -686,6 +716,9 @@ export class DockerSocketRunner implements CommandRunner {
       let name: string | undefined;
       let network: string | undefined;
       let workdir: string | undefined;
+      let entrypoint: string[] | undefined;
+      let autoRemove = false;
+      let detach = false;
       const extraHosts: string[] = [];
       const binds: string[] = [];
       const env: string[] = [];
@@ -701,6 +734,16 @@ export class DockerSocketRunner implements CommandRunner {
           continue;
         }
         if (arg === "-d" || arg === "--detach") {
+          detach = true;
+          i++;
+        } else if (arg === "--rm") {
+          autoRemove = true;
+          i++;
+        } else if (arg.startsWith("--entrypoint=")) {
+          entrypoint = [arg.slice("--entrypoint=".length)];
+          i++;
+        } else if (arg === "--entrypoint") {
+          entrypoint = [rest[++i]];
           i++;
         } else if (arg === "--name") {
           name = rest[++i];
@@ -742,6 +785,9 @@ export class DockerSocketRunner implements CommandRunner {
         binds,
         workdir,
         env,
+        entrypoint,
+        autoRemove,
+        detach,
         image,
         cmd,
       });
