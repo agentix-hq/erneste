@@ -1405,12 +1405,20 @@ export default function App() {
         <CommandPalette
           onClose={closeModal}
           onAgent={(id) => {
+            const profile = agents.find((item) => item.id === id);
             setShowAgents(false);
+            setShowScheduledTasks(false);
+            setShowNotifications(false);
+            setActiveBotId('');
             setActiveView('chat');
             selectAgent(id);
+            if (profile) createSession(profile);
           }}
           onSession={(id) => {
             setShowAgents(false);
+            setShowScheduledTasks(false);
+            setShowNotifications(false);
+            setActiveBotId('');
             setActiveView('chat');
             selectSession(id);
           }}
