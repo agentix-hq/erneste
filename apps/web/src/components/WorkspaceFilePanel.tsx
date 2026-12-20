@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { File as PierreFile, PatchDiff } from '@pierre/diffs/react';
 import {
   ChevronDown,
+  Code,
+  Eye,
   FileCode2,
   FileMinus2,
   FilePlus2,
@@ -14,6 +16,7 @@ import {
   type EditedFileSummary,
   type WorkspaceFileHistoryResponse,
 } from '../lib/api';
+import { MarkdownRenderer } from './MarkdownRenderer';
 
 type VersionViewMode = 'current' | 'history' | `v:${number}`;
 
@@ -32,6 +35,10 @@ function opLabel(op: EditedFileSummary['operation'] | undefined) {
 function basename(path: string): string {
   const idx = path.lastIndexOf('/');
   return idx >= 0 ? path.slice(idx + 1) : path;
+}
+
+export function isMarkdownPath(path: string): boolean {
+  return /\.(md|markdown)$/i.test(path);
 }
 
 function resolvePierreThemeType(): 'dark' | 'light' | 'system' {
@@ -65,6 +72,7 @@ export function WorkspaceFilePanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<VersionViewMode>('current');
+  const [markdownPreview, setMarkdownPreview] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [panelWidth, setPanelWidth] = useState<number>(() => {
     try {
@@ -103,6 +111,7 @@ export function WorkspaceFilePanel({
 
   useEffect(() => {
     setViewMode('current');
+    setMarkdownPreview(false);
     setMenuOpen(false);
   }, [activePath]);
 
@@ -129,6 +138,8 @@ export function WorkspaceFilePanel({
   }, [sessionId, activePath, refreshVersion]);
 
   const themeType = useMemo(() => resolvePierreThemeType(), [activePath, viewMode]);
+  const isMarkdown = isMarkdownPath(activePath);
+  const showRenderedMarkdown = isMarkdown && viewMode === 'current' && markdownPreview;
   const versions = history?.versions ?? [];
   const latestVersion = versions[0]?.versionNumber ?? 1;
 
@@ -219,80 +230,112 @@ export function WorkspaceFilePanel({
           {activePath}
         </span>
 
-        <div className="relative shrink-0">
-          <button
-            type="button"
-            onClick={() => setMenuOpen((o) => !o)}
-            aria-haspopup="listbox"
-            aria-expanded={menuOpen}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)] hover:border-[var(--text)]/30"
-          >
-            <History size={12} className="text-[var(--muted)]" />
-            <span>{versionButtonLabel}</span>
-            <ChevronDown size={12} className="text-[var(--muted)]" />
-          </button>
-
-          {menuOpen && (
-            <div
-              role="listbox"
-              className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 shadow-lg"
-            >
-              <button
-                type="button"
-                onClick={() => {
+        <div className="flex shrink-0 items-center gap-1.5">
+          {isMarkdown && (
+            <button
+              type="button"
+              onClick={() => {
+                if (viewMode !== 'current') {
                   setViewMode('current');
+                  setMarkdownPreview(true);
                   setMenuOpen(false);
-                }}
-                className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[11px] ${
-                  viewMode === 'current'
-                    ? 'bg-[var(--side)] font-medium text-[var(--text)]'
-                    : 'text-[var(--muted)] hover:bg-[var(--side)] hover:text-[var(--text)]'
-                }`}
+                } else {
+                  setMarkdownPreview((prev) => !prev);
+                }
+              }}
+              aria-pressed={showRenderedMarkdown}
+              aria-label={showRenderedMarkdown ? 'View raw markdown source' : 'Toggle markdown viewer'}
+              title={showRenderedMarkdown ? 'View raw markdown source' : 'View rendered markdown'}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                showRenderedMarkdown
+                  ? 'border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--accent)] hover:border-[var(--accent)]/70'
+                  : 'border-[var(--border)] bg-[var(--card)] text-[var(--text)] hover:border-[var(--text)]/30'
+              }`}
+            >
+              {showRenderedMarkdown ? (
+                <Code size={12} />
+              ) : (
+                <Eye size={12} className="text-[var(--muted)]" />
+              )}
+              <span>{showRenderedMarkdown ? 'Source' : 'View'}</span>
+            </button>
+          )}
+
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((o) => !o)}
+              aria-haspopup="listbox"
+              aria-expanded={menuOpen}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)] hover:border-[var(--text)]/30"
+            >
+              <History size={12} className="text-[var(--muted)]" />
+              <span>{versionButtonLabel}</span>
+              <ChevronDown size={12} className="text-[var(--muted)]" />
+            </button>
+
+            {menuOpen && (
+              <div
+                role="listbox"
+                className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-[var(--border)] bg-[var(--card)] p-1 shadow-lg"
               >
-                <span>Current file (v{latestVersion})</span>
-                <span className="font-mono text-[10px]">Full</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setViewMode('history');
-                  setMenuOpen(false);
-                }}
-                className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[11px] ${
-                  viewMode === 'history'
-                    ? 'bg-[var(--side)] font-medium text-[var(--text)]'
-                    : 'text-[var(--muted)] hover:bg-[var(--side)] hover:text-[var(--text)]'
-                }`}
-              >
-                <span>Version history (all diffs)</span>
-                <span className="font-mono text-[10px]">{versions.length} updates</span>
-              </button>
-              {versions.length > 0 && <div className="my-1 border-t border-[var(--border)]" />}
-              {versions.map((ver) => (
                 <button
-                  key={ver.id}
                   type="button"
                   onClick={() => {
-                    setViewMode(`v:${ver.versionNumber}`);
+                    setViewMode('current');
                     setMenuOpen(false);
                   }}
                   className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[11px] ${
-                    viewMode === `v:${ver.versionNumber}`
+                    viewMode === 'current'
                       ? 'bg-[var(--side)] font-medium text-[var(--text)]'
                       : 'text-[var(--muted)] hover:bg-[var(--side)] hover:text-[var(--text)]'
                   }`}
                 >
-                  <span>
-                    v{ver.versionNumber} · {opLabel(ver.operation)}
-                  </span>
-                  <span className="font-mono text-[10px]">
-                    <span className="text-emerald-400">+{ver.addedLines}</span>{' '}
-                    <span className="text-rose-400">-{ver.removedLines}</span>
-                  </span>
+                  <span>Current file (v{latestVersion})</span>
+                  <span className="font-mono text-[10px]">Full</span>
                 </button>
-              ))}
-            </div>
-          )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('history');
+                    setMenuOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[11px] ${
+                    viewMode === 'history'
+                      ? 'bg-[var(--side)] font-medium text-[var(--text)]'
+                      : 'text-[var(--muted)] hover:bg-[var(--side)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  <span>Version history (all diffs)</span>
+                  <span className="font-mono text-[10px]">{versions.length} updates</span>
+                </button>
+                {versions.length > 0 && <div className="my-1 border-t border-[var(--border)]" />}
+                {versions.map((ver) => (
+                  <button
+                    key={ver.id}
+                    type="button"
+                    onClick={() => {
+                      setViewMode(`v:${ver.versionNumber}`);
+                      setMenuOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-[11px] ${
+                      viewMode === `v:${ver.versionNumber}`
+                        ? 'bg-[var(--side)] font-medium text-[var(--text)]'
+                        : 'text-[var(--muted)] hover:bg-[var(--side)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    <span>
+                      v{ver.versionNumber} · {opLabel(ver.operation)}
+                    </span>
+                    <span className="font-mono text-[10px]">
+                      <span className="text-emerald-400">+{ver.addedLines}</span>{' '}
+                      <span className="text-rose-400">-{ver.removedLines}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -315,19 +358,25 @@ export function WorkspaceFilePanel({
           </div>
         ) : viewMode === 'current' ? (
           history?.exists && history.currentContent !== null ? (
-            <div className="min-h-full bg-[var(--bg)]">
-              <PierreFile
-                file={{
-                  name: activePath,
-                  contents: history.currentContent,
-                }}
-                options={{
-                  disableFileHeader: true,
-                  themeType,
-                  overflow: 'scroll',
-                }}
-              />
-            </div>
+            showRenderedMarkdown ? (
+              <div className="min-h-full bg-[var(--bg)] p-4 text-sm text-[var(--text)]">
+                <MarkdownRenderer text={history.currentContent} />
+              </div>
+            ) : (
+              <div className="min-h-full bg-[var(--bg)]">
+                <PierreFile
+                  file={{
+                    name: activePath,
+                    contents: history.currentContent,
+                  }}
+                  options={{
+                    disableFileHeader: true,
+                    themeType,
+                    overflow: 'scroll',
+                  }}
+                />
+              </div>
+            )
           ) : (
             <div className="rounded-md border border-rose-500/30 bg-rose-500/5 p-3 text-xs text-rose-300">
               This file was deleted in v{latestVersion}. Open{' '}
