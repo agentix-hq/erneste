@@ -8,6 +8,7 @@ import * as schema from '../src/db/schema';
 import {
   createLlmProxyRoutes,
   generateProxyToken,
+  resolveSandboxProxyAuthDir,
   syncSandboxProxyConfigFiles,
 } from '../src/llm-proxy';
 
@@ -237,5 +238,113 @@ describe('LLM Proxy & Sandbox Provider Proxy Profiles', () => {
       token: null,
     });
     expect(existsSync(path.join(authRootDir, 'pi', '.pi', 'erneste-proxy.json'))).toBe(false);
+  });
+
+  test('syncSandboxProxyConfigFiles preserves existing token when updating models without a new token', () => {
+    const authRootDir = makeTmpDir();
+    const scopedToken = 'ern_llm_existing_token';
+
+    syncSandboxProxyConfigFiles({
+      authRootDir,
+      proxyBaseUrl: 'http://erneste:3001/api/llm-proxy/v1',
+      connectionId: 'pi',
+      kind: 'pi',
+      enabled: true,
+      token: scopedToken,
+      models: ['air/model-a'],
+    });
+    syncSandboxProxyConfigFiles({
+      authRootDir,
+      proxyBaseUrl: 'http://erneste:3001/api/llm-proxy/v1',
+      connectionId: 'pi',
+      kind: 'pi',
+      enabled: true,
+      models: ['air/model-a', 'air/model-b'],
+    });
+    const piCfg = JSON.parse(readFileSync(path.join(authRootDir, 'pi', '.pi', 'erneste-proxy.json'), 'utf8'));
+    expect(piCfg).toEqual({
+      enabled: true,
+      baseUrl: 'http://erneste:3001/api/llm-proxy/v1',
+      token: scopedToken,
+      models: ['air/model-a', 'air/model-b'],
+    });
+
+    syncSandboxProxyConfigFiles({
+      authRootDir,
+      proxyBaseUrl: 'http://erneste:3001/api/llm-proxy/v1',
+      connectionId: 'opencode',
+      kind: 'opencode',
+      enabled: true,
+      token: scopedToken,
+      models: ['air/model-a'],
+    });
+    syncSandboxProxyConfigFiles({
+      authRootDir,
+      proxyBaseUrl: 'http://erneste:3001/api/llm-proxy/v1',
+      connectionId: 'opencode',
+      kind: 'opencode',
+      enabled: true,
+      models: ['air/model-a', 'air/model-b'],
+    });
+    const ocCfg = JSON.parse(
+      readFileSync(path.join(authRootDir, 'opencode', '.config', 'opencode', 'opencode.json'), 'utf8'),
+    );
+    expect(ocCfg.provider['erneste-proxy'].options.apiKey).toBe(scopedToken);
+    expect(Object.keys(ocCfg.provider['erneste-proxy'].models)).toEqual(['air/model-a', 'air/model-b']);
+
+    syncSandboxProxyConfigFiles({
+      authRootDir,
+      proxyBaseUrl: 'http://erneste:3001/api/llm-proxy/v1',
+      connectionId: 'fx',
+      kind: 'fx',
+      enabled: true,
+      token: scopedToken,
+      models: ['air/model-a'],
+    });
+    syncSandboxProxyConfigFiles({
+      authRootDir,
+      proxyBaseUrl: 'http://erneste:3001/api/llm-proxy/v1',
+      connectionId: 'fx',
+      kind: 'fx',
+      enabled: true,
+      models: ['air/model-a', 'air/model-b'],
+    });
+    const fxCfg = JSON.parse(readFileSync(path.join(authRootDir, 'fx', '.config', 'fx', 'erneste-proxy.json'), 'utf8'));
+    expect(fxCfg.token).toBe(scopedToken);
+    expect(fxCfg.models).toEqual(['air/model-a', 'air/model-b']);
+  });
+
+  test('resolveSandboxProxyAuthDir maps host path to container mount root when in Docker', () => {
+    const dataRoot = makeTmpDir();
+    const localSandboxAuth = path.join(dataRoot, 'sandbox-auth');
+    mkdirSync(localSandboxAuth, { recursive: true });
+
+    // Explicit localAuthDir wins
+    expect(
+      resolveSandboxProxyAuthDir({
+        configuredAuthDir: '/host/path/sandbox-auth',
+        localAuthDir: '/override/sandbox-auth',
+        dbPath: path.join(dataRoot, 'erneste.sqlite'),
+        inContainer: true,
+      }),
+    ).toBe('/override/sandbox-auth');
+
+    // Container mode resolves <dirname(dbPath)>/<basename(configuredAuthDir)>
+    expect(
+      resolveSandboxProxyAuthDir({
+        configuredAuthDir: '/media/host/erneste/sandbox-auth',
+        dbPath: path.join(dataRoot, 'erneste.sqlite'),
+        inContainer: true,
+      }),
+    ).toBe(localSandboxAuth);
+
+    // Non-container mode uses configuredAuthDir directly
+    expect(
+      resolveSandboxProxyAuthDir({
+        configuredAuthDir: '/media/host/erneste/sandbox-auth',
+        dbPath: path.join(dataRoot, 'erneste.sqlite'),
+        inContainer: false,
+      }),
+    ).toBe('/media/host/erneste/sandbox-auth');
   });
 });
