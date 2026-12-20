@@ -22,6 +22,7 @@ Canonical domain terminology for **Erneste**. Use these terms consistently acros
 - **Harness**: An external or embedded AI agent runtime (e.g., OpenCode, Antigravity, Codex, `fx`) that runs the model loop. Treated as a zero-trust black box.
 - **Harness Adapter**: A pluggable driver that connects Erneste to a specific **Harness**. Uses the **ACP Bridge** by default, or an embedded/direct transport where appropriate (e.g., `fx`).
 - **Harness Instance (Sandbox)**: An on-demand, egress-restricted Docker container (attached to a `docker network --internal` + Erneste allowlist proxy) dedicated to a specific **Harness** / upstream provider, backed by a persistent per-harness auth volume (populated via native in-container login — never host token injection). Started on demand and stopped when idle.
+- **Provider Proxy Profile**: A per-**Harness Instance (Sandbox)** allowlist and revocable scoped credential that exposes selected **Direct API** providers (and optional model subsets) through Erneste's internal model proxy so the sandbox never sees raw upstream provider API keys.
 - **Agent Workspace**: The isolated folder (`/agents/<agent-id>/`) mounted into a **Harness Instance** for an **Agent Profile**, containing its generated `AGENTS.md` and `.skills/` filtered by **Context Tier**.
 
 ## Context & Identity

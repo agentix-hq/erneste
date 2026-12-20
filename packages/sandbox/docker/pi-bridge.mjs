@@ -270,6 +270,31 @@ export function loadPiAuthConfig(authPath = DEFAULT_AUTH_PATH, env = process.env
     }
   }
 
+  // Credential-less Erneste LLM Proxy profile (scoped revocable token only)
+  const proxyConfigPath = path.join(path.dirname(authPath || DEFAULT_AUTH_PATH), "erneste-proxy.json");
+  if (proxyConfigPath && existsSync(proxyConfigPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(proxyConfigPath, "utf8"));
+      if (parsed && typeof parsed === "object" && parsed.enabled !== false && parsed.baseUrl && parsed.token) {
+        upsert("erneste-proxy", {
+          name: "Erneste Proxy",
+          baseUrl: String(parsed.baseUrl).trim(),
+          apiKey: String(parsed.token).trim(),
+          models: Array.isArray(parsed.models) ? parsed.models : undefined,
+        });
+      }
+    } catch {
+      // ignore malformed erneste-proxy.json
+    }
+  }
+  if (env.ERNESTE_LLM_PROXY_URL?.trim() && env.ERNESTE_LLM_PROXY_TOKEN?.trim()) {
+    upsert("erneste-proxy", {
+      name: "Erneste Proxy",
+      baseUrl: env.ERNESTE_LLM_PROXY_URL.trim(),
+      apiKey: env.ERNESTE_LLM_PROXY_TOKEN.trim(),
+    });
+  }
+
   return [...providers.values()];
 }
 
@@ -377,7 +402,7 @@ async function defaultOpenDurableRuntime({ dbPath, authPath, env, fetchImpl }) {
   const [
     { BACKGROUND_CONTEXT },
     { createModels, createProvider },
-    { openAICompletionsApi },
+    openAICompletionsApi,
     { openaiProvider },
     { anthropicProvider },
     { AssistantEntry, Harness, createRegistry, defineExtension, defineTool },
@@ -480,7 +505,7 @@ async function defaultOpenDurableRuntime({ dbPath, authPath, env, fetchImpl }) {
             apiKey: envApiKeyAuth(`${cfg.name || cfg.id} API key`, [envVar]),
           },
           models: modelDefs,
-          api: openAICompletionsApi(),
+          api: openAICompletionsApi,
         });
         nextProviders.push(provider);
         for (const m of modelDefs) {

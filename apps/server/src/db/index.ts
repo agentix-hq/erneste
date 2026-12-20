@@ -740,6 +740,19 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
     sqlite.exec('ALTER TABLE tool_policies ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0');
   }
 
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS sandbox_proxy_profiles (
+      connection_id TEXT PRIMARY KEY,
+      enabled INTEGER NOT NULL DEFAULT 0,
+      token_hash TEXT,
+      token_prefix TEXT,
+      allowed_providers_json TEXT NOT NULL DEFAULT '{}',
+      revoked_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+
   const db = drizzle(sqlite, { schema });
   seedDefaults(db);
   migrateLegacyPermissionsToDefaultPolicy(sqlite);
