@@ -90,6 +90,118 @@ export type VoiceAuthenticateFn = (c: {
 const MAX_ONNX_BYTES = 32 * 1024 * 1024; // 32 MiB
 const PAIRING_TTL_MS = 10 * 60 * 1000; // 10 min
 
+export const DEFAULT_BASE_MODELS = {
+  melspectrogram: {
+    file: 'melspectrogram.onnx',
+    sizeBytes: 1_087_958,
+    url: 'https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/melspectrogram.onnx',
+  },
+  embedding_model: {
+    file: 'embedding_model.onnx',
+    sizeBytes: 1_326_578,
+    url: 'https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/embedding_model.onnx',
+  },
+} as const;
+
+export const DEFAULT_WAKE_WORD_CATALOG = [
+  {
+    id: 'ww-default-ok-nabu',
+    name: 'Okay Nabu',
+    slug: 'ok_nabu',
+    sizeBytes: 205_647,
+    defaultThreshold: '0.50',
+    url: 'https://raw.githubusercontent.com/fwartner/home-assistant-wakewords-collection/main/en/ok_nabu/ok_nabu.onnx',
+  },
+  {
+    id: 'ww-default-alexa',
+    name: 'Alexa',
+    slug: 'alexa',
+    sizeBytes: 854_246,
+    defaultThreshold: '0.50',
+    url: 'https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/alexa_v0.1.onnx',
+  },
+  {
+    id: 'ww-default-hey-jarvis',
+    name: 'Hey Jarvis',
+    slug: 'hey_jarvis',
+    sizeBytes: 1_271_370,
+    defaultThreshold: '0.50',
+    url: 'https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/hey_jarvis_v0.1.onnx',
+  },
+  {
+    id: 'ww-default-hey-mycroft',
+    name: 'Hey Mycroft',
+    slug: 'hey_mycroft',
+    sizeBytes: 857_691,
+    defaultThreshold: '0.50',
+    url: 'https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/hey_mycroft_v0.1.onnx',
+  },
+  {
+    id: 'ww-default-hey-rhasspy',
+    name: 'Hey Rhasspy',
+    slug: 'hey_rhasspy',
+    sizeBytes: 204_081,
+    defaultThreshold: '0.50',
+    url: 'https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/hey_rhasspy_v0.1.onnx',
+  },
+  {
+    id: 'ww-default-timer',
+    name: 'Timer',
+    slug: 'timer',
+    sizeBytes: 1_742_475,
+    defaultThreshold: '0.50',
+    url: 'https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/timer_v0.1.onnx',
+  },
+  {
+    id: 'ww-default-weather',
+    name: 'Weather',
+    slug: 'weather',
+    sizeBytes: 1_149_158,
+    defaultThreshold: '0.50',
+    url: 'https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/weather_v0.1.onnx',
+  },
+] as const;
+
+const DEFAULT_WAKE_WORD_BY_SLUG = new Map<string, (typeof DEFAULT_WAKE_WORD_CATALOG)[number]>(
+  DEFAULT_WAKE_WORD_CATALOG.map((entry) => [entry.slug, entry]),
+);
+
+function seedDefaultWakeWords(db: ErnesteDb) {
+  const dir = getWakeWordDir();
+  const now = new Date().toISOString();
+  for (const entry of DEFAULT_WAKE_WORD_CATALOG) {
+    db.insert(wakeWordModels)
+      .values({
+        id: entry.id,
+        name: entry.name,
+        slug: entry.slug,
+        filePath: join(dir, `${entry.slug}.onnx`),
+        sha256: '',
+        sizeBytes: entry.sizeBytes,
+        defaultThreshold: entry.defaultThreshold,
+        engine: 'openwakeword_onnx',
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoNothing()
+      .run();
+  }
+}
+
+async function fetchCatalogOnnx(url: string, destPath: string): Promise<{ bytes: Uint8Array; sha256: string }> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch default model (${res.status} ${res.statusText})`);
+  }
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_ONNX_BYTES) {
+    throw new Error(`Downloaded model size out of bounds: ${bytes.byteLength} bytes`);
+  }
+  mkdirSync(getWakeWordDir(), { recursive: true });
+  writeFileSync(destPath, bytes);
+  return { bytes, sha256: sha256Hex(bytes) };
+}
+
 const voicePermissionScopeSchema = z.enum(['read_only_ask', 'read_only_deny', 'inherit']);
 const contextTierSchema = z.enum(['compact', 'standard', 'full']);
 
@@ -485,6 +597,7 @@ function serializePipeline(row: typeof voicePipelines.$inferSelect) {
 }
 
 function serializeWakeWord(row: typeof wakeWordModels.$inferSelect) {
+  const downloaded = existsSync(row.filePath);
   return {
     id: row.id,
     name: row.name,
@@ -493,6 +606,8 @@ function serializeWakeWord(row: typeof wakeWordModels.$inferSelect) {
     sizeBytes: row.sizeBytes,
     defaultThreshold: Number(row.defaultThreshold || '0.5'),
     engine: row.engine,
+    isDefault: DEFAULT_WAKE_WORD_BY_SLUG.has(row.slug),
+    downloaded,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -715,6 +830,7 @@ function authenticateSatelliteBearer(db: ErnesteDb, req: Request) {
 }
 
 export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthenticateFn) {
+  seedDefaultWakeWords(db);
   let commandCache = loadStaticCommandSets();
 
   const app = new Hono();
@@ -916,6 +1032,54 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
     });
   });
 
+  app.post('/api/voice/wake-words/defaults/download', async (c) => {
+    const authResult = await authenticate(c);
+    if ('error' in authResult) return authResult.error;
+    if (!authResult.canConfigure) return c.json({ error: 'Forbidden' }, 403);
+
+    const dir = getWakeWordDir();
+    mkdirSync(dir, { recursive: true });
+    let downloadedCount = 0;
+    const errors: Array<{ id: string; error: string }> = [];
+
+    for (const [kind, spec] of Object.entries(DEFAULT_BASE_MODELS) as Array<
+      ['melspectrogram' | 'embedding_model', (typeof DEFAULT_BASE_MODELS)['melspectrogram' | 'embedding_model']]
+    >) {
+      const dest = join(dir, spec.file);
+      if (existsSync(dest)) continue;
+      try {
+        await fetchCatalogOnnx(spec.url, dest);
+        downloadedCount += 1;
+      } catch (err) {
+        errors.push({ id: kind, error: err instanceof Error ? err.message : 'Download failed' });
+      }
+    }
+
+    const now = new Date().toISOString();
+    for (const entry of DEFAULT_WAKE_WORD_CATALOG) {
+      const dest = join(dir, `${entry.slug}.onnx`);
+      if (existsSync(dest)) continue;
+      try {
+        const { bytes, sha256 } = await fetchCatalogOnnx(entry.url, dest);
+        db.update(wakeWordModels)
+          .set({ filePath: dest, sha256, sizeBytes: bytes.byteLength, updatedAt: now })
+          .where(eq(wakeWordModels.slug, entry.slug))
+          .run();
+        downloadedCount += 1;
+      } catch (err) {
+        errors.push({ id: entry.slug, error: err instanceof Error ? err.message : 'Download failed' });
+      }
+    }
+
+    const rows = db.select().from(wakeWordModels).all();
+    return c.json({
+      models: rows.map(serializeWakeWord),
+      baseModels: getBaseModelsStatus(),
+      downloadedCount,
+      errors,
+    });
+  });
+
   app.post('/api/voice/wake-words', async (c) => {
     const authResult = await authenticate(c);
     if ('error' in authResult) return authResult.error;
@@ -1070,16 +1234,44 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
     }
     const id = c.req.param('id');
     const existing = db.select().from(wakeWordModels).where(eq(wakeWordModels.id, id)).get();
-    if (!existing || !existsSync(existing.filePath)) {
+    if (!existing) {
       return c.json({ error: 'Wake word model not found' }, 404);
     }
-    const bytes = readFileSync(existing.filePath);
-    return new Response(bytes, {
+    let bytes: Uint8Array;
+    let sha = existing.sha256;
+    if (existsSync(existing.filePath)) {
+      bytes = readFileSync(existing.filePath);
+      if (!sha) {
+        sha = sha256Hex(bytes);
+        db.update(wakeWordModels)
+          .set({ sha256: sha, sizeBytes: bytes.byteLength, updatedAt: new Date().toISOString() })
+          .where(eq(wakeWordModels.id, id))
+          .run();
+      }
+    } else {
+      const catalog = DEFAULT_WAKE_WORD_BY_SLUG.get(existing.slug);
+      if (!catalog) {
+        return c.json({ error: 'Wake word model file not found' }, 404);
+      }
+      try {
+        const dest = join(getWakeWordDir(), `${catalog.slug}.onnx`);
+        const fetched = await fetchCatalogOnnx(catalog.url, dest);
+        bytes = fetched.bytes;
+        sha = fetched.sha256;
+        db.update(wakeWordModels)
+          .set({ filePath: dest, sha256: sha, sizeBytes: bytes.byteLength, updatedAt: new Date().toISOString() })
+          .where(eq(wakeWordModels.id, id))
+          .run();
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : 'Failed to fetch default wake word model' }, 502);
+      }
+    }
+    return new Response(new Uint8Array(bytes), {
       status: 200,
       headers: {
         'Content-Type': 'application/octet-stream',
         'Content-Disposition': `attachment; filename="${existing.slug}.onnx"`,
-        'X-Sha256': existing.sha256,
+        'X-Sha256': sha,
         'Cache-Control': 'no-store',
       },
     });
@@ -1096,9 +1288,18 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
       return c.json({ error: 'Invalid base model kind' }, 400);
     }
     const filePath = join(getWakeWordDir(), `${kind}.onnx`);
-    if (!existsSync(filePath)) return c.json({ error: 'Base model not uploaded' }, 404);
-    const bytes = readFileSync(filePath);
-    return new Response(bytes, {
+    let bytes: Uint8Array;
+    if (existsSync(filePath)) {
+      bytes = readFileSync(filePath);
+    } else {
+      try {
+        const fetched = await fetchCatalogOnnx(DEFAULT_BASE_MODELS[kind].url, filePath);
+        bytes = fetched.bytes;
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : 'Failed to fetch default base model' }, 502);
+      }
+    }
+    return new Response(new Uint8Array(bytes), {
       status: 200,
       headers: {
         'Content-Type': 'application/octet-stream',

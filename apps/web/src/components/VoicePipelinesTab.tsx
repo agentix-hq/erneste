@@ -36,6 +36,7 @@ import {
   deletePipelineApi,
   deleteSatelliteApi,
   deleteWakeWordApi,
+  downloadDefaultWakeWords,
   fetchAgents,
   fetchAgentToolPolicies,
   fetchRouterPresets,
@@ -575,6 +576,7 @@ export function VoicePipelinesTab({
   const [zoom, setZoom] = useState(1);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [downloadingDefaults, setDownloadingDefaults] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [notice, setNotice] = useState('');
 
@@ -801,6 +803,30 @@ export function VoicePipelinesTab({
       setNotice(`Updated base model ${kind}.onnx.`);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Base model upload failed.');
+    }
+  }
+
+  async function handleDownloadDefaults() {
+    if (!canConfigure) return;
+    setDownloadingDefaults(true);
+    setNotice('');
+    try {
+      const res = await downloadDefaultWakeWords();
+      setWakeWords(res.models);
+      setBaseModels(res.baseModels);
+      if (res.errors.length > 0) {
+        setNotice(`Downloaded ${res.downloadedCount} model(s) (${res.errors.length} failed: ${res.errors[0].id}).`);
+      } else {
+        setNotice(
+          res.downloadedCount > 0
+            ? `Downloaded ${res.downloadedCount} default wake word model(s).`
+            : 'All default wake word and base models are already cached.',
+        );
+      }
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Failed to download default wake words.');
+    } finally {
+      setDownloadingDefaults(false);
     }
   }
 
@@ -1978,14 +2004,29 @@ export function VoicePipelinesTab({
                     </p>
                   </div>
                   {canConfigure && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      className="vp-btn vp-btn-primary h-7 gap-1.5 text-[11px]"
-                      onClick={() => wakeUploadRef.current?.click()}
-                    >
-                      <Upload size={12} /> Upload .onnx
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      {(wakeWords.some((w) => w.isDefault && !w.downloaded) ||
+                        baseModels.some((b) => b.status === 'missing')) && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={downloadingDefaults}
+                          className="vp-btn h-7 gap-1.5 text-[11px]"
+                          onClick={() => void handleDownloadDefaults()}
+                        >
+                          <RefreshCw size={12} className={downloadingDefaults ? 'animate-spin' : ''} />
+                          {downloadingDefaults ? 'Downloading…' : 'Download defaults'}
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="vp-btn vp-btn-primary h-7 gap-1.5 text-[11px]"
+                        onClick={() => wakeUploadRef.current?.click()}
+                      >
+                        <Upload size={12} /> Upload .onnx
+                      </Button>
+                    </div>
                   )}
                 </div>
                 <div className="divide-y divide-[var(--border)]">
@@ -1995,9 +2036,26 @@ export function VoicePipelinesTab({
                     wakeWords.map((ww) => (
                       <div key={ww.id} className="flex items-center justify-between py-2.5 text-xs">
                         <div>
-                          <div className="font-medium text-[var(--text)]">{ww.name}</div>
+                          <div className="flex items-center gap-1.5 font-medium text-[var(--text)]">
+                            <span>{ww.name}</span>
+                            {ww.isDefault && (
+                              <Badge className="px-1.5 py-0 text-[9px]">Default</Badge>
+                            )}
+                            {ww.isDefault && (
+                              <Badge
+                                className={`px-1.5 py-0 text-[9px] ${
+                                  ww.downloaded
+                                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                                    : 'text-[var(--muted)]'
+                                }`}
+                              >
+                                {ww.downloaded ? 'Cached' : 'Auto-fetch'}
+                              </Badge>
+                            )}
+                          </div>
                           <div className="font-mono text-[10px] text-[var(--muted)]">
-                            {ww.slug}.onnx · {formatBytes(ww.sizeBytes)} · sha256 {shortSha(ww.sha256)}
+                            {ww.slug}.onnx · {formatBytes(ww.sizeBytes)}
+                            {ww.sha256 ? ` · sha256 ${shortSha(ww.sha256)}` : ''}
                           </div>
                         </div>
                         <div className="flex items-center gap-3">

@@ -213,3 +213,20 @@ test('wake word upload + satellite pairing token download auth and revocation', 
   });
   expect(dlRevoked.status).toBe(401);
 });
+
+test('default openWakeWord models and Okay Nabu are seeded automatically', async () => {
+  const { req } = await setup();
+  const res = await req('wake-words');
+  expect(res.status).toBe(200);
+  const { models, baseModels } = await res.json();
+  const slugs = models.map((m: { slug: string }) => m.slug);
+  expect(slugs).toContain('ok_nabu');
+  expect(slugs).toContain('alexa');
+  expect(slugs).toContain('hey_jarvis');
+  expect(slugs).toContain('hey_mycroft');
+  expect(slugs).toContain('hey_rhasspy');
+  expect(slugs).toContain('timer');
+  expect(slugs).toContain('weather');
+  expect(models.every((m: { isDefault: boolean }) => m.isDefault === true)).toBe(true);
+  expect(baseModels.map((b: { kind: string }) => b.kind)).toEqual(['melspectrogram', 'embedding_model']);
+});

@@ -58,6 +58,8 @@ export interface WakeWordModel {
   sizeBytes: number;
   defaultThreshold: number;
   engine: string;
+  isDefault?: boolean;
+  downloaded?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -221,6 +223,17 @@ export async function uploadBaseModel(kind: 'melspectrogram' | 'embedding_model'
 export function deleteWakeWordApi(id: string) {
   return voiceRequest<{ deleted: boolean }>(`wake-words/${encodeURIComponent(id)}`, {
     method: 'DELETE',
+  });
+}
+
+export function downloadDefaultWakeWords() {
+  return voiceRequest<{
+    models: WakeWordModel[];
+    baseModels: BaseModelStatus[];
+    downloadedCount: number;
+    errors: Array<{ id: string; error: string }>;
+  }>('wake-words/defaults/download', {
+    method: 'POST',
   });
 }
 
