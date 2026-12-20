@@ -16,6 +16,7 @@ import {
 } from '../lib/api';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
+import { AllowInsecureCertsCheckbox } from './ui/allow-insecure-certs-checkbox';
 import {
   Dialog,
   DialogContent,
@@ -52,6 +53,7 @@ export function SkillsSettings({
   const [gitRepoUrl, setGitRepoUrl] = useState('');
   const [gitBranch, setGitBranch] = useState('');
   const [gitToken, setGitToken] = useState('');
+  const [gitAllowInsecureCerts, setGitAllowInsecureCerts] = useState(false);
 
   // Update review dialog
   const [checkingSourceId, setCheckingSourceId] = useState<string | null>(null);
@@ -120,12 +122,14 @@ export function SkillsSettings({
         repoUrl: gitRepoUrl.trim(),
         ...(gitBranch.trim() ? { branch: gitBranch.trim() } : {}),
         ...(gitToken.trim() ? { token: gitToken.trim() } : {}),
+        ...(gitAllowInsecureCerts ? { allowInsecureCerts: true } : {}),
       });
       setGitOpen(false);
       setGitName('');
       setGitRepoUrl('');
       setGitBranch('');
       setGitToken('');
+      setGitAllowInsecureCerts(false);
       setNotice(
         `Imported Git source "${result.source.name}" (${result.skills.length} skill${result.skills.length === 1 ? '' : 's'}).`,
       );
@@ -500,6 +504,10 @@ export function SkillsSettings({
                 onChange={(e) => setGitRepoUrl(e.target.value)}
               />
             </label>
+            <AllowInsecureCertsCheckbox
+              checked={gitAllowInsecureCerts}
+              onChange={setGitAllowInsecureCerts}
+            />
             <label className="block space-y-1 text-xs">
               <span>Branch (optional)</span>
               <Input

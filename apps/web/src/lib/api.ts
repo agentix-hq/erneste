@@ -1038,7 +1038,7 @@ export const ernesteApi = {
   },
   pluginRegistries: {
     list: () => fetchJson<{ registries: PluginRegistryItem[] }>('/api/plugin-registries'),
-    create: (json: { name: string; source: string }) =>
+    create: (json: { name: string; source: string; allowInsecureCerts?: boolean }) =>
       fetchJson<{ registry: PluginRegistryItem }>('/api/plugin-registries', {
         method: 'POST',
         body: JSON.stringify(json),
@@ -1102,8 +1102,8 @@ export const ernesteApi = {
   },
   webSearch: {
     list: () => readSuccess(rpc.api.tools['web-search'].$get()),
-    create: (json: { name: string; kind: string; endpoint?: string; token?: string; proxyRef?: string | null }) => readSuccess(rpc.api.tools['web-search'].$post({ json })),
-    update: (id: string, json: Partial<Pick<WebSearchProvider, 'active' | 'endpoint' | 'proxyRef'>> & { token?: string | null }) =>
+    create: (json: { name: string; kind: string; endpoint?: string; token?: string; proxyRef?: string | null; allowInsecureCerts?: boolean }) => readSuccess(rpc.api.tools['web-search'].$post({ json })),
+    update: (id: string, json: Partial<Pick<WebSearchProvider, 'active' | 'endpoint' | 'proxyRef' | 'allowInsecureCerts'>> & { token?: string | null }) =>
       readSuccess(rpc.api.tools['web-search'][':id'].$patch({ param: idParam(id), json })),
   },
   auditLogs: () => readSuccess(rpc.api['audit-logs'].$get()),
@@ -1523,7 +1523,7 @@ export const ernesteApi = {
   events: subscribeToEvents,
   skillSources: {
     list: () => fetchJson<SkillSource[]>('/api/skill-sources'),
-    createGit: (input: { name: string; repoUrl: string; branch?: string; token?: string }) =>
+    createGit: (input: { name: string; repoUrl: string; branch?: string; token?: string; allowInsecureCerts?: boolean }) =>
       fetchJson<{ source: SkillSource; skills: Skill[] }>('/api/skill-sources', {
         method: 'POST',
         body: JSON.stringify(input),

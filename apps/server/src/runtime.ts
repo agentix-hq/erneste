@@ -382,8 +382,11 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
       .loadRegistryForId('builtin', 'Built-in Starter', starterCatalogUrl)
       .catch(() => []);
     for (const reg of registries) {
+      const regFetcher = reg.allowInsecureCerts
+        ? getProxiedFetch(null, { allowInsecureCerts: true })
+        : fetch;
       await pluginHost
-        .loadRegistryForId(reg.id, reg.name, reg.source)
+        .loadRegistryForId(reg.id, reg.name, reg.source, regFetcher)
         .catch(() => []);
     }
 
@@ -481,7 +484,9 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     const activeProviders: WebSearchProvider[] = [];
     for (const provider of providers) {
       const headers: Record<string, string> = provider.tokenEnc ? { authorization: `Bearer ${decryptSecret(provider.tokenEnc, getOAuthSecretKey())}` } : {};
-      const fetcher = getProxiedFetch(provider.proxyRef);
+      const fetcher = getProxiedFetch(provider.proxyRef, {
+        allowInsecureCerts: Boolean(provider.allowInsecureCerts),
+      });
       switch (provider.kind) {
         case 'searxng':
           activeProviders.push(new SearxngProvider(provider.endpoint, fetcher));

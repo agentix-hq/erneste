@@ -194,6 +194,7 @@ CREATE TABLE IF NOT EXISTS plugin_registries (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   source TEXT NOT NULL,
+  allow_insecure_certs INTEGER NOT NULL DEFAULT 0,
   last_synced_at TEXT,
   plugin_count INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
@@ -206,6 +207,7 @@ CREATE TABLE IF NOT EXISTS web_search_providers (
   token_enc TEXT,
   active INTEGER NOT NULL DEFAULT 0,
   proxy_ref TEXT,
+  allow_insecure_certs INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS tool_proxies (
@@ -406,6 +408,7 @@ CREATE TABLE IF NOT EXISTS skill_sources (
   kind TEXT NOT NULL,
   repo_url TEXT,
   branch TEXT,
+  allow_insecure_certs INTEGER NOT NULL DEFAULT 0,
   encrypted_token TEXT,
   pinned_commit TEXT,
   latest_commit TEXT,
@@ -581,6 +584,11 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   const pluginCols = sqlite.query('PRAGMA table_info(plugins)').all() as Array<{ name: string }>;
   if (!searchCols.some((c) => c.name === 'token_enc')) sqlite.exec('ALTER TABLE web_search_providers ADD COLUMN token_enc TEXT');
   if (!searchCols.some((c) => c.name === 'proxy_ref')) sqlite.exec('ALTER TABLE web_search_providers ADD COLUMN proxy_ref TEXT');
+  if (!searchCols.some((c) => c.name === 'allow_insecure_certs')) sqlite.exec('ALTER TABLE web_search_providers ADD COLUMN allow_insecure_certs INTEGER NOT NULL DEFAULT 0');
+  const registryCols = sqlite.query('PRAGMA table_info(plugin_registries)').all() as Array<{ name: string }>;
+  if (!registryCols.some((c) => c.name === 'allow_insecure_certs')) sqlite.exec('ALTER TABLE plugin_registries ADD COLUMN allow_insecure_certs INTEGER NOT NULL DEFAULT 0');
+  const skillSourceCols = sqlite.query('PRAGMA table_info(skill_sources)').all() as Array<{ name: string }>;
+  if (skillSourceCols.length > 0 && !skillSourceCols.some((c) => c.name === 'allow_insecure_certs')) sqlite.exec('ALTER TABLE skill_sources ADD COLUMN allow_insecure_certs INTEGER NOT NULL DEFAULT 0');
   if (!mcpCols.some((c) => c.name === 'auth_mode')) {
     sqlite.exec("ALTER TABLE remote_mcps ADD COLUMN auth_mode TEXT NOT NULL DEFAULT 'none'");
   }

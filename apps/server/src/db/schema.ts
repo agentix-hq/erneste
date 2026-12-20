@@ -246,6 +246,7 @@ export const pluginRegistries = sqliteTable('plugin_registries', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   source: text('source').notNull(),
+  allowInsecureCerts: integer('allow_insecure_certs', { mode: 'boolean' }).notNull().default(false),
   lastSyncedAt: text('last_synced_at'),
   pluginCount: integer('plugin_count').notNull().default(0),
   createdAt: text('created_at').notNull(),
@@ -259,6 +260,7 @@ export const webSearchProviders = sqliteTable('web_search_providers', {
   tokenEnc: text('token_enc'),
   active: integer('active', { mode: 'boolean' }).notNull().default(false),
   proxyRef: text('proxy_ref'),
+  allowInsecureCerts: integer('allow_insecure_certs', { mode: 'boolean' }).notNull().default(false),
   createdAt: text('created_at').notNull(),
 });
 
@@ -465,6 +467,7 @@ export const skillSources = sqliteTable('skill_sources', {
   kind: text('kind').notNull(),
   repoUrl: text('repo_url'),
   branch: text('branch'),
+  allowInsecureCerts: integer('allow_insecure_certs', { mode: 'boolean' }).notNull().default(false),
   encryptedToken: text('encrypted_token'),
   pinnedCommit: text('pinned_commit'),
   latestCommit: text('latest_commit'),

@@ -300,6 +300,7 @@ export const SkillSourceSchema = z.object({
   kind: SkillSourceKindSchema,
   repoUrl: z.string().nullable(),
   branch: z.string().nullable(),
+  allowInsecureCerts: z.boolean().optional(),
   hasToken: z.boolean(),
   pinnedCommit: z.string().nullable(),
   latestCommit: z.string().nullable(),

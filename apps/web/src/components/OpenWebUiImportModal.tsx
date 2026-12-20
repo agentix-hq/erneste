@@ -8,8 +8,8 @@ import {
   DialogClose,
 } from './ui/dialog';
 import { Button } from './ui/button';
+import { AllowInsecureCertsCheckbox } from './ui/allow-insecure-certs-checkbox';
 import { Input } from './ui/input';
-import { Switch } from './ui/switch';
 
 interface DiscoveredAgent {
   id: string;
@@ -198,14 +198,11 @@ export function OpenWebUiImportModal({
                   onChange={(e) => setApiKey(e.target.value)}
                 />
               </div>
-              <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--card)] px-3 py-2">
-                <label htmlFor="owui-insecure-tls" className="m-0! cursor-pointer text-xs text-[var(--text)]">
-                  Skip SSL/TLS verification (allow self-signed certificates)
-                </label>
-                <Switch
+              <div className="rounded-md border border-[var(--border)] bg-[var(--card)] px-3 py-2">
+                <AllowInsecureCertsCheckbox
                   id="owui-insecure-tls"
                   checked={allowInsecureTls}
-                  onCheckedChange={setAllowInsecureTls}
+                  onChange={setAllowInsecureTls}
                 />
               </div>
               {error && <p className="text-xs text-red-400">{error}</p>}
