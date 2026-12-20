@@ -331,7 +331,7 @@ All existing `/api/voice/*` routes remain unchanged. New routes (operator-gated 
 
 ## Progress
 
-- [ ] Slice 1: Voice Settings Tabs (`Pipelines` | `Providers`), Schema & CRUD APIs
-- [ ] Slice 2: Policy Overlay & Override Resolution
+- [x] Slice 1: Voice Settings Tabs (`Pipelines` | `Providers`), Schema & CRUD APIs
+- [x] Slice 2: Policy Overlay & Override Resolution (`applyVoicePermissionScope`, `resolveVoicePipelineExecution`)
 - [ ] Slice 3: Streaming Turn Runner & Satellite WS Hub
-- [ ] Slice 4: Declarative YAML Static Commands
+- [~] Slice 4: Declarative YAML Static Commands (YAML loader, `$CITY`/`{slot}` compiler, `/api/voice/commands*` & inline match tester implemented; MCP Gateway live execution deferred to Slice 3 runtime wiring)

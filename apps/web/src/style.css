@@ -744,6 +744,85 @@ footer span {
   height: min(760px,85vh);
   max-height: 90vh;
   padding: 0;
+  transition: width 180ms ease;
+}
+
+.settingsmodal:has(.voice-pipelines-root) {
+  width: min(1160px, 94vw);
+  height: min(820px, 90vh);
+}
+
+.voice-pipelines-root button,
+.voice-settings-tabs button {
+  margin-right: 0;
+  padding: 0;
+  border: 0;
+}
+
+.voice-pipelines-root button[role="switch"],
+.voice-settings-tabs button[role="switch"] {
+  padding: 0;
+  border: 0;
+  margin-right: 0;
+}
+
+.voice-pipelines-root button.vp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.voice-pipelines-root button.vp-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.voice-pipelines-root button.vp-node-btn {
+  padding: 0 10px;
+}
+
+.voice-pipelines-root button.vp-list-item {
+  padding: 10px;
+}
+
+.voice-pipelines-root button.vp-res-item {
+  padding: 8px 10px;
+}
+
+.voice-pipelines-root button.vp-chip-btn {
+  padding: 4px 10px;
+}
+
+.voice-pipelines-root button.vp-pill-btn {
+  padding: 2px 8px;
+}
+
+.voice-pipelines-root button.vp-seg-btn {
+  padding: 4px 12px;
+}
+
+.voice-pipelines-root button.vp-row-btn {
+  padding: 10px 0;
+}
+
+.voice-pipelines-root button.vp-action-btn {
+  padding: 4px 10px;
+}
+
+.voice-pipelines-root button.vp-icon-btn {
+  padding: 0;
+}
+
+.voice-settings-tabs [role="tab"] {
+  padding: 8px 16px;
 }
 
 .settingsnav {

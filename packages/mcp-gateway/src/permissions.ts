@@ -22,6 +22,84 @@ export interface ToolPolicyInput {
 
 export type ToolPolicyQuickMode = 'read-only' | 'ask' | 'write';
 export type ToolAccessKind = 'read' | 'write' | 'destructive';
+export type VoicePermissionScope = 'read_only_ask' | 'read_only_deny' | 'inherit';
+
+function matchesGlob(pattern: string, value: string): boolean {
+  const escaped = pattern
+    .split('*')
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('.*');
+  return new RegExp(`^${escaped}$`).test(value);
+}
+
+/**
+ * Overlay a voice permission scope onto a resolved base ProfilePolicy.
+ * - `inherit`: returns the base policy unchanged.
+ * - `read_only_ask`: `deny` stays `deny`; explicitly `read` tools keep their base
+ *   decision unless matched by `sensitiveTools` (escalated `allow` -> `ask`);
+ *   `write`, `destructive`, and untagged tools escalate `allow` -> `ask` (fail-closed).
+ * - `read_only_deny`: same classification, escalating non-read/untagged/sensitive to `deny`.
+ */
+export function applyVoicePermissionScope(
+  basePolicy: ProfilePolicy,
+  options: {
+    scope: VoicePermissionScope;
+    sensitiveTools?: string[];
+    toolAccessMap?: ReadonlyMap<string, ToolAccessKind>;
+  },
+): ProfilePolicy {
+  if (options.scope === 'inherit') {
+    return basePolicy;
+  }
+
+  const sensitivePatterns = (options.sensitiveTools ?? [])
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const escalateTo: Decision = options.scope === 'read_only_deny' ? 'deny' : 'ask';
+  const toolAccessMap = options.toolAccessMap;
+
+  const isSensitive = (toolName: string) =>
+    sensitivePatterns.some((pattern) => matchesGlob(pattern, toolName));
+
+  const overlayRules: Rule[] = [
+    ...sensitivePatterns.map((pattern) => ({
+      pattern,
+      decision: escalateTo,
+    })),
+    ...basePolicy.rules.map((rule) => {
+      if (rule.decision === 'deny') return rule;
+      if (isSensitive(rule.pattern)) {
+        return { pattern: rule.pattern, decision: escalateTo };
+      }
+      const access = toolAccessMap?.get(rule.pattern);
+      if (access === 'read') {
+        return rule;
+      }
+      // write, destructive, or untagged tools fail closed under voice overlay
+      if (rule.decision === 'allow') {
+        return { pattern: rule.pattern, decision: escalateTo };
+      }
+      return rule;
+    }),
+  ];
+
+  // Put explicit deny/ask sensitive rules ahead of broad rules
+  const orderedRules: Rule[] = [];
+  const seen = new Set<string>();
+  for (const r of overlayRules) {
+    if (seen.has(r.pattern) && r.decision !== 'deny') continue;
+    seen.add(r.pattern);
+    orderedRules.push(r);
+  }
+
+  return {
+    rules: orderedRules,
+    defaultDecision:
+      basePolicy.defaultDecision === 'allow'
+        ? escalateTo
+        : (basePolicy.defaultDecision ?? 'deny'),
+  };
+}
 
 function patternSpecificity(pattern: string): number {
   if (pattern === '*') return 0;

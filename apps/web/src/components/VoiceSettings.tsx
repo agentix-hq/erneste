@@ -12,6 +12,8 @@ import {
 import { Input } from './ui/input';
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from './ui/popover';
 import { Switch } from './ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
+import { VoicePipelinesTab } from './VoicePipelinesTab';
 import { VoicePlayground } from './VoicePlayground';
 import {
   GEMINI_TTS_MODELS,
@@ -41,6 +43,7 @@ function providerTypeLabel(kind: 'wyoming' | 'openai' | 'browser' | 'gemini') {
 }
 
 export function VoiceSettings() {
+  const [activeTab, setActiveTab] = useState<'pipelines' | 'providers'>('pipelines');
   const [status, setStatus] = useState<VoiceStatus>();
   const [inputProviders, setInputProviders] = useState<VoiceInputProvider[]>([]);
   const [outputProviders, setOutputProviders] = useState<VoiceOutputProvider[]>([]);
@@ -573,8 +576,50 @@ export function VoiceSettings() {
   const activeOutput = outputProviders.find((p) => p.active);
 
   return (
-    <div className="space-y-6">
-      <section className="space-y-2">
+    <Tabs
+      value={activeTab}
+      onValueChange={(value) => setActiveTab(value as 'pipelines' | 'providers')}
+      className="space-y-5"
+    >
+      <div className="voice-settings-tabs border-b border-[var(--border)]">
+        <TabsList
+          aria-label="Voice settings tabs"
+          className="flex w-full items-center justify-center gap-1"
+        >
+          {(['pipelines', 'providers'] as const).map((tabKey) => {
+            const active = activeTab === tabKey;
+            return (
+              <TabsTrigger
+                key={tabKey}
+                value={tabKey}
+                className="cursor-pointer rounded-b-none rounded-t-md px-4 py-2 text-xs font-medium transition-colors"
+                style={{
+                  background: active ? 'var(--card)' : 'transparent',
+                  color: active ? 'var(--text)' : 'var(--muted)',
+                  borderTop: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
+                  borderLeft: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
+                  borderRight: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
+                  borderBottom: `2px solid ${active ? 'var(--accent)' : 'transparent'}`,
+                  marginBottom: -1,
+                }}
+              >
+                {tabKey === 'pipelines' ? 'Pipelines' : 'Providers'}
+              </TabsTrigger>
+            );
+          })}
+        </TabsList>
+      </div>
+
+      <TabsContent value="pipelines" className="mt-0">
+        <VoicePipelinesTab
+          canConfigure={Boolean(status?.canConfigure)}
+          inputProviders={inputProviders}
+          outputProviders={outputProviders}
+        />
+      </TabsContent>
+
+      <TabsContent value="providers" className="mt-0 space-y-6">
+        <section className="space-y-2">
         <div className="tools-section-heading">
           <h3>Voice input</h3>
           {status?.canConfigure && (
@@ -1530,6 +1575,7 @@ export function VoiceSettings() {
           </DialogContent>
         </DialogPortal>
       </Dialog>
-    </div>
+      </TabsContent>
+    </Tabs>
   );
 }

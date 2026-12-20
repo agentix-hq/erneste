@@ -273,6 +273,7 @@ CREATE TABLE IF NOT EXISTS routers (
   direct_provider_id TEXT,
   whitelist_agent_ids_json TEXT NOT NULL DEFAULT '[]',
   blacklist_agent_ids_json TEXT NOT NULL DEFAULT '[]',
+  agent_overrides_json TEXT NOT NULL DEFAULT '{}',
   fallback_agent_id TEXT,
   enabled INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
@@ -609,6 +610,10 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   if (!pluginCols.some((c) => c.name === 'publisher_key_id')) {
     sqlite.exec('ALTER TABLE plugins ADD COLUMN publisher_key_id TEXT');
   }
+  const routerCols = sqlite.query('PRAGMA table_info(routers)').all() as { name: string }[];
+  if (!routerCols.some((c) => c.name === 'agent_overrides_json')) {
+    sqlite.exec("ALTER TABLE routers ADD COLUMN agent_overrides_json TEXT NOT NULL DEFAULT '{}'");
+  }
   const tokenCols = sqlite.query('PRAGMA table_info(bearer_tokens)').all() as { name: string }[];
   if (!tokenCols.some((c) => c.name === 'token_type')) {
     sqlite.exec("ALTER TABLE bearer_tokens ADD COLUMN token_type TEXT NOT NULL DEFAULT 'mcp'");
@@ -641,6 +646,63 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
       ON workspace_file_versions(session_id, path, version_number);
     CREATE INDEX IF NOT EXISTS idx_workspace_file_versions_message
       ON workspace_file_versions(message_id);
+    CREATE TABLE IF NOT EXISTS wake_word_models (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      slug TEXT NOT NULL UNIQUE,
+      file_path TEXT NOT NULL,
+      sha256 TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      default_threshold TEXT NOT NULL DEFAULT '0.5',
+      engine TEXT NOT NULL DEFAULT 'openwakeword_onnx',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS voice_pipelines (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      is_default INTEGER NOT NULL DEFAULT 0,
+      wake_word_ids_json TEXT NOT NULL DEFAULT '[]',
+      wake_threshold_override TEXT,
+      stt_provider_id TEXT,
+      tts_provider_id TEXT,
+      tts_voice TEXT,
+      static_command_set_ids_json TEXT NOT NULL DEFAULT '[]',
+      use_decision_classifier INTEGER NOT NULL DEFAULT 0,
+      target_kind TEXT NOT NULL,
+      target_json TEXT NOT NULL,
+      permission_scope TEXT NOT NULL DEFAULT 'read_only_ask',
+      sensitive_tools_json TEXT NOT NULL DEFAULT '[]',
+      instructions_append TEXT,
+      session_idle_timeout_ms INTEGER NOT NULL DEFAULT 600000,
+      approval_timeout_ms INTEGER NOT NULL DEFAULT 90000,
+      vad_silence_ms INTEGER NOT NULL DEFAULT 1200,
+      max_capture_ms INTEGER NOT NULL DEFAULT 15000,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS voice_satellites (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      token_hash TEXT,
+      pairing_code_hash TEXT,
+      pairing_expires_at TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      enabled_pipeline_ids_json TEXT,
+      capabilities_json TEXT NOT NULL DEFAULT '{}',
+      last_seen_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS voice_satellite_sessions (
+      id TEXT PRIMARY KEY,
+      satellite_id TEXT NOT NULL,
+      pipeline_id TEXT NOT NULL,
+      resolved_agent_profile_id TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      last_active_at TEXT NOT NULL
+    );
   `);
   const dpCols = sqlite.query('PRAGMA table_info(direct_api_providers)').all() as { name: string }[];
   if (!dpCols.some((c) => c.name === 'warmup_config_json')) {

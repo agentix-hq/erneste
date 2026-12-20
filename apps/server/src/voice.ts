@@ -8,6 +8,7 @@ import type { ErnesteDb } from './db';
 import { appSettings, bearerTokens, user } from './db/schema';
 import { decryptSecret, encryptSecret } from '../../../packages/mcp-gateway/src/index';
 import { getOAuthSecretKey } from './oauth-store';
+import { voicePipelineRoutes } from './voice-pipelines';
 
 const format = { rate: 16000, width: 2, channels: 1 };
 const audioLimit = 60 * format.rate * format.width + 44;
@@ -813,7 +814,10 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
     return { userId, viaBearer, canConfigure };
   };
 
+  const pipelineApp = voicePipelineRoutes(db, authenticate);
+
   return new Hono()
+    .route('/', pipelineApp)
     .post('/api/voice/plugins/test', async (c) => {
       const authResult = await authenticate(c);
       if ('error' in authResult) return authResult.error;
