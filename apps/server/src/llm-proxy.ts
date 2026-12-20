@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { decryptSecret } from '@erneste/mcp-gateway';
@@ -388,21 +388,69 @@ export interface SyncSandboxProxyConfigOptions {
   models?: string[];
 }
 
+export interface ResolveSandboxProxyAuthDirOptions {
+  configuredAuthDir?: string;
+  localAuthDir?: string;
+  dbPath?: string;
+  agentWorkspaceRoot?: string;
+  workspaceRoot?: string;
+  inContainer?: boolean;
+}
+
+/**
+ * Resolves the filesystem path where the Erneste server should write sandbox proxy config files.
+ * Inside Docker, `ERNESTE_SANDBOX_AUTH_DIR` is typically the *host* path passed to `docker run -v`,
+ * while the container sees the same data directory under `/data` (parent of DB/workspace roots).
+ */
+export function resolveSandboxProxyAuthDir(opts: ResolveSandboxProxyAuthDirOptions): string | undefined {
+  if (opts.localAuthDir?.trim()) return opts.localAuthDir.trim();
+  const configured = opts.configuredAuthDir?.trim();
+  const inContainer = opts.inContainer ?? existsSync('/.dockerenv');
+  if (inContainer) {
+    const baseName = configured ? basename(configured) : 'sandbox-auth';
+    const candidateRoots = [
+      opts.dbPath ? dirname(opts.dbPath) : undefined,
+      opts.agentWorkspaceRoot ? dirname(opts.agentWorkspaceRoot) : undefined,
+      opts.workspaceRoot ? dirname(opts.workspaceRoot) : undefined,
+    ].filter((v): v is string => Boolean(v));
+    for (const root of candidateRoots) {
+      const candidate = resolve(root, baseName);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return configured || undefined;
+}
+
 /**
  * Writes ONLY the credential-less Erneste proxy URL + scoped revocable token
  * into the sandbox auth mount directory for Pi, OpenCode, and fx.
  * Never writes real upstream provider API keys.
+ * When `enabled` is true and `token` is omitted, preserves the existing token on disk
+ * and updates `baseUrl` and `models`.
  */
 export function syncSandboxProxyConfigFiles(opts: SyncSandboxProxyConfigOptions): string[] {
   const written: string[] = [];
   if (!opts.authRootDir) return written;
   const homeDir = resolve(opts.authRootDir, opts.connectionId);
   const proxyUrl = normalizeOpenAiBaseUrl(opts.proxyBaseUrl);
-  const active = Boolean(opts.enabled && opts.token);
+  const explicitToken = opts.token?.trim() || null;
 
   if (opts.kind === 'pi') {
     const filePath = resolve(homeDir, '.pi', 'erneste-proxy.json');
-    if (active) {
+    if (opts.enabled) {
+      let existingToken: string | null = null;
+      if (!explicitToken && existsSync(filePath)) {
+        try {
+          const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+          if (parsed && typeof parsed.token === 'string' && parsed.token.trim()) {
+            existingToken = parsed.token.trim();
+          }
+        } catch {
+          // ignore malformed erneste-proxy.json
+        }
+      }
+      const token = explicitToken ?? existingToken;
+      if (!token) return written;
       mkdirSync(resolve(homeDir, '.pi'), { recursive: true });
       writeFileSync(
         filePath,
@@ -410,7 +458,7 @@ export function syncSandboxProxyConfigFiles(opts: SyncSandboxProxyConfigOptions)
           {
             enabled: true,
             baseUrl: proxyUrl,
-            token: opts.token,
+            token,
             ...(opts.models?.length ? { models: opts.models } : {}),
           },
           null,
@@ -443,7 +491,14 @@ export function syncSandboxProxyConfigFiles(opts: SyncSandboxProxyConfigOptions)
       config.provider && typeof config.provider === 'object' && !Array.isArray(config.provider)
         ? { ...(config.provider as Record<string, unknown>) }
         : {};
-    if (active) {
+    if (opts.enabled) {
+      const existingEntry = providers['erneste-proxy'] as { options?: { apiKey?: unknown } } | undefined;
+      const existingToken =
+        typeof existingEntry?.options?.apiKey === 'string' && existingEntry.options.apiKey.trim()
+          ? existingEntry.options.apiKey.trim()
+          : null;
+      const token = explicitToken ?? existingToken;
+      if (!token) return written;
       const modelsObj: Record<string, { name: string }> = {};
       for (const m of opts.models ?? []) modelsObj[m] = { name: m };
       providers['erneste-proxy'] = {
@@ -451,7 +506,7 @@ export function syncSandboxProxyConfigFiles(opts: SyncSandboxProxyConfigOptions)
         name: 'Erneste Proxy',
         options: {
           baseURL: proxyUrl,
-          apiKey: opts.token,
+          apiKey: token,
         },
         models: modelsObj,
       };
@@ -472,7 +527,20 @@ export function syncSandboxProxyConfigFiles(opts: SyncSandboxProxyConfigOptions)
     const dir = resolve(homeDir, '.config', 'fx');
     const jsonPath = resolve(dir, 'erneste-proxy.json');
     const envPath = resolve(dir, 'erneste-proxy.env');
-    if (active) {
+    if (opts.enabled) {
+      let existingToken: string | null = null;
+      if (!explicitToken && existsSync(jsonPath)) {
+        try {
+          const parsed = JSON.parse(readFileSync(jsonPath, 'utf8'));
+          if (parsed && typeof parsed.token === 'string' && parsed.token.trim()) {
+            existingToken = parsed.token.trim();
+          }
+        } catch {
+          // ignore malformed erneste-proxy.json
+        }
+      }
+      const token = explicitToken ?? existingToken;
+      if (!token) return written;
       mkdirSync(dir, { recursive: true });
       writeFileSync(
         jsonPath,
@@ -480,7 +548,7 @@ export function syncSandboxProxyConfigFiles(opts: SyncSandboxProxyConfigOptions)
           {
             enabled: true,
             baseUrl: proxyUrl,
-            token: opts.token,
+            token,
             ...(opts.models?.length ? { models: opts.models } : {}),
           },
           null,
@@ -490,7 +558,7 @@ export function syncSandboxProxyConfigFiles(opts: SyncSandboxProxyConfigOptions)
       );
       writeFileSync(
         envPath,
-        `OPENAI_BASE_URL=${proxyUrl}\nOPENAI_API_KEY=${opts.token}\n`,
+        `OPENAI_BASE_URL=${proxyUrl}\nOPENAI_API_KEY=${token}\n`,
         { mode: 0o600 },
       );
       written.push(jsonPath, envPath);

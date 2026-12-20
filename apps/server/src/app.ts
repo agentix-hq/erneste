@@ -10,6 +10,7 @@ import {
   listDirectApiProviderSummaries,
   parseAllowedProviders,
   resolveAllowedModelsForProfile,
+  resolveSandboxProxyAuthDir,
   serializeProxyProfile,
   syncSandboxProxyConfigFiles,
   type AllowedProvidersMap,
@@ -4031,19 +4032,26 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
         .get()!;
       const proxyBaseUrl = `${new URL(runtime.sandboxMcpUrl).origin}/api/llm-proxy/v1`;
+      const localAuthDir = resolveSandboxProxyAuthDir({
+        configuredAuthDir: process.env.ERNESTE_SANDBOX_AUTH_DIR,
+        localAuthDir: process.env.ERNESTE_SANDBOX_AUTH_LOCAL_DIR,
+        dbPath: process.env.ERNESTE_DB_PATH,
+        agentWorkspaceRoot: process.env.ERNESTE_AGENT_WORKSPACE_ROOT,
+        workspaceRoot: process.env.ERNESTE_WORKSPACE,
+      });
       if (!enabled) {
         syncSandboxProxyConfigFiles({
-          authRootDir: process.env.ERNESTE_SANDBOX_AUTH_DIR || undefined,
+          authRootDir: localAuthDir,
           proxyBaseUrl,
           connectionId: conn.id,
           kind: conn.kind,
           enabled: false,
           token: null,
         });
-      } else if (newToken) {
+      } else {
         const models = resolveAllowedModelsForProfile(db, saved).map((m) => m.qualifiedId);
         syncSandboxProxyConfigFiles({
-          authRootDir: process.env.ERNESTE_SANDBOX_AUTH_DIR || undefined,
+          authRootDir: localAuthDir,
           proxyBaseUrl,
           connectionId: conn.id,
           kind: conn.kind,
@@ -4052,13 +4060,18 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           models,
         });
       }
+      const statuses = await runtime.dockerManager.listStatuses([conn.id]).catch(() => ({} as Record<string, string>));
+      if (statuses[conn.id] === 'running') {
+        const adapter = runtime.adapters.get(conn.id);
+        await (adapter?.refreshModels ? adapter.refreshModels() : adapter?.listModels())?.catch(() => null);
+      }
       return c.json({
         profile: serializeProxyProfile(conn.id, saved),
         providers: listDirectApiProviderSummaries(db),
         ...(newToken ? { token: newToken } : {}),
       });
     })
-    .post('/api/sandboxes/:harness/proxy-profile/rotate', (c) => {
+    .post('/api/sandboxes/:harness/proxy-profile/rotate', async (c) => {
       const conn = resolveConnection(c.req.param('harness'));
       if (!conn) return c.json({ error: 'Unknown harness' }, 400);
       const existing = db
@@ -4097,9 +4110,16 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
         .get()!;
       const proxyBaseUrl = `${new URL(runtime.sandboxMcpUrl).origin}/api/llm-proxy/v1`;
+      const localAuthDir = resolveSandboxProxyAuthDir({
+        configuredAuthDir: process.env.ERNESTE_SANDBOX_AUTH_DIR,
+        localAuthDir: process.env.ERNESTE_SANDBOX_AUTH_LOCAL_DIR,
+        dbPath: process.env.ERNESTE_DB_PATH,
+        agentWorkspaceRoot: process.env.ERNESTE_AGENT_WORKSPACE_ROOT,
+        workspaceRoot: process.env.ERNESTE_WORKSPACE,
+      });
       const models = resolveAllowedModelsForProfile(db, saved).map((m) => m.qualifiedId);
       syncSandboxProxyConfigFiles({
-        authRootDir: process.env.ERNESTE_SANDBOX_AUTH_DIR || undefined,
+        authRootDir: localAuthDir,
         proxyBaseUrl,
         connectionId: conn.id,
         kind: conn.kind,
@@ -4107,12 +4127,17 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         token: generated.token,
         models,
       });
+      const statuses = await runtime.dockerManager.listStatuses([conn.id]).catch(() => ({} as Record<string, string>));
+      if (statuses[conn.id] === 'running') {
+        const adapter = runtime.adapters.get(conn.id);
+        await (adapter?.refreshModels ? adapter.refreshModels() : adapter?.listModels())?.catch(() => null);
+      }
       return c.json({
         profile: serializeProxyProfile(conn.id, saved),
         token: generated.token,
       });
     })
-    .post('/api/sandboxes/:harness/proxy-profile/revoke', (c) => {
+    .post('/api/sandboxes/:harness/proxy-profile/revoke', async (c) => {
       const conn = resolveConnection(c.req.param('harness'));
       if (!conn) return c.json({ error: 'Unknown harness' }, 400);
       const existing = db
@@ -4128,14 +4153,26 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           .run();
       }
       const proxyBaseUrl = `${new URL(runtime.sandboxMcpUrl).origin}/api/llm-proxy/v1`;
+      const localAuthDir = resolveSandboxProxyAuthDir({
+        configuredAuthDir: process.env.ERNESTE_SANDBOX_AUTH_DIR,
+        localAuthDir: process.env.ERNESTE_SANDBOX_AUTH_LOCAL_DIR,
+        dbPath: process.env.ERNESTE_DB_PATH,
+        agentWorkspaceRoot: process.env.ERNESTE_AGENT_WORKSPACE_ROOT,
+        workspaceRoot: process.env.ERNESTE_WORKSPACE,
+      });
       syncSandboxProxyConfigFiles({
-        authRootDir: process.env.ERNESTE_SANDBOX_AUTH_DIR || undefined,
+        authRootDir: localAuthDir,
         proxyBaseUrl,
         connectionId: conn.id,
         kind: conn.kind,
         enabled: false,
         token: null,
       });
+      const statuses = await runtime.dockerManager.listStatuses([conn.id]).catch(() => ({} as Record<string, string>));
+      if (statuses[conn.id] === 'running') {
+        const adapter = runtime.adapters.get(conn.id);
+        await (adapter?.refreshModels ? adapter.refreshModels() : adapter?.listModels())?.catch(() => null);
+      }
       const saved = db
         .select()
         .from(schema.sandboxProxyProfiles)
