@@ -43,6 +43,13 @@ import * as schema from './db/schema';
 import { createProjectRoutes } from './routes/projects';
 import { createLibraryRoutes } from './routes/library';
 import { createSessionFilterRoutes } from './routes/session-filters';
+import {
+  buildStatistics,
+  normalizeStatisticsRange,
+  parseOptionalPrice,
+  parseRequiredPrice,
+  toModelPricingEntry,
+} from './statistics';
 import { resolveProjectAgent } from './project-agents';
 
 function hashToken(raw: string): string {
@@ -3817,6 +3824,98 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         },
       );
       return c.json({ records, totals });
+    })
+
+    .get('/api/model-pricing', (c) => {
+      const rows = db.select().from(schema.modelPricing).all();
+      return c.json({ pricing: rows.map(toModelPricingEntry) });
+    })
+
+    .put('/api/model-pricing', async (c) => {
+      const body = (await c.req.json().catch(() => null)) as {
+        harness?: unknown;
+        modelId?: unknown;
+        inputPerMillionUsd?: unknown;
+        outputPerMillionUsd?: unknown;
+        cacheReadPerMillionUsd?: unknown;
+        cacheWritePerMillionUsd?: unknown;
+      } | null;
+      const harness = typeof body?.harness === 'string' ? body.harness.trim() : '';
+      const modelId = typeof body?.modelId === 'string' ? body.modelId.trim() : '';
+      if (!harness || !modelId) {
+        return c.json({ error: 'harness and modelId are required' }, 400);
+      }
+      const inputPrice = parseRequiredPrice(body?.inputPerMillionUsd);
+      const outputPrice = parseRequiredPrice(body?.outputPerMillionUsd);
+      if (inputPrice === null || outputPrice === null) {
+        return c.json({ error: 'inputPerMillionUsd and outputPerMillionUsd must be non-negative numbers' }, 400);
+      }
+      const cacheReadPrice = parseOptionalPrice(body?.cacheReadPerMillionUsd);
+      const cacheWritePrice = parseOptionalPrice(body?.cacheWritePerMillionUsd);
+      const updatedAt = new Date().toISOString();
+      db.insert(schema.modelPricing)
+        .values({
+          harness,
+          modelId,
+          inputPerMillionUsd: String(inputPrice),
+          outputPerMillionUsd: String(outputPrice),
+          cacheReadPerMillionUsd: cacheReadPrice === null ? null : String(cacheReadPrice),
+          cacheWritePerMillionUsd: cacheWritePrice === null ? null : String(cacheWritePrice),
+          updatedAt,
+        })
+        .onConflictDoUpdate({
+          target: [schema.modelPricing.harness, schema.modelPricing.modelId],
+          set: {
+            inputPerMillionUsd: String(inputPrice),
+            outputPerMillionUsd: String(outputPrice),
+            cacheReadPerMillionUsd: cacheReadPrice === null ? null : String(cacheReadPrice),
+            cacheWritePerMillionUsd: cacheWritePrice === null ? null : String(cacheWritePrice),
+            updatedAt,
+          },
+        })
+        .run();
+      return c.json({
+        pricing: {
+          harness,
+          modelId,
+          inputPerMillionUsd: inputPrice,
+          outputPerMillionUsd: outputPrice,
+          cacheReadPerMillionUsd: cacheReadPrice,
+          cacheWritePerMillionUsd: cacheWritePrice,
+          updatedAt,
+        },
+      });
+    })
+
+    .delete('/api/model-pricing', (c) => {
+      const harness = c.req.query('harness')?.trim() || '';
+      const modelId = c.req.query('modelId')?.trim() || '';
+      if (!harness || !modelId) {
+        return c.json({ error: 'harness and modelId query params are required' }, 400);
+      }
+      db.delete(schema.modelPricing)
+        .where(
+          and(
+            eq(schema.modelPricing.harness, harness),
+            eq(schema.modelPricing.modelId, modelId),
+          ),
+        )
+        .run();
+      return c.json({ deleted: true });
+    })
+
+    .get('/api/statistics', (c) => {
+      const range = normalizeStatisticsRange(c.req.query('range'));
+      const harnessFilter = c.req.query('harness')?.trim() || null;
+      const records = db.select().from(schema.usageRecords).all();
+      const pricingRows = db.select().from(schema.modelPricing).all().map(toModelPricingEntry);
+      const stats = buildStatistics({
+        records,
+        pricing: pricingRows,
+        range,
+        harnessFilter,
+      });
+      return c.json(stats);
     })
 
     .get('/api/sessions/:id/usage', (c) => {

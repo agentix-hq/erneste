@@ -376,6 +376,20 @@ export const harnessModelPreferences = sqliteTable(
   (table) => [uniqueIndex('harness_model_prefs_conn_model_idx').on(table.connectionId, table.modelId)],
 );
 
+export const modelPricing = sqliteTable(
+  'model_pricing',
+  {
+    harness: text('harness').notNull(),
+    modelId: text('model_id').notNull(),
+    inputPerMillionUsd: text('input_per_million_usd').notNull().default('0'),
+    outputPerMillionUsd: text('output_per_million_usd').notNull().default('0'),
+    cacheReadPerMillionUsd: text('cache_read_per_million_usd'),
+    cacheWritePerMillionUsd: text('cache_write_per_million_usd'),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [uniqueIndex('model_pricing_harness_model_idx').on(table.harness, table.modelId)],
+);
+
 export const sandboxProxyProfiles = sqliteTable('sandbox_proxy_profiles', {
   connectionId: text('connection_id').primaryKey(),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(false),

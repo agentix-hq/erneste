@@ -8,8 +8,9 @@ const DEFAULT_FOLLOWUPS_PROMPT =
   'Given the latest user and assistant exchange, suggest 0 to 3 concise, concrete follow-up prompts the user might send next (under 80 characters each, written from the user perspective). Return ONLY valid JSON in the form {"suggestions": ["..."]}. If nothing concrete is needed, return {"suggestions": []}.';
 import { TestPipelinesSettings } from './TestPipelinesSettings';
 import { SkillsSettings } from './SkillsSettings';
+import { StatisticsSettings } from './StatisticsSettings';
 import { SandboxProxyProfileSection } from './SandboxProxyProfileSection';
-import { Mic, FlaskConical, Sparkles } from 'lucide-react';
+import { Mic, FlaskConical, Sparkles, BarChart3, DollarSign } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff, Braces, Check, X } from 'lucide-react';
 import { isModelFavorite, isModelHidden, sortModelsForHarness, useModelPrefs } from '../lib/model-prefs';
@@ -21,6 +22,7 @@ import {
   type ApprovedPluginArtifactItem,
   type DirectApiProvider,
   type InternalGenerationConfig,
+  type ModelPricingEntry,
   type PluginRegistryItem,
   type ProviderWarmupConfig,
   type RouterConfig,
@@ -103,6 +105,7 @@ export const SETTINGS_TABS = [
   'Harnesses',
   'Tools',
   'Skills',
+  'Statistics',
   'Connectors',
   'Developer',
   'More',
@@ -291,6 +294,20 @@ export function SettingsModal({
     modelName: string;
   } | null>(null);
   const [modelTierDraft, setModelTierDraft] = useState<'compact' | 'standard' | 'full' | null>(null);
+  const [modelPricingList, setModelPricingList] = useState<ModelPricingEntry[]>([]);
+  const [modelPricingModal, setModelPricingModal] = useState<{
+    harness: string;
+    harnessName: string;
+    modelId: string;
+    modelName: string;
+  } | null>(null);
+  const [modelPricingDraft, setModelPricingDraft] = useState<{
+    in: string;
+    out: string;
+    cacheRead: string;
+    cacheWrite: string;
+  }>({ in: '', out: '', cacheRead: '', cacheWrite: '' });
+  const [statsFocusModel, setStatsFocusModel] = useState<{ harness: string; modelId: string } | null>(null);
   const [sandboxActionState, setSandboxActionState] = useState<Record<string, 'starting' | 'failed'>>({});
   const [creatingToken, setCreatingToken] = useState(false);
   const [tokenType, setTokenType] = useState<'api' | 'mcp'>('api');
@@ -411,7 +428,7 @@ export function SettingsModal({
         window.location.reload();
         return;
       }
-      const [t, m, p, w, l, r, tk, aa, px, dapi, rts, tg, ig] = await Promise.all([
+      const [t, m, p, w, l, r, tk, aa, px, dapi, rts, tg, ig, mp] = await Promise.all([
         ernesteApi.bearerTokens.list(),
         ernesteApi.remoteMcps.list(),
         ernesteApi.plugins.list(),
@@ -429,6 +446,7 @@ export function SettingsModal({
         ernesteApi.routers.list(),
         ernesteApi.titleGeneration.get(),
         ernesteApi.internalGeneration.get().catch(() => null),
+        ernesteApi.modelPricing.list().catch(() => ({ pricing: [] as ModelPricingEntry[] })),
       ]);
       setSigned(session?.user?.email || '');
       setAccountName(session.user.name);
@@ -454,6 +472,7 @@ export function SettingsModal({
       setRoutersList(rts.routers as RouterConfig[]);
       setTitleGenPrimary(tg.primary || 'harness-default');
       setTitleGenFallback(tg.fallback || '');
+      setModelPricingList(mp.pricing);
       if (ig?.summary) setSummaryGenConfig(ig.summary);
       if (ig?.followUps) setFollowUpGenConfig(ig.followUps);
     } catch (e) {
@@ -852,7 +871,7 @@ export function SettingsModal({
                 {([
                   ['Account', UserRound], ['Appearance', Palette], ['Voice', Mic], ['Sessions', MessageSquare],
                   ['Routers', Route], ['Direct API', Cpu],
-                  ['Harnesses', Boxes], ['Tools', Wrench], ['Skills', Sparkles], ['Connectors', Cable], ['Developer', FlaskConical], ['More', Ellipsis],
+                  ['Harnesses', Boxes], ['Tools', Wrench], ['Skills', Sparkles], ['Statistics', BarChart3], ['Connectors', Cable], ['Developer', FlaskConical], ['More', Ellipsis],
                 ] as const).map(([label, Icon]) => (
                   <TabsTrigger key={label} value={label} className="settings-tab">
                     <Icon size={16} aria-hidden="true" />{label}
@@ -2172,6 +2191,50 @@ export function SettingsModal({
                                   >
                                     <Braces size={14} />
                                   </button>
+                                  {(() => {
+                                    const existingPrice = modelPricingList.find(
+                                      (p) => p.harness === selectedHarness && p.modelId === model.id,
+                                    );
+                                    return (
+                                      <button
+                                        type="button"
+                                        aria-label={`Set pricing for ${model.name}`}
+                                        title={
+                                          existingPrice
+                                            ? `Pricing: $${existingPrice.inputPerMillionUsd} in / $${existingPrice.outputPerMillionUsd} out per 1M`
+                                            : 'Set model pricing ($/1M tokens)'
+                                        }
+                                        onClick={() => {
+                                          setModelPricingModal({
+                                            harness: selectedHarness,
+                                            harnessName: selectedSb.name || selectedHarness,
+                                            modelId: model.id,
+                                            modelName: model.name || model.id,
+                                          });
+                                          setModelPricingDraft({
+                                            in: existingPrice ? String(existingPrice.inputPerMillionUsd) : '',
+                                            out: existingPrice ? String(existingPrice.outputPerMillionUsd) : '',
+                                            cacheRead:
+                                              existingPrice?.cacheReadPerMillionUsd != null
+                                                ? String(existingPrice.cacheReadPerMillionUsd)
+                                                : '',
+                                            cacheWrite:
+                                              existingPrice?.cacheWritePerMillionUsd != null
+                                                ? String(existingPrice.cacheWritePerMillionUsd)
+                                                : '',
+                                          });
+                                        }}
+                                        className={
+                                          '!m-0 !border-0 !bg-transparent !p-1 inline-flex shrink-0 cursor-pointer items-center justify-center transition-colors ' +
+                                          (existingPrice
+                                            ? 'text-[var(--accent)]'
+                                            : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
+                                        }
+                                      >
+                                        <DollarSign size={14} />
+                                      </button>
+                                    );
+                                  })()}
                                   <button
                                     type="button"
                                     aria-label={hidden ? 'Show model in picker' : 'Hide model from picker'}
@@ -2305,6 +2368,175 @@ export function SettingsModal({
                               </Button>
                             </div>
                           </div>
+                        </div>
+                      )}
+                      {modelPricingModal && (
+                        <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/60 p-4">
+                          <form
+                            className="w-full max-w-md rounded-lg border border-[var(--border)] bg-[var(--card)] p-5 shadow-2xl space-y-4"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              const target = modelPricingModal;
+                              const inputPerMillionUsd =
+                                modelPricingDraft.in.trim() === '' ? 0 : Number(modelPricingDraft.in);
+                              const outputPerMillionUsd =
+                                modelPricingDraft.out.trim() === '' ? 0 : Number(modelPricingDraft.out);
+                              const cacheReadPerMillionUsd =
+                                modelPricingDraft.cacheRead.trim() === ''
+                                  ? null
+                                  : Number(modelPricingDraft.cacheRead);
+                              const cacheWritePerMillionUsd =
+                                modelPricingDraft.cacheWrite.trim() === ''
+                                  ? null
+                                  : Number(modelPricingDraft.cacheWrite);
+                              if (
+                                !Number.isFinite(inputPerMillionUsd) ||
+                                inputPerMillionUsd < 0 ||
+                                !Number.isFinite(outputPerMillionUsd) ||
+                                outputPerMillionUsd < 0 ||
+                                (cacheReadPerMillionUsd !== null &&
+                                  (!Number.isFinite(cacheReadPerMillionUsd) || cacheReadPerMillionUsd < 0)) ||
+                                (cacheWritePerMillionUsd !== null &&
+                                  (!Number.isFinite(cacheWritePerMillionUsd) || cacheWritePerMillionUsd < 0))
+                              ) {
+                                onError('Prices must be non-negative numbers.');
+                                return;
+                              }
+                              setModelPricingModal(null);
+                              void run(() =>
+                                ernesteApi.modelPricing.upsert({
+                                  harness: target.harness,
+                                  modelId: target.modelId,
+                                  inputPerMillionUsd,
+                                  outputPerMillionUsd,
+                                  cacheReadPerMillionUsd,
+                                  cacheWritePerMillionUsd,
+                                }),
+                              );
+                            }}
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <h3 className="!m-0 text-sm font-semibold text-[var(--text)]">
+                                  Set model pricing
+                                </h3>
+                                <p className="!m-0 mt-0.5 text-xs text-[var(--muted-foreground)]">
+                                  {modelPricingModal.harnessName} ·{' '}
+                                  <span className="font-mono">{modelPricingModal.modelId}</span>
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                aria-label="Close"
+                                onClick={() => setModelPricingModal(null)}
+                                className="!m-0 !border-0 !bg-transparent rounded p-1 text-[var(--muted-foreground)] hover:bg-white/5 hover:text-[var(--text)]"
+                              >
+                                <X size={15} />
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                              <label className="!m-0 space-y-1 text-xs">
+                                <span className="text-[var(--muted-foreground)]">Input ($ / 1M tokens)</span>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  placeholder="0.00"
+                                  className="font-mono"
+                                  value={modelPricingDraft.in}
+                                  onChange={(e) =>
+                                    setModelPricingDraft((d) => ({ ...d, in: e.target.value }))
+                                  }
+                                />
+                              </label>
+                              <label className="!m-0 space-y-1 text-xs">
+                                <span className="text-[var(--muted-foreground)]">Output ($ / 1M tokens)</span>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  placeholder="0.00"
+                                  className="font-mono"
+                                  value={modelPricingDraft.out}
+                                  onChange={(e) =>
+                                    setModelPricingDraft((d) => ({ ...d, out: e.target.value }))
+                                  }
+                                />
+                              </label>
+                              <label className="!m-0 space-y-1 text-xs">
+                                <span className="text-[var(--muted-foreground)]">Cache read ($ / 1M, opt.)</span>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  placeholder="—"
+                                  className="font-mono"
+                                  value={modelPricingDraft.cacheRead}
+                                  onChange={(e) =>
+                                    setModelPricingDraft((d) => ({ ...d, cacheRead: e.target.value }))
+                                  }
+                                />
+                              </label>
+                              <label className="!m-0 space-y-1 text-xs">
+                                <span className="text-[var(--muted-foreground)]">Cache write ($ / 1M, opt.)</span>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  placeholder="—"
+                                  className="font-mono"
+                                  value={modelPricingDraft.cacheWrite}
+                                  onChange={(e) =>
+                                    setModelPricingDraft((d) => ({ ...d, cacheWrite: e.target.value }))
+                                  }
+                                />
+                              </label>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              <button
+                                type="button"
+                                className="!m-0 !border-0 !bg-transparent !p-0 text-xs text-[var(--accent)] hover:underline cursor-pointer"
+                                onClick={() => {
+                                  const target = modelPricingModal;
+                                  setModelPricingModal(null);
+                                  setStatsFocusModel({ harness: target.harness, modelId: target.modelId });
+                                  setActiveTab('Statistics');
+                                  onTabChange?.('Statistics');
+                                }}
+                              >
+                                Open in Statistics →
+                              </button>
+                              <div className="flex items-center gap-2">
+                                {modelPricingList.some(
+                                  (p) =>
+                                    p.harness === modelPricingModal.harness &&
+                                    p.modelId === modelPricingModal.modelId,
+                                ) && (
+                                  <Button
+                                    type="button"
+                                    variant="secondary"
+                                    onClick={() => {
+                                      const target = modelPricingModal;
+                                      setModelPricingModal(null);
+                                      void run(() =>
+                                        ernesteApi.modelPricing.delete(target.harness, target.modelId),
+                                      );
+                                    }}
+                                  >
+                                    Clear
+                                  </Button>
+                                )}
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  onClick={() => setModelPricingModal(null)}
+                                >
+                                  Cancel
+                                </Button>
+                                <Button type="submit">Save pricing</Button>
+                              </div>
+                            </div>
+                          </form>
                         </div>
                       )}
                     </div>
@@ -3419,6 +3651,15 @@ export function SettingsModal({
                     </Button>
                   </div>
                 )}
+              </TabsContent>
+              <TabsContent value="Statistics">
+                <StatisticsSettings
+                  sandboxes={sandboxes}
+                  pricing={modelPricingList}
+                  onPricingChanged={() => void load()}
+                  onError={onError}
+                  focusModel={statsFocusModel}
+                />
               </TabsContent>
               <TabsContent value="Developer" className="space-y-4">
                 {import.meta.env.DEV && (
