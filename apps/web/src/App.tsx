@@ -1194,6 +1194,11 @@ export default function App() {
             projects={projects}
             sessions={sessions}
             initialProjectFilter={libraryFilter}
+            onOpenSession={(id) => {
+              setShowAgents(false);
+              setActiveView('chat');
+              selectSession(id);
+            }}
             onError={setNotice}
           />
         </main>

@@ -733,7 +733,7 @@ export function ChatWorkspace({
               type="button"
               onClick={() => onSelectAgent(agent)}
               title={`New session with ${agent.name}`}
-              className="shrink-0 cursor-pointer rounded px-1.5 py-0.5 text-left transition-colors hover:bg-[var(--card)] hover:text-[var(--text)]"
+              className="shrink-0 cursor-pointer rounded py-0.5 text-left transition-colors hover:bg-[var(--card)] hover:text-[var(--text)]"
             >
               {agent.name}
             </button>
