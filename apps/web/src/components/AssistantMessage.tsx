@@ -591,10 +591,8 @@ export function AssistantMessage({
                 <button
                   type="button"
                   aria-label={`Token usage: ${badge}`}
-                  className="inline-flex items-center gap-1"
                 >
-                  <Info size={14} />
-                  <span className="text-[11px]">{badge}</span>
+                  <Info size={15} />
                 </button>
               </TooltipTrigger>
               <TooltipContent side="top" align="start">
