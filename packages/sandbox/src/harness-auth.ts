@@ -596,6 +596,7 @@ export class HarnessAuth {
       provider: string;
       authKind: ProviderLoginAuthKind;
       apiKey?: string;
+      baseUrl?: string;
       connectionId?: string;
     },
   ): Promise<ProviderLoginFlowResult> {
@@ -611,19 +612,26 @@ export class HarnessAuth {
         };
       }
       const apiKey = opts.apiKey.trim();
+      const baseUrl = typeof opts.baseUrl === "string" && opts.baseUrl.trim() ? opts.baseUrl.trim() : undefined;
       try {
         let res: { exitCode: number; stdout: string; stderr: string };
         if (harness === "pi") {
+          const envArgs = [
+            "-e",
+            `PI_API_KEY=${apiKey}`,
+            "-e",
+            `PI_PROVIDER=${opts.provider}`,
+            ...(baseUrl ? ["-e", `PI_BASE_URL=${baseUrl}`] : []),
+          ];
           res = await this.runner.run([
             "docker",
             "exec",
             "-i",
-            "-e",
-            `PI_API_KEY=${apiKey}`,
+            ...envArgs,
             container,
             "sh",
             "-c",
-            `mkdir -p /home/agent/.pi && node -e 'const fs=require("fs"); fs.writeFileSync("/home/agent/.pi/auth.json", JSON.stringify({ apiKey: process.env.PI_API_KEY }, null, 2), { mode: 0o600 });'`,
+            `mkdir -p /home/agent/.pi && node -e 'const fs=require("fs"); const p="/home/agent/.pi/auth.json"; let data={}; try { const parsed=JSON.parse(fs.readFileSync(p,"utf8")); if(parsed&&typeof parsed==="object") data=parsed; } catch {} const providers=(data.providers&&typeof data.providers==="object")?data.providers:{}; const key=(process.env.PI_PROVIDER||"openai").trim().toLowerCase(); const entry={ ...(providers[key]&&typeof providers[key]==="object"?providers[key]:{}), apiKey: process.env.PI_API_KEY }; if(process.env.PI_BASE_URL) entry.baseUrl=process.env.PI_BASE_URL; else delete entry.baseUrl; providers[key]=entry; data.providers=providers; fs.writeFileSync(p, JSON.stringify(data, null, 2), { mode: 0o600 });'`,
           ]);
         } else if (harness === "fx") {
           res = await this.runner.run([

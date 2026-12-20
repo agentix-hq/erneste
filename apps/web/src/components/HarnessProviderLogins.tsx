@@ -86,6 +86,7 @@ export function HarnessProviderLogins({
     supportsNativeAuth(harness) ? 'oauth_native' : 'api_key',
   );
   const [createSecret, setCreateSecret] = useState('');
+  const [createBaseUrl, setCreateBaseUrl] = useState('');
   const [createSubmitting, setCreateSubmitting] = useState(false);
   const [createAuthFlow, setCreateAuthFlow] = useState<AuthFlowInfo | null>(null);
 
@@ -94,6 +95,7 @@ export function HarnessProviderLogins({
   const [editLabel, setEditLabel] = useState('');
   const [editProvider, setEditProvider] = useState('');
   const [editSecret, setEditSecret] = useState('');
+  const [editBaseUrl, setEditBaseUrl] = useState('');
   const [editSubmitting, setEditSubmitting] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [editAuthFlow, setEditAuthFlow] = useState<AuthFlowInfo | null>(null);
@@ -126,6 +128,7 @@ export function HarnessProviderLogins({
     setCreateCustomProvider('');
     setCreateAuthKind(supportsNativeAuth(harness) ? 'oauth_native' : 'api_key');
     setCreateSecret('');
+    setCreateBaseUrl('');
     setCreateAuthFlow(null);
     setCreateOpen(true);
   }
@@ -135,6 +138,7 @@ export function HarnessProviderLogins({
     setEditLabel(item.label);
     setEditProvider(item.provider);
     setEditSecret('');
+    setEditBaseUrl(item.baseUrl ?? '');
     setEditAuthFlow(null);
   }
 
@@ -165,6 +169,7 @@ export function HarnessProviderLogins({
         label: string;
         authKind: ProviderLoginAuthKind;
         secret?: string;
+        baseUrl?: string;
       } = {
         provider,
         label,
@@ -172,6 +177,9 @@ export function HarnessProviderLogins({
       };
       if (createAuthKind === 'api_key' && createSecret.trim()) {
         payload.secret = createSecret.trim();
+      }
+      if (createAuthKind === 'api_key' && createBaseUrl.trim()) {
+        payload.baseUrl = createBaseUrl.trim();
       }
       const res = await ernesteApi.providerLogins.create(harness, payload);
       await loadLogins();
@@ -199,9 +207,13 @@ export function HarnessProviderLogins({
         provider?: string;
         label?: string;
         secret?: string;
+        baseUrl?: string | null;
       } = { label, provider };
-      if (editing.authKind === 'api_key' && editSecret.trim()) {
-        payload.secret = editSecret.trim();
+      if (editing.authKind === 'api_key') {
+        if (editSecret.trim()) {
+          payload.secret = editSecret.trim();
+        }
+        payload.baseUrl = editBaseUrl.trim() ? editBaseUrl.trim() : null;
       }
       await ernesteApi.providerLogins.update(harness, editing.id, payload);
       await loadLogins();
@@ -292,6 +304,12 @@ export function HarnessProviderLogins({
                     <span className="font-mono">{item.provider}</span>
                     <span>•</span>
                     <span>{authKindLabel(item.authKind)}</span>
+                    {item.baseUrl && (
+                      <>
+                        <span>•</span>
+                        <span className="truncate font-mono">{item.baseUrl}</span>
+                      </>
+                    )}
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -399,16 +417,38 @@ export function HarnessProviderLogins({
                 </div>
 
                 {createAuthKind === 'api_key' && (
-                  <div className="flex flex-col gap-2">
-                    <label className="!m-0 block font-medium text-[var(--text)]">API Key</label>
-                    <Input
-                      type="password"
-                      autoComplete="off"
-                      value={createSecret}
-                      onChange={(e) => setCreateSecret(e.target.value)}
-                      placeholder="Enter API key"
-                    />
-                  </div>
+                  <>
+                    <div className="flex flex-col gap-2">
+                      <label className="!m-0 block font-medium text-[var(--text)]">
+                        Base URL{' '}
+                        <span className="font-normal text-[var(--muted-foreground)]">
+                          (optional)
+                        </span>
+                      </label>
+                      <Input
+                        type="url"
+                        autoComplete="off"
+                        value={createBaseUrl}
+                        onChange={(e) => setCreateBaseUrl(e.target.value)}
+                        placeholder={
+                          createPreset === 'custom'
+                            ? 'e.g. https://api.example.com/v1'
+                            : 'Leave blank for default endpoint'
+                        }
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-2">
+                      <label className="!m-0 block font-medium text-[var(--text)]">API Key</label>
+                      <Input
+                        type="password"
+                        autoComplete="off"
+                        value={createSecret}
+                        onChange={(e) => setCreateSecret(e.target.value)}
+                        placeholder="Enter API key"
+                      />
+                    </div>
+                  </>
                 )}
 
                 <div className="flex justify-end gap-2 pt-2">
@@ -463,20 +503,38 @@ export function HarnessProviderLogins({
                 </div>
 
                 {editing.authKind === 'api_key' && (
-                  <div className="flex flex-col gap-2">
-                    <label className="!m-0 block font-medium text-[var(--text)]">API Key</label>
-                    <Input
-                      type="password"
-                      autoComplete="off"
-                      value={editSecret}
-                      onChange={(e) => setEditSecret(e.target.value)}
-                      placeholder={
-                        editing.hasSecret
-                          ? 'Configured — leave blank to keep existing'
-                          : 'Enter API key'
-                      }
-                    />
-                  </div>
+                  <>
+                    <div className="flex flex-col gap-2">
+                      <label className="!m-0 block font-medium text-[var(--text)]">
+                        Base URL{' '}
+                        <span className="font-normal text-[var(--muted-foreground)]">
+                          (optional)
+                        </span>
+                      </label>
+                      <Input
+                        type="url"
+                        autoComplete="off"
+                        value={editBaseUrl}
+                        onChange={(e) => setEditBaseUrl(e.target.value)}
+                        placeholder="e.g. https://api.example.com/v1"
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-2">
+                      <label className="!m-0 block font-medium text-[var(--text)]">API Key</label>
+                      <Input
+                        type="password"
+                        autoComplete="off"
+                        value={editSecret}
+                        onChange={(e) => setEditSecret(e.target.value)}
+                        placeholder={
+                          editing.hasSecret
+                            ? 'Configured — leave blank to keep existing'
+                            : 'Enter API key'
+                        }
+                      />
+                    </div>
+                  </>
                 )}
 
                 <div className="rounded-md border border-[var(--border)] bg-[var(--card)] p-2.5">
