@@ -1,8 +1,8 @@
 ---
 title: Internal Generation Runs (TTS Cleanup, Grid Summaries & Follow-Up Suggestions)
-status: draft
+status: in_progress
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 created: 2026-12-20
 branch: feat/internal-generation-runs
 ---
@@ -134,17 +134,17 @@ export interface InternalGenerationConfig {
 ---
 
 ## Acceptance Criteria
-- [ ] `runInternalGeneration` executes via either Direct API (`direct-openai`) or an ACP Harness with **no tools** (`mcpServers: []`) and fails open on timeout/error.
-- [ ] Completed assistant turns asynchronously generate a 1-sentence plain-text `session.summary` rendered in `RecentSessionsGrid` (falling back to `lastMessagePreview`).
-- [ ] Completed assistant turns asynchronously emit 0–3 `follow_ups` suggestions below the latest message that pre-fill the composer on click without clobbering non-empty input or appearing over pending approvals.
-- [ ] Voice Pipelines in **Settings → Voice** run TTS text cleanup before `/api/voice/speak` (WAV, Gemini, streaming PCM) and browser `speechSynthesis` (`/api/voice/prepare`), with an inline **Test cleanup** preview.
-- [ ] `bun test`, `bun run typecheck`, and `bun run --cwd apps/web build` pass.
+- [x] `runInternalGeneration` executes via either Direct API (`direct-openai`) or an ACP Harness with **no tools** (`mcpServers: []`) and fails open on timeout/error.
+- [x] Completed assistant turns asynchronously generate a 1-sentence plain-text `session.summary` rendered in `RecentSessionsGrid` (falling back to `lastMessagePreview`).
+- [x] Completed assistant turns asynchronously emit 0–3 `follow_ups` suggestions below the latest message that pre-fill the composer on click without clobbering non-empty input or appearing over pending approvals.
+- [x] Voice Pipelines in **Settings → Voice** run TTS text cleanup before `/api/voice/speak` (WAV, Gemini, streaming PCM) and browser `speechSynthesis` (`/api/voice/prepare`), with an inline **Test cleanup** preview.
+- [x] `bun test`, `bun run typecheck`, and `bun run --cwd apps/web build` pass.
 
 ---
 
 ## Progress
-- [ ] Slice 1: Shared `runInternalGeneration` Runner & Settings API
-- [ ] Slice 2: 1-Sentence Session Grid Summaries
-- [ ] Slice 3: Agent Follow-Up Suggestions
-- [ ] Slice 4: Voice Pipelines & TTS Text Cleanup
-- [ ] Slice 5: Internal Generation Runs Settings UI
+- [x] Slice 1: Shared `runInternalGeneration` Runner & Settings API
+- [x] Slice 2: 1-Sentence Session Grid Summaries
+- [x] Slice 3: Agent Follow-Up Suggestions
+- [x] Slice 4: Voice Pipelines & TTS Text Cleanup
+- [x] Slice 5: Internal Generation Runs Settings UI

@@ -111,8 +111,19 @@ export interface Session {
   pausedReason?: string | null;
   pausedAt?: string | null;
   lastMessagePreview?: string | null;
+  summary?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface InternalGenerationConfig {
+  enabled: boolean;
+  engineType: 'direct-openai' | 'harness';
+  providerId?: string;
+  harness?: string;
+  model?: string;
+  systemPrompt: string;
+  timeoutMs: number;
 }
 export interface DirectApiProvider {
   id: string;
@@ -1303,6 +1314,24 @@ export const ernesteApi = {
     update: (json: { primary?: string; fallback?: string }) =>
       readSuccess(rpc.api.settings['title-generation'].$patch({ json })),
   },
+  internalGeneration: {
+    get: () =>
+      readJson<{ summary: InternalGenerationConfig; followUps: InternalGenerationConfig }>(
+        fetch('/api/settings/internal-generation', { credentials: 'same-origin' }),
+      ),
+    update: (json: {
+      summary?: Partial<InternalGenerationConfig>;
+      followUps?: Partial<InternalGenerationConfig>;
+    }) =>
+      readJson<{ summary: InternalGenerationConfig; followUps: InternalGenerationConfig }>(
+        fetch('/api/settings/internal-generation', {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(json),
+        }),
+      ),
+  },
   routers: {
     list: () => readSuccess(rpc.api.routers.$get()),
     create: (json: {
@@ -1641,6 +1670,8 @@ type WorkspaceEvents = {
   handoff: { sessionId: string; from: string; to: string; tier: string };
   'sandbox:status': { harness: HarnessType; status: 'running' | 'stopped' };
   'session:paused': { sessionId: string; reason: string; pausedAt: string; error?: string };
+  'session:summary': { sessionId: string; summary: string };
+  'session:follow_ups': { sessionId: string; messageId: string; suggestions: string[] };
   'session:resumed': { sessionId: string; harnessSessionId?: string; resumedAt?: string };
   'approval:created': ApprovalRequest;
   'approval:resolved':

@@ -26,9 +26,15 @@ import {
   voiceRequest,
   type VoiceInputProvider,
   type VoiceOutputProvider,
+  type VoicePipeline,
   type VoiceProviderPlugin,
   type VoiceStatus,
 } from '../lib/voice';
+import { ernesteApi, type DirectApiProvider, type InternalGenerationConfig } from '../lib/api';
+import { InternalGenerationJobEditor } from './InternalGenerationJobEditor';
+
+const DEFAULT_TTS_CLEANUP_PROMPT =
+  'Rewrite the text so it sounds natural when read aloud by a text-to-speech model. Expand numbers, dates, times, currencies, percentages, and common abbreviations into natural spoken words. Remove residual markdown symbols or raw URLs while preserving the exact meaning. Output only the spoken text with no commentary.';
 
 function makeId(prefix: string) {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -48,8 +54,34 @@ export function VoiceSettings() {
   const [status, setStatus] = useState<VoiceStatus>();
   const [inputProviders, setInputProviders] = useState<VoiceInputProvider[]>([]);
   const [outputProviders, setOutputProviders] = useState<VoiceOutputProvider[]>([]);
+  const [pipelines, setPipelines] = useState<VoicePipeline[]>([]);
   const [voicePlugins, setVoicePlugins] = useState<VoiceProviderPlugin[]>([]);
+  const [directProviders, setDirectProviders] = useState<DirectApiProvider[]>([]);
+  const [harnesses, setHarnesses] = useState<Array<{ id: string; label: string }>>([]);
   const [working, setWorking] = useState(false);
+
+  // Voice pipeline dialog state
+  const [pipelineDialogOpen, setPipelineDialogOpen] = useState(false);
+  const [editingPipelineId, setEditingPipelineId] = useState<string | null>(null);
+  const [pipelineName, setPipelineName] = useState('');
+  const [pipelineOutputId, setPipelineOutputId] = useState('');
+  const [pipelineVoice, setPipelineVoice] = useState('');
+  const [pipelineCleanup, setPipelineCleanup] = useState<InternalGenerationConfig>({
+    enabled: true,
+    engineType: 'direct-openai',
+    systemPrompt: DEFAULT_TTS_CLEANUP_PROMPT,
+    timeoutMs: 8000,
+  });
+  const [cleanupSample, setCleanupSample] = useState(
+    'The API returned 404 at 14:30 UTC on 2026-12-18, costing $1,250.50 (15.4% over budget).',
+  );
+  const [cleanupTestBusy, setCleanupTestBusy] = useState(false);
+  const [cleanupTestResult, setCleanupTestResult] = useState<{
+    cleanedText: string;
+    latencyMs: number;
+    usedFallback: boolean;
+    error?: string;
+  } | null>(null);
 
   // AIR Voice plugin dialog state
   const [airDialogOpen, setAirDialogOpen] = useState(false);
@@ -118,12 +150,25 @@ export function VoiceSettings() {
     setInputProviders(result.providers ?? []);
     const outputs = result.outputProviders ?? [];
     setOutputProviders(outputs);
+    setPipelines(result.pipelines ?? []);
     setVoicePlugins(result.plugins ?? []);
     syncBrowserVoicePreference(outputs);
   }
 
   useEffect(() => {
     void load().catch((error) => setNotice(error.message));
+    void ernesteApi.directApi
+      .list()
+      .then((res) => setDirectProviders(res.providers as DirectApiProvider[]))
+      .catch(() => {});
+    void ernesteApi.sandboxes
+      .list()
+      .then((res) =>
+        setHarnesses(
+          (res.sandboxes ?? []).map((s) => ({ id: s.harness, label: s.name || s.harness })),
+        ),
+      )
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -138,13 +183,18 @@ export function VoiceSettings() {
     nextInputs: VoiceInputProvider[],
     nextOutputs: VoiceOutputProvider[],
     successMessage?: string,
+    nextPipelines: VoicePipeline[] = pipelines,
   ) {
     setWorking(true);
     setNotice('');
     try {
       await voiceRequest('settings', {
         method: 'PUT',
-        body: JSON.stringify({ providers: nextInputs, outputProviders: nextOutputs }),
+        body: JSON.stringify({
+          providers: nextInputs,
+          outputProviders: nextOutputs,
+          pipelines: nextPipelines,
+        }),
       });
       window.dispatchEvent(new Event('erneste:voice-settings'));
       await load();
@@ -153,6 +203,93 @@ export function VoiceSettings() {
       setNotice(error instanceof Error ? error.message : 'Voice request failed.');
     } finally {
       setWorking(false);
+    }
+  }
+
+  function openAddPipeline() {
+    setEditingPipelineId(null);
+    setPipelineName('');
+    setPipelineOutputId(outputProviders[0]?.id ?? '');
+    setPipelineVoice('');
+    setPipelineCleanup({
+      enabled: true,
+      engineType: 'direct-openai',
+      providerId: directProviders.find((d) => d.kind === 'openai' && d.enabled)?.id ?? '',
+      model: directProviders.find((d) => d.kind === 'openai' && d.enabled)?.modelId ?? '',
+      systemPrompt: DEFAULT_TTS_CLEANUP_PROMPT,
+      timeoutMs: 8000,
+    });
+    setCleanupTestResult(null);
+    setPipelineDialogOpen(true);
+  }
+
+  function openEditPipeline(p: VoicePipeline) {
+    setEditingPipelineId(p.id);
+    setPipelineName(p.name);
+    setPipelineOutputId(p.outputProviderId);
+    setPipelineVoice(p.voice ?? '');
+    setPipelineCleanup({ ...p.cleanup });
+    setCleanupTestResult(null);
+    setPipelineDialogOpen(true);
+  }
+
+  async function savePipelineDialog() {
+    const trimmedName = pipelineName.trim();
+    if (!trimmedName || !pipelineOutputId) {
+      setNotice('Pipeline name and target Voice Output provider are required.');
+      return;
+    }
+    const existing = editingPipelineId
+      ? pipelines.find((p) => p.id === editingPipelineId)
+      : undefined;
+    const nextItem: VoicePipeline = {
+      id: editingPipelineId ?? makeId('pipe'),
+      name: trimmedName,
+      kind: 'tts',
+      active: existing?.active ?? pipelines.length === 0,
+      outputProviderId: pipelineOutputId,
+      ...(pipelineVoice.trim() ? { voice: pipelineVoice.trim() } : {}),
+      cleanup: pipelineCleanup,
+    };
+    const nextPipelines = editingPipelineId
+      ? pipelines.map((p) => (p.id === editingPipelineId ? nextItem : p))
+      : [...pipelines, nextItem];
+    setPipelineDialogOpen(false);
+    await persist(
+      inputProviders,
+      outputProviders,
+      `Saved voice pipeline "${trimmedName}".`,
+      nextPipelines,
+    );
+  }
+
+  async function runCleanupTest() {
+    if (!cleanupSample.trim()) return;
+    setCleanupTestBusy(true);
+    setCleanupTestResult(null);
+    try {
+      const res = await voiceRequest<{
+        cleanedText: string;
+        latencyMs: number;
+        usedFallback: boolean;
+        error?: string;
+      }>('pipelines/test-cleanup', {
+        method: 'POST',
+        body: JSON.stringify({
+          text: cleanupSample.trim(),
+          cleanup: pipelineCleanup,
+        }),
+      });
+      setCleanupTestResult(res);
+    } catch (err) {
+      setCleanupTestResult({
+        cleanedText: cleanupSample.trim(),
+        latencyMs: 0,
+        usedFallback: true,
+        error: err instanceof Error ? err.message : 'Cleanup test failed',
+      });
+    } finally {
+      setCleanupTestBusy(false);
     }
   }
 
@@ -910,6 +1047,97 @@ export function VoiceSettings() {
 
       <section className="space-y-2">
         <div className="tools-section-heading">
+          <h3>Voice pipelines</h3>
+          {status?.canConfigure && (
+            <button
+              type="button"
+              aria-label="Add voice pipeline"
+              disabled={working || outputProviders.length === 0}
+              onClick={openAddPipeline}
+            >
+              <Plus size={18} />
+            </button>
+          )}
+        </div>
+        <p className="text-xs text-[var(--muted)]">
+          Chain an optional text-cleanup pass (Direct API or tool-free ACP) before sending text to a TTS output provider.
+        </p>
+        {status?.canConfigure && pipelines.length === 0 && (
+          <p>No voice pipelines configured.</p>
+        )}
+        {status?.canConfigure && pipelines.length > 0 && (
+          <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3">
+            {pipelines.map((p) => {
+              const targetOut = outputProviders.find((o) => o.id === p.outputProviderId);
+              const engineBadge = !p.cleanup.enabled
+                ? 'Cleanup off'
+                : p.cleanup.engineType === 'harness'
+                  ? `ACP · ${p.cleanup.harness || 'Harness'} (no tools)`
+                  : `Direct API · ${p.cleanup.model || 'default'}`;
+              return (
+                <div
+                  className="group col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
+                  key={p.id}
+                >
+                  <Switch
+                    aria-label={`Activate ${p.name}`}
+                    checked={p.active}
+                    disabled={working}
+                    onCheckedChange={(checked) => {
+                      const next = pipelines.map((item) => ({
+                        ...item,
+                        active: item.id === p.id ? checked : false,
+                      }));
+                      void persist(inputProviders, outputProviders, undefined, next);
+                    }}
+                  />
+                  <span className="min-w-0">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="truncate font-medium">{p.name}</span>
+                      <Badge className="shrink-0 px-1.5 py-0 text-[10px]">{engineBadge}</Badge>
+                    </span>
+                    <small className="block truncate text-[var(--muted)]">
+                      Output → {targetOut?.name ?? p.outputProviderId}
+                      {p.voice ? ` (${p.voice})` : ''}
+                    </small>
+                  </span>
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <button type="button" className="icon-btn" aria-label={`Actions for ${p.name}`}>
+                        <MoreHorizontal size={16} />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverPortal>
+                      <PopoverContent align="end" className="w-36 p-1">
+                        <button
+                          type="button"
+                          className="w-full rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--card)]"
+                          onClick={() => openEditPipeline(p)}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="w-full rounded px-2 py-1.5 text-left text-xs text-red-400 hover:bg-[var(--card)]"
+                          onClick={() => {
+                            const next = pipelines.filter((item) => item.id !== p.id);
+                            void persist(inputProviders, outputProviders, `Removed "${p.name}".`, next);
+                          }}
+                        >
+                          Delete
+                        </button>
+                      </PopoverContent>
+                    </PopoverPortal>
+                  </Popover>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section className="space-y-2">
+        <div className="tools-section-heading">
           <h3>Voice provider plugins</h3>
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3">
@@ -1607,6 +1835,106 @@ export function VoiceSettings() {
                       : 'Connect'}
                 </Button>
               </div>
+            </div>
+          </DialogContent>
+        </DialogPortal>
+      </Dialog>
+
+      <Dialog open={pipelineDialogOpen} onOpenChange={setPipelineDialogOpen}>
+        <DialogPortal>
+          <DialogOverlay className="overlay nested-overlay" />
+          <DialogContent className="modal nested-dialog max-w-xl space-y-3" aria-describedby={undefined}>
+            <DialogTitle>
+              {editingPipelineId ? 'Edit voice pipeline' : 'Add voice pipeline'}
+            </DialogTitle>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="block space-y-1 text-xs">
+                <span>Pipeline name</span>
+                <Input
+                  value={pipelineName}
+                  placeholder="Natural Read Aloud"
+                  onChange={(e) => setPipelineName(e.target.value)}
+                />
+              </label>
+              <label className="block space-y-1 text-xs">
+                <span>Target Voice Output</span>
+                <select
+                  value={pipelineOutputId}
+                  onChange={(e) => setPipelineOutputId(e.target.value)}
+                >
+                  {outputProviders.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label className="block space-y-1 text-xs">
+              <span>Voice override (optional)</span>
+              <Input
+                value={pipelineVoice}
+                placeholder="Leave blank to use output provider default"
+                onChange={(e) => setPipelineVoice(e.target.value)}
+              />
+            </label>
+
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--card)]/40 p-3">
+              <InternalGenerationJobEditor
+                title="TTS Cleanup Pass"
+                toggleLabel="Enable cleanup"
+                value={pipelineCleanup}
+                defaultPrompt={DEFAULT_TTS_CLEANUP_PROMPT}
+                directProviders={directProviders.filter((dp) => dp.kind === 'openai')}
+                harnesses={harnesses}
+                onChange={setPipelineCleanup}
+              />
+            </div>
+
+            {pipelineCleanup.enabled && (
+              <div className="space-y-2 rounded-lg border border-dashed border-[var(--border)] p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium">Test cleanup pass</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={cleanupTestBusy || !cleanupSample.trim()}
+                    onClick={() => void runCleanupTest()}
+                  >
+                    {cleanupTestBusy ? 'Testing…' : 'Run test'}
+                  </Button>
+                </div>
+                <textarea
+                  rows={2}
+                  className="w-full rounded border border-[var(--border)] bg-[var(--bg)] p-2 text-xs"
+                  value={cleanupSample}
+                  onChange={(e) => setCleanupSample(e.target.value)}
+                />
+                {cleanupTestResult && (
+                  <div className="rounded bg-[var(--card)] p-2 text-xs space-y-1">
+                    <div className="flex items-center justify-between text-[11px] text-[var(--muted)]">
+                      <span>
+                        {cleanupTestResult.usedFallback ? 'Fallback (original text)' : 'Cleaned spoken text'}
+                      </span>
+                      <span>{cleanupTestResult.latencyMs} ms</span>
+                    </div>
+                    <p>{cleanupTestResult.cleanedText}</p>
+                    {cleanupTestResult.error && (
+                      <p className="text-[11px] text-amber-400">{cleanupTestResult.error}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="ghost" onClick={() => setPipelineDialogOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="button" disabled={working} onClick={() => void savePipelineDialog()}>
+                Save pipeline
+              </Button>
             </div>
           </DialogContent>
         </DialogPortal>

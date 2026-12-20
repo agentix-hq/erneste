@@ -1,4 +1,11 @@
 import { VoiceSettings } from './VoiceSettings';
+import { InternalGenerationJobEditor } from './InternalGenerationJobEditor';
+
+const DEFAULT_SUMMARY_PROMPT =
+  'Summarize the latest exchange in one very brief plain-text sentence (no markdown, no bullet points, no quotes, under 100 characters) suitable for a compact session card.';
+
+const DEFAULT_FOLLOWUPS_PROMPT =
+  'Given the latest user and assistant exchange, suggest 0 to 3 concise, concrete follow-up prompts the user might send next (under 80 characters each, written from the user perspective). Return ONLY valid JSON in the form {"suggestions": ["..."]}. If nothing concrete is needed, return {"suggestions": []}.';
 import { TestPipelinesSettings } from './TestPipelinesSettings';
 import { SkillsSettings } from './SkillsSettings';
 import { SandboxProxyProfileSection } from './SandboxProxyProfileSection';
@@ -13,6 +20,7 @@ import {
   type AntigravityQuotaResponse,
   type ApprovedPluginArtifactItem,
   type DirectApiProvider,
+  type InternalGenerationConfig,
   type PluginRegistryItem,
   type ProviderWarmupConfig,
   type RouterConfig,
@@ -140,6 +148,18 @@ export function SettingsModal({
   );
   const [titleGenPrimary, setTitleGenPrimary] = useState('harness-default');
   const [titleGenFallback, setTitleGenFallback] = useState('');
+  const [summaryGenConfig, setSummaryGenConfig] = useState<InternalGenerationConfig>({
+    enabled: false,
+    engineType: 'direct-openai',
+    systemPrompt: DEFAULT_SUMMARY_PROMPT,
+    timeoutMs: 8000,
+  });
+  const [followUpGenConfig, setFollowUpGenConfig] = useState<InternalGenerationConfig>({
+    enabled: false,
+    engineType: 'direct-openai',
+    systemPrompt: DEFAULT_FOLLOWUPS_PROMPT,
+    timeoutMs: 8000,
+  });
   const [directProviders, setDirectProviders] = useState<DirectApiProvider[]>([]);
   const [routersList, setRoutersList] = useState<RouterConfig[]>([]);
   const [routerModal, setRouterModal] = useState<null | { router?: RouterConfig }>(null);
@@ -391,7 +411,7 @@ export function SettingsModal({
         window.location.reload();
         return;
       }
-      const [t, m, p, w, l, r, tk, aa, px, dapi, rts, tg] = await Promise.all([
+      const [t, m, p, w, l, r, tk, aa, px, dapi, rts, tg, ig] = await Promise.all([
         ernesteApi.bearerTokens.list(),
         ernesteApi.remoteMcps.list(),
         ernesteApi.plugins.list(),
@@ -408,6 +428,7 @@ export function SettingsModal({
         ernesteApi.directApi.list(),
         ernesteApi.routers.list(),
         ernesteApi.titleGeneration.get(),
+        ernesteApi.internalGeneration.get().catch(() => null),
       ]);
       setSigned(session?.user?.email || '');
       setAccountName(session.user.name);
@@ -433,6 +454,8 @@ export function SettingsModal({
       setRoutersList(rts.routers as RouterConfig[]);
       setTitleGenPrimary(tg.primary || 'harness-default');
       setTitleGenFallback(tg.fallback || '');
+      if (ig?.summary) setSummaryGenConfig(ig.summary);
+      if (ig?.followUps) setFollowUpGenConfig(ig.followUps);
     } catch (e) {
       onError(String(e));
     }
@@ -1144,6 +1167,42 @@ export function SettingsModal({
                         )),
                       )}
                   </select>
+                </div>
+                <div className="space-y-4 border-t border-[var(--border)] pt-4">
+                  <div>
+                    <h4 className="text-sm font-medium">Internal Generation Runs</h4>
+                    <p className="text-xs text-[var(--muted)]">
+                      Auxiliary LLM passes using Direct API or a tool-free ACP harness. Failures fall back gracefully.
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--card)]/40 p-3">
+                    <InternalGenerationJobEditor
+                      title="Session Grid Summary"
+                      description="Summarize each completed message into one brief plain-text sentence for the Recent Sessions grid."
+                      value={summaryGenConfig}
+                      defaultPrompt={DEFAULT_SUMMARY_PROMPT}
+                      directProviders={directProviders.filter((dp) => dp.kind === 'openai')}
+                      harnesses={sandboxes.map((s) => ({ id: s.harness, label: s.name || s.harness }))}
+                      onChange={(next) => {
+                        setSummaryGenConfig(next);
+                        void run(() => ernesteApi.internalGeneration.update({ summary: next }));
+                      }}
+                    />
+                  </div>
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--card)]/40 p-3">
+                    <InternalGenerationJobEditor
+                      title="Follow-Up Suggestions"
+                      description="Generate 0–3 clickable follow-up prompts below the latest assistant reply to pre-fill the composer."
+                      value={followUpGenConfig}
+                      defaultPrompt={DEFAULT_FOLLOWUPS_PROMPT}
+                      directProviders={directProviders.filter((dp) => dp.kind === 'openai')}
+                      harnesses={sandboxes.map((s) => ({ id: s.harness, label: s.name || s.harness }))}
+                      onChange={(next) => {
+                        setFollowUpGenConfig(next);
+                        void run(() => ernesteApi.internalGeneration.update({ followUps: next }));
+                      }}
+                    />
+                  </div>
                 </div>
                 <div className="space-y-2">
                   <label htmlFor="default-session-agent" className="block text-sm font-medium">

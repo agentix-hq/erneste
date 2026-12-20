@@ -56,6 +56,7 @@ export function RecentSessionsGrid({
           const isRunning = session.status === 'active';
           const isWaiting = session.status === 'waiting_approval';
           const snippet =
+            session.summary?.trim() ||
             session.lastMessagePreview?.trim() ||
             [session.harness, session.model].filter(Boolean).join(' · ');
 

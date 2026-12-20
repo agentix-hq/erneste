@@ -23,6 +23,24 @@ export type VoiceOutputProvider =
   | { id: string; name: string; active: boolean; provider: 'wyoming'; host: string; port: number; voice?: string }
   | { id: string; name: string; active: boolean; provider: 'gemini'; baseUrl?: string; model: string; voice?: string; allowInsecureCerts?: boolean; hasKey?: boolean; apiKey?: string };
 
+export type VoicePipeline = {
+  id: string;
+  name: string;
+  kind: 'tts';
+  active: boolean;
+  outputProviderId: string;
+  voice?: string;
+  cleanup: {
+    enabled: boolean;
+    engineType: 'direct-openai' | 'harness';
+    providerId?: string;
+    harness?: string;
+    model?: string;
+    systemPrompt: string;
+    timeoutMs: number;
+  };
+};
+
 export const GEMINI_TTS_MODELS = [
   'gemini-2.5-flash-preview-tts',
   'gemini-2.5-pro-preview-tts',
@@ -153,6 +171,7 @@ export type VoiceStatus = {
   settings?: VoiceSettings;
   providers?: VoiceInputProvider[];
   outputProviders?: VoiceOutputProvider[];
+  pipelines?: VoicePipeline[];
   plugins?: VoiceProviderPlugin[];
 };
 
@@ -456,6 +475,7 @@ export const voicePreference = 'erneste:speech-voice';
 
 export type SpeechOverride = {
   providerId?: string;
+  pipelineId?: string;
   voice?: string;
   voiceURI?: string;
 };
@@ -483,6 +503,9 @@ export function useSpeech() {
   const [error, setError] = useState('');
   const [outputProviders, setOutputProviders] = useState<VoiceOutputProvider[]>(
     () => cachedVoiceStatus?.outputProviders ?? [],
+  );
+  const [pipelines, setPipelines] = useState<VoicePipeline[]>(
+    () => cachedVoiceStatus?.pipelines ?? [],
   );
   const [canConfigure, setCanConfigure] = useState<boolean>(
     () => Boolean(cachedVoiceStatus?.canConfigure),
@@ -537,6 +560,7 @@ export function useSpeech() {
       void fetchVoiceStatus(force).then((res) => {
         if (!mounted || !res) return;
         setOutputProviders(res.outputProviders ?? []);
+        setPipelines(res.pipelines ?? []);
         setCanConfigure(Boolean(res.canConfigure));
       });
     };
@@ -598,6 +622,7 @@ export function useSpeech() {
     provider: Extract<VoiceOutputProvider, { provider: 'openai' | 'gemini' }>,
     voice: string | undefined,
     controller: AbortController,
+    pipelineId?: string,
   ): Promise<void> {
     const response = await fetch('/api/voice/speak', {
       method: 'POST',
@@ -610,6 +635,7 @@ export function useSpeech() {
         text,
         providerId: provider.id,
         responseFormat: 'wav',
+        ...(pipelineId ? { pipelineId } : {}),
         ...(voice ? { voice } : {}),
       }),
       signal: controller.signal,
@@ -629,6 +655,7 @@ export function useSpeech() {
     voice: string | undefined,
     player: StreamingPcmPlayer,
     controller: AbortController,
+    pipelineId?: string,
   ): Promise<'pcm' | 'fallback-wav'> {
     const response = await fetch('/api/voice/speak', {
       method: 'POST',
@@ -641,6 +668,7 @@ export function useSpeech() {
         text: sentence,
         providerId: provider.id,
         responseFormat: 'pcm',
+        ...(pipelineId ? { pipelineId } : {}),
         ...(voice ? { voice } : {}),
       }),
       signal: controller.signal,
@@ -690,10 +718,29 @@ export function useSpeech() {
     return 'pcm';
   }
 
+  function resolveTarget(override?: SpeechOverride): {
+    provider?: VoiceOutputProvider;
+    pipeline?: VoicePipeline;
+    voice?: string;
+  } {
+    const pipeline = override?.pipelineId
+      ? pipelines.find((p) => p.id === override.pipelineId)
+      : !override?.providerId && override?.voiceURI === undefined
+        ? pipelines.find((p) => p.active)
+        : undefined;
+    const providerId = override?.providerId ?? pipeline?.outputProviderId;
+    const provider = providerId
+      ? outputProviders.find((p) => p.id === providerId)
+      : outputProviders.find((p) => p.active);
+    const voice = override?.voice ?? pipeline?.voice;
+    return { provider, pipeline, voice };
+  }
+
   async function speakServer(
     text: string,
     provider: Extract<VoiceOutputProvider, { provider: 'openai' | 'gemini' }>,
     voiceOverride?: string,
+    pipelineId?: string,
   ) {
     cleanupAudio();
     if (speechSupported) speechSynthesis.cancel();
@@ -711,12 +758,19 @@ export function useSpeech() {
         let usedFallback = false;
         for (let i = 0; i < sentences.length; i++) {
           if (controller.signal.aborted) break;
-          const result = await streamSentencePcm(sentences[i]!, provider, voice, player, controller);
+          const result = await streamSentencePcm(
+            sentences[i]!,
+            provider,
+            voice,
+            player,
+            controller,
+            pipelineId,
+          );
           if (result === 'fallback-wav') {
             player.stop();
             if (pcmPlayerRef.current === player) pcmPlayerRef.current = null;
             const remaining = sentences.slice(i).join(' ');
-            await speakServerWav(remaining, provider, voice, controller);
+            await speakServerWav(remaining, provider, voice, controller, pipelineId);
             usedFallback = true;
             break;
           }
@@ -726,7 +780,7 @@ export function useSpeech() {
           await player.waitUntilDone();
         }
       } else {
-        await speakServerWav(text, provider, voice, controller);
+        await speakServerWav(text, provider, voice, controller, pipelineId);
       }
       if (!controller.signal.aborted) {
         cleanupAudio();
@@ -742,9 +796,7 @@ export function useSpeech() {
   }
 
   function startStream(initialText: string, override?: SpeechOverride) {
-    const target = override?.providerId
-      ? outputProviders.find((p) => p.id === override.providerId)
-      : outputProviders.find((p) => p.active);
+    const { provider: target, pipeline, voice: pipelineVoice } = resolveTarget(override);
 
     if (!target || target.provider !== 'openai' || !canPlayPcmStream()) {
       if (initialText.trim()) {
@@ -771,7 +823,7 @@ export function useSpeech() {
     streamSessionRef.current = session;
     setError('');
     setActive(true);
-    const voice = override?.voice?.trim() || target.voice;
+    const voice = pipelineVoice?.trim() || target.voice;
 
     void (async () => {
       try {
@@ -785,11 +837,18 @@ export function useSpeech() {
             continue;
           }
           const sentence = session.queue.shift()!;
-          const result = await streamSentencePcm(sentence, target, voice, player, controller);
+          const result = await streamSentencePcm(
+            sentence,
+            target,
+            voice,
+            player,
+            controller,
+            pipeline?.id,
+          );
           if (result === 'fallback-wav') {
             player.stop();
             if (pcmPlayerRef.current === player) pcmPlayerRef.current = null;
-            await speakServerWav(sentence, target, voice, controller);
+            await speakServerWav(sentence, target, voice, controller, pipeline?.id);
           }
         }
         if (!controller.signal.aborted && pcmPlayerRef.current === player) {
@@ -836,12 +895,10 @@ export function useSpeech() {
       setError('This reply has no readable text.');
       return;
     }
-    const target = override?.providerId
-      ? outputProviders.find((p) => p.id === override.providerId)
-      : outputProviders.find((p) => p.active);
+    const { provider: target, pipeline, voice: resolvedVoice } = resolveTarget(override);
 
     if (target?.provider === 'openai' || target?.provider === 'gemini') {
-      void speakServer(text.trim(), target, override?.voice);
+      void speakServer(text.trim(), target, resolvedVoice, pipeline?.id);
       return;
     }
 
@@ -867,39 +924,64 @@ export function useSpeech() {
     cleanupAudio();
     speechSynthesis.cancel();
     window.dispatchEvent(new Event('erneste:speech-start'));
-    const chunks = text.trim().match(/.{1,180}(?=\s|$)|.{1,180}/gu)?.map((chunk) => chunk.trim()).filter(Boolean) ?? [];
-    let index = 0;
-    function playNext() {
-      const chunk = chunks[index++];
-      if (!chunk) {
-        playing.current = null;
-        setActive(false);
-        return;
-      }
-      const utterance = new SpeechSynthesisUtterance(chunk);
-      utterance.voice = voice;
-      utterance.lang = voice.lang;
-      utterance.onend = () => {
-        if (playing.current === utterance) playNext();
-      };
-      utterance.onerror = () => {
-        if (playing.current !== utterance) return;
-        playing.current = null;
-        setActive(false);
-        setError('Speech playback failed.');
-      };
-      playing.current = utterance;
-      speechSynthesis.speak(utterance);
-    }
+    const controller = new AbortController();
+    abortRef.current = controller;
     setError('');
     setActive(true);
-    playNext();
+
+    void (async () => {
+      let spokenText = text.trim();
+      if (pipeline?.cleanup.enabled) {
+        try {
+          const res = await fetch('/api/voice/prepare', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'X-Erneste-Voice': '1', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: spokenText, pipelineId: pipeline.id }),
+            signal: controller.signal,
+          });
+          if (res.ok) {
+            const data = (await res.json()) as { text?: string };
+            if (data.text?.trim()) spokenText = data.text.trim();
+          }
+        } catch {
+          // Fail open to original text
+        }
+      }
+      if (controller.signal.aborted) return;
+      const chunks = spokenText.match(/.{1,180}(?=\s|$)|.{1,180}/gu)?.map((chunk) => chunk.trim()).filter(Boolean) ?? [];
+      let index = 0;
+      function playNext() {
+        const chunk = chunks[index++];
+        if (!chunk) {
+          playing.current = null;
+          setActive(false);
+          return;
+        }
+        const utterance = new SpeechSynthesisUtterance(chunk);
+        utterance.voice = voice;
+        utterance.lang = voice.lang;
+        utterance.onend = () => {
+          if (playing.current === utterance) playNext();
+        };
+        utterance.onerror = () => {
+          if (playing.current !== utterance) return;
+          playing.current = null;
+          setActive(false);
+          setError('Speech playback failed.');
+        };
+        playing.current = utterance;
+        speechSynthesis.speak(utterance);
+      }
+      playNext();
+    })();
   }
 
   return {
     active,
     error,
     outputProviders,
+    pipelines,
     canConfigure,
     speak,
     startStream,
