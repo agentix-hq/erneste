@@ -269,34 +269,47 @@ function ToolCallRow({ call }: { call: unknown }) {
   );
 }
 
-function WorkProcessBlock({
+function resolveStartTime(startedAtMs?: number | null): number {
+  return typeof startedAtMs === 'number' && Number.isFinite(startedAtMs) ? startedAtMs : Date.now();
+}
+
+function computeElapsedSeconds(startMs: number): number {
+  return Math.max(0, Math.floor((Date.now() - startMs) / 1000));
+}
+
+export function WorkProcessBlock({
   thinkingText,
   toolCallsJson,
   working,
   initialDurationSeconds,
+  startedAtMs,
 }: {
   thinkingText?: string | null;
   toolCallsJson?: string | null;
   working: boolean;
   initialDurationSeconds?: number | null;
+  startedAtMs?: number | null;
 }) {
   const [expanded, setExpanded] = useState(working);
   const userToggledRef = useRef(false);
-  const startTimeRef = useRef<number | null>(working ? Date.now() : null);
+  const initialStartMs = working ? resolveStartTime(startedAtMs) : null;
+  const startTimeRef = useRef<number | null>(initialStartMs);
   const [elapsedSeconds, setElapsedSeconds] = useState<number | null>(
-    working ? 0 : (initialDurationSeconds ?? null),
+    initialStartMs !== null ? computeElapsedSeconds(initialStartMs) : (initialDurationSeconds ?? null),
   );
 
   useEffect(() => {
     if (working) {
       if (!userToggledRef.current) setExpanded(true);
-      if (startTimeRef.current === null) {
-        startTimeRef.current = Date.now();
-        setElapsedSeconds(0);
+      const hasExplicitStart = typeof startedAtMs === 'number' && Number.isFinite(startedAtMs);
+      if (startTimeRef.current === null || (hasExplicitStart && startTimeRef.current !== startedAtMs)) {
+        const nextStart = hasExplicitStart ? startedAtMs : Date.now();
+        startTimeRef.current = nextStart;
+        setElapsedSeconds(computeElapsedSeconds(nextStart));
       }
       const interval = setInterval(() => {
         if (startTimeRef.current !== null) {
-          setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startTimeRef.current) / 1000)));
+          setElapsedSeconds(computeElapsedSeconds(startTimeRef.current));
         }
       }, 1000);
       return () => clearInterval(interval);
@@ -306,7 +319,7 @@ function WorkProcessBlock({
       startTimeRef.current = null;
       if (!userToggledRef.current) setExpanded(false);
     }
-  }, [working]);
+  }, [working, startedAtMs]);
 
   let calls: unknown[] = [];
   if (toolCallsJson) {
@@ -456,6 +469,7 @@ export function AssistantMessage({
   startingSandbox = false,
   routingState,
   durationSeconds = null,
+  startedAtMs = null,
   runUsage,
   onCopy,
   onRegenerate,
@@ -473,6 +487,7 @@ export function AssistantMessage({
   startingSandbox?: boolean;
   routingState?: RoutingStatus;
   durationSeconds?: number | null;
+  startedAtMs?: number | null;
   runUsage?: RunUsageRecord;
   onCopy?: (content: string) => void;
   onRegenerate?: (messageId: string) => void;
@@ -510,6 +525,7 @@ export function AssistantMessage({
           toolCallsJson={message.toolCallsJson}
           working={isWorking}
           initialDurationSeconds={durationSeconds && durationSeconds > 0 ? durationSeconds : null}
+          startedAtMs={startedAtMs}
         />
       )}
       {showWaiting ? (

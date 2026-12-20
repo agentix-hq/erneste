@@ -963,6 +963,13 @@ export function ChatWorkspace({
               </div>
             ) : (() => {
               const prev = index > 0 ? messages[index - 1] : null;
+              const startedAtMsRaw =
+                prev?.role === 'user' && prev.createdAt
+                  ? new Date(prev.createdAt).getTime()
+                  : m.createdAt
+                    ? new Date(m.createdAt).getTime()
+                    : NaN;
+              const startedAtMs = Number.isFinite(startedAtMsRaw) ? startedAtMsRaw : null;
               const diffSecs =
                 prev?.role === 'user' && prev.createdAt && m.createdAt
                   ? Math.round((new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime()) / 1000)
@@ -980,6 +987,7 @@ export function ChatWorkspace({
                   startingSandbox={startingSandbox}
                   routingState={routingState}
                   durationSeconds={diffSecs}
+                  startedAtMs={startedAtMs}
                   runUsage={usageByMessageId.get(m.id)}
                   onRegenerate={onRegenerateMessage}
                   onFork={onForkMessage}
