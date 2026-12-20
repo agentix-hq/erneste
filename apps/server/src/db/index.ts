@@ -393,6 +393,7 @@ CREATE TABLE IF NOT EXISTS harness_provider_logins (
   label TEXT NOT NULL,
   auth_kind TEXT NOT NULL DEFAULT 'api_key',
   encrypted_secret TEXT,
+  base_url TEXT,
   status TEXT NOT NULL DEFAULT 'disconnected',
   last_checked_at TEXT,
   created_at TEXT NOT NULL,
@@ -621,6 +622,10 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   }
   if (!tokenCols.some((c) => c.name === 'session_id')) {
     sqlite.exec('ALTER TABLE bearer_tokens ADD COLUMN session_id TEXT');
+  }
+  const providerLoginCols = sqlite.query('PRAGMA table_info(harness_provider_logins)').all() as { name: string }[];
+  if (providerLoginCols.length > 0 && !providerLoginCols.some((c) => c.name === 'base_url')) {
+    sqlite.exec('ALTER TABLE harness_provider_logins ADD COLUMN base_url TEXT');
   }
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS workspace_file_versions (

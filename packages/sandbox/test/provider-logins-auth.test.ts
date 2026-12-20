@@ -304,5 +304,28 @@ describe("Provider Login Auth (FX, Pi, OpenCode)", () => {
       expect(res.message).toMatch(/API key/i);
       expect(calls.length).toBe(0);
     });
+
+    test("pi api_key passes PI_PROVIDER and PI_BASE_URL and writes providers map in auth.json", async () => {
+      const secret = "sk-custom-endpoint-key";
+      const { runner, calls } = createMockRunner(() => ({
+        exitCode: 0,
+        stdout: "",
+        stderr: "",
+      }));
+      const res = await new HarnessAuth(runner).connectProviderLogin("pi", {
+        provider: "my-local-llm",
+        authKind: "api_key",
+        apiKey: secret,
+        baseUrl: "http://192.168.1.50:11434/v1",
+      });
+      expect(res.status).toBe("connected");
+      expect(res.started).toBe(true);
+      expect(res.message).not.toContain(secret);
+      expect(calls.length).toBe(1);
+      expect(calls[0]).toContain("PI_PROVIDER=my-local-llm");
+      expect(calls[0]).toContain("PI_BASE_URL=http://192.168.1.50:11434/v1");
+      expect(calls[0].join(" ")).toContain("/home/agent/.pi/auth.json");
+      expect(calls[0].join(" ")).toContain("data.providers=providers");
+    });
   });
 });

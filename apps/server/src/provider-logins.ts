@@ -17,6 +17,7 @@ export interface ProviderLoginItem {
   label: string;
   authKind: ProviderLoginAuthKind;
   hasSecret: boolean;
+  baseUrl: string | null;
   status: ProviderLoginStatus;
   lastCheckedAt: string | null;
   createdAt: string;
@@ -52,6 +53,30 @@ function matchesHarnessRef(value: string | null | undefined, harness: SupportedP
   return value === harness || value.startsWith(`${harness}:`) || value.startsWith(`${harness}-`);
 }
 
+function parseOptionalBaseUrl(
+  value: unknown,
+): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (value === undefined || value === null) {
+    return { ok: true, value: null };
+  }
+  if (typeof value !== 'string') {
+    return { ok: false, error: 'baseUrl must be a string' };
+  }
+  const trimmed = value.trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    return { ok: true, value: null };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, error: 'baseUrl must start with http:// or https://' };
+    }
+    return { ok: true, value: trimmed };
+  } catch {
+    return { ok: false, error: 'baseUrl must be a valid http:// or https:// URL' };
+  }
+}
+
 export function serializeProviderLogin(row: typeof schema.harnessProviderLogins.$inferSelect): ProviderLoginItem {
   return {
     id: row.id,
@@ -60,6 +85,7 @@ export function serializeProviderLogin(row: typeof schema.harnessProviderLogins.
     label: row.label,
     authKind: row.authKind as ProviderLoginAuthKind,
     hasSecret: Boolean(row.encryptedSecret),
+    baseUrl: row.baseUrl ?? null,
     status: row.status as ProviderLoginStatus,
     lastCheckedAt: row.lastCheckedAt ?? null,
     createdAt: row.createdAt,
@@ -174,6 +200,7 @@ export function registerProviderLoginRoutes(
       label?: unknown;
       authKind?: unknown;
       secret?: unknown;
+      baseUrl?: unknown;
     };
 
     const provider = typeof body.provider === 'string' ? body.provider.trim() : '';
@@ -188,6 +215,12 @@ export function registerProviderLoginRoutes(
       return c.json({ error: 'authKind must be "oauth_native" or "api_key"' }, 400);
     }
 
+    const parsedBaseUrl = parseOptionalBaseUrl(body.baseUrl);
+    if (!parsedBaseUrl.ok) {
+      return c.json({ error: parsedBaseUrl.error }, 400);
+    }
+    const baseUrl = parsedBaseUrl.value;
+
     const rawSecret = typeof body.secret === 'string' ? body.secret.trim() : '';
     const encryptedSecret = rawSecret ? encryptSecret(rawSecret, getOAuthSecretKey()) : null;
     const now = new Date().toISOString();
@@ -201,6 +234,7 @@ export function registerProviderLoginRoutes(
           provider,
           authKind: body.authKind,
           apiKey: rawSecret || undefined,
+          baseUrl: baseUrl ?? undefined,
         });
         status = flow.status;
         lastCheckedAt = now;
@@ -231,6 +265,7 @@ export function registerProviderLoginRoutes(
       label,
       authKind: body.authKind,
       encryptedSecret,
+      baseUrl,
       status,
       lastCheckedAt,
       createdAt: now,
@@ -276,6 +311,7 @@ export function registerProviderLoginRoutes(
       provider?: unknown;
       authKind?: unknown;
       secret?: unknown;
+      baseUrl?: unknown;
       reconnect?: unknown;
     };
 
@@ -291,6 +327,17 @@ export function registerProviderLoginRoutes(
       nextAuthKind = body.authKind;
     }
 
+    let nextBaseUrl = existing.baseUrl ?? null;
+    let baseUrlUpdated = false;
+    if (body.baseUrl !== undefined) {
+      const parsedBaseUrl = parseOptionalBaseUrl(body.baseUrl);
+      if (!parsedBaseUrl.ok) {
+        return c.json({ error: parsedBaseUrl.error }, 400);
+      }
+      nextBaseUrl = parsedBaseUrl.value;
+      baseUrlUpdated = nextBaseUrl !== (existing.baseUrl ?? null);
+    }
+
     let nextEncryptedSecret = existing.encryptedSecret;
     let secretUpdated = false;
     if (typeof body.secret === 'string' && body.secret.trim().length > 0) {
@@ -304,7 +351,7 @@ export function registerProviderLoginRoutes(
     let nextLastCheckedAt = existing.lastCheckedAt;
     let authFlow: ProviderLoginAuthFlow | undefined;
 
-    if (harnessAuth && (reconnect || secretUpdated)) {
+    if (harnessAuth && (reconnect || secretUpdated || baseUrlUpdated)) {
       nextLastCheckedAt = now;
       const decryptedKey =
         nextAuthKind === 'api_key' && nextEncryptedSecret
@@ -315,6 +362,7 @@ export function registerProviderLoginRoutes(
           provider: nextProvider,
           authKind: nextAuthKind,
           apiKey: decryptedKey,
+          baseUrl: nextBaseUrl ?? undefined,
         });
         nextStatus = flow.status;
         authFlow = {
@@ -361,6 +409,7 @@ export function registerProviderLoginRoutes(
         provider: nextProvider,
         authKind: nextAuthKind,
         encryptedSecret: nextEncryptedSecret,
+        baseUrl: nextBaseUrl,
         status: nextStatus,
         lastCheckedAt: nextLastCheckedAt,
         updatedAt: now,

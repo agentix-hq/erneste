@@ -386,4 +386,102 @@ describe('Harness Provider Logins API', () => {
     expect(keyText).not.toContain(rawKey);
     expect(connectCalls[2]?.apiKey).toBe(rawKey);
   });
+
+  it('persists, validates, updates, clears, and forwards optional baseUrl', async () => {
+    const db = createDb(':memory:');
+    const app = new Hono();
+    const connectCalls: Array<{
+      harness: string;
+      provider: string;
+      authKind: string;
+      apiKey?: string;
+      baseUrl?: string;
+    }> = [];
+
+    const mockHarnessAuth = {
+      async checkProviderLoginStatus() {
+        return 'connected' as const;
+      },
+      async connectProviderLogin(
+        harness: string,
+        opts: { provider: string; authKind: string; apiKey?: string; baseUrl?: string },
+      ) {
+        connectCalls.push({ harness, ...opts });
+        return { status: 'connected' as const, started: true, message: 'ok' };
+      },
+    };
+
+    registerProviderLoginRoutes(app, { db, harnessAuth: mockHarnessAuth as never });
+
+    // Invalid baseUrl rejected
+    const badRes = await app.request('/api/harnesses/pi/provider-logins', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'local-llm',
+        label: 'Local LLM',
+        authKind: 'api_key',
+        secret: 'sk-test-123',
+        baseUrl: 'ftp://bad.example.com/v1',
+      }),
+    });
+    expect(badRes.status).toBe(400);
+
+    // Valid baseUrl normalized (trailing slashes stripped) and forwarded to harnessAuth
+    const createRes = await app.request('/api/harnesses/pi/provider-logins', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        provider: 'local-llm',
+        label: 'Local LLM',
+        authKind: 'api_key',
+        secret: 'sk-test-123',
+        baseUrl: 'http://192.168.1.50:1234/v1///',
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as { login: { id: string; baseUrl: string | null } };
+    expect(created.login.baseUrl).toBe('http://192.168.1.50:1234/v1');
+    expect(connectCalls[0]).toEqual({
+      harness: 'pi',
+      provider: 'local-llm',
+      authKind: 'api_key',
+      apiKey: 'sk-test-123',
+      baseUrl: 'http://192.168.1.50:1234/v1',
+    });
+
+    // PATCH updates baseUrl and triggers reconnect with new baseUrl
+    const patchRes = await app.request(`/api/harnesses/pi/provider-logins/${created.login.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ baseUrl: 'https://proxy.example.com/v1/' }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patched = (await patchRes.json()) as { login: { baseUrl: string | null } };
+    expect(patched.login.baseUrl).toBe('https://proxy.example.com/v1');
+    expect(connectCalls[1]).toEqual({
+      harness: 'pi',
+      provider: 'local-llm',
+      authKind: 'api_key',
+      apiKey: 'sk-test-123',
+      baseUrl: 'https://proxy.example.com/v1',
+    });
+
+    // PATCH clears baseUrl with empty string
+    const clearRes = await app.request(`/api/harnesses/pi/provider-logins/${created.login.id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ baseUrl: '' }),
+    });
+    expect(clearRes.status).toBe(200);
+    const cleared = (await clearRes.json()) as { login: { baseUrl: string | null } };
+    expect(cleared.login.baseUrl).toBeNull();
+    expect(connectCalls[2]).toEqual({
+      harness: 'pi',
+      provider: 'local-llm',
+      authKind: 'api_key',
+      apiKey: 'sk-test-123',
+      baseUrl: undefined,
+    });
+  });
 });

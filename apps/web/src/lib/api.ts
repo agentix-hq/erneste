@@ -266,6 +266,7 @@ export interface ProviderLoginItem {
   label: string;
   authKind: ProviderLoginAuthKind;
   hasSecret: boolean;
+  baseUrl?: string | null;
   status: ProviderLoginStatus;
   lastCheckedAt: string | null;
   createdAt: string;
@@ -1158,6 +1159,7 @@ export const ernesteApi = {
         label: string;
         authKind: ProviderLoginAuthKind;
         secret?: string;
+        baseUrl?: string | null;
       },
     ) =>
       readJson<{
@@ -1178,6 +1180,7 @@ export const ernesteApi = {
         provider?: string;
         label?: string;
         secret?: string;
+        baseUrl?: string | null;
         reconnect?: boolean;
       },
     ) =>

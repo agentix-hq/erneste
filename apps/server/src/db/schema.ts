@@ -440,6 +440,7 @@ export const harnessProviderLogins = sqliteTable('harness_provider_logins', {
   label: text('label').notNull(),
   authKind: text('auth_kind').notNull().default('api_key'),
   encryptedSecret: text('encrypted_secret'),
+  baseUrl: text('base_url'),
   status: text('status').notNull().default('disconnected'),
   lastCheckedAt: text('last_checked_at'),
   createdAt: text('created_at').notNull(),
