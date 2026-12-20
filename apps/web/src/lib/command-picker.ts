@@ -3,6 +3,7 @@ import type { Skill } from './api';
 export interface TriggerMatch {
   trigger: '/' | '$';
   query: string;
+  skillPrefix?: '/skill:';
   startIndex: number;
   endIndex: number;
 }
@@ -45,6 +46,12 @@ export const DEFAULT_SLASH_COMMANDS: SlashCommandItem[] = [
     label: '/document',
     description: 'Create or update a Markdown document in the workspace',
   },
+  {
+    id: 'skill',
+    command: '/skill:',
+    label: '/skill',
+    description: 'Enable an assigned skill (/skill:SKILL_NAME)',
+  },
 ];
 
 /**
@@ -72,6 +79,19 @@ export function detectTrigger(
     return null;
   }
 
+  if (firstChar === '/') {
+    const skillMatch = /^\/skill(?::(.*))?$/i.exec(token);
+    if (skillMatch) {
+      return {
+        trigger: '$',
+        query: skillMatch[1] ?? '',
+        skillPrefix: '/skill:',
+        startIndex: tokenStart,
+        endIndex: clampedCursor,
+      };
+    }
+  }
+
   return {
     trigger: firstChar,
     query: token.slice(1),
@@ -81,13 +101,14 @@ export function detectTrigger(
 }
 
 /**
- * Filters slash commands (for `/`) or assigned skills (for `$`) by case-insensitive query.
+ * Filters slash commands (for `/`) or assigned skills (for `$` or `/skill:`) by case-insensitive query.
  */
 export function filterUnifiedItems(
   trigger: '/' | '$',
   query: string,
   commands: SlashCommandItem[] = DEFAULT_SLASH_COMMANDS,
   skills: Skill[] = [],
+  skillPrefix: '$' | '/skill:' = '$',
 ): UnifiedPickerItem[] {
   const q = query.trim().toLowerCase();
 
@@ -125,21 +146,21 @@ export function filterUnifiedItems(
     .map((skill) => ({
       kind: 'skill',
       id: skill.id,
-      label: `$${skill.slug}`,
+      label: `${skillPrefix}${skill.slug}`,
       description: skill.description || skill.name,
-      insertion: `$${skill.slug}`,
+      insertion: `${skillPrefix}${skill.slug}`,
       skill,
     }));
 }
 
 /**
- * Extracts unique `$slug` tokens invoked in a prompt string.
- * Only matches `$` at the start of the string or preceded by whitespace.
+ * Extracts unique `$slug` and `/skill:slug` tokens invoked in a prompt string.
+ * Only matches tokens at the start of the string or preceded by whitespace.
  */
 export function extractInvokedSkillSlugs(text: string): string[] {
   const slugs: string[] = [];
   const seen = new Set<string>();
-  const regex = /(?:^|\s)\$([a-zA-Z0-9][a-zA-Z0-9_-]*)/g;
+  const regex = /(?:^|\s)(?:\$|\/skill:)([a-zA-Z0-9][a-zA-Z0-9_-]*)/gi;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(text)) !== null) {
     const slug = match[1].toLowerCase();
@@ -162,7 +183,7 @@ export function applyPickerSelection(
 ): { nextText: string; nextCursor: number } {
   const before = text.slice(0, triggerMatch.startIndex);
   const after = text.slice(triggerMatch.endIndex);
-  const needsSpace = after.length === 0 || !/^\s/.test(after);
+  const needsSpace = !insertion.endsWith(':') && (after.length === 0 || !/^\s/.test(after));
   const inserted = needsSpace ? `${insertion} ` : insertion;
   const nextText = `${before}${inserted}${after}`;
   const nextCursor = before.length + inserted.length;

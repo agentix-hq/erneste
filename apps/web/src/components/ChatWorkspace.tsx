@@ -1,7 +1,7 @@
 import { Mic } from 'lucide-react';
 import { useDictation, voiceRequest, type VoiceStatus } from '../lib/voice';
 import { VoiceComposerStrip } from './VoiceComposerStrip';
-import { AssistantMessage, WaitingMarker, formatTokenCount, type RoutingStatus } from './AssistantMessage';
+import { AssistantMessage, WaitingMarker, type RoutingStatus } from './AssistantMessage';
 import { EditedFilesGrid } from './EditedFilesGrid';
 import { WorkspaceFilePanel } from './WorkspaceFilePanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -389,6 +389,7 @@ export function ChatWorkspace({
         triggerMatch.query,
         DEFAULT_SLASH_COMMANDS,
         assignedSkills,
+        triggerMatch.skillPrefix,
       )
     : [];
   const pickerOpen = Boolean(triggerMatch);
@@ -765,21 +766,6 @@ export function ChatWorkspace({
           <span className="shrink-0 text-[#77746d]">/</span>
           <strong className="min-w-0 truncate" title={session?.title || 'Select a session'}>{session?.title || 'Select a session'}</strong>
         </div>
-        {sessionUsage && (() => {
-          const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = sessionUsage.totals;
-          const totalCache = cacheReadTokens + cacheWriteTokens;
-          if (inputTokens <= 0 && outputTokens <= 0 && totalCache <= 0) return null;
-          return (
-            <span
-              className="hidden shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--card)] px-2.5 py-0.5 text-[11px] text-[var(--muted-foreground)] sm:inline-flex"
-              title={`Per-run token usage (separate from account quota): ${inputTokens.toLocaleString()} in, ${outputTokens.toLocaleString()} out${totalCache > 0 ? `, ${totalCache.toLocaleString()} cache` : ''}`}
-            >
-              {inputTokens > 0 && <span>In {formatTokenCount(inputTokens)}</span>}
-              {outputTokens > 0 && <span>Out {formatTokenCount(outputTokens)}</span>}
-              {totalCache > 0 && <span>Cache {formatTokenCount(totalCache)}</span>}
-            </span>
-          );
-        })()}
         {session && (
           <SessionActions session={session} header onRename={onRenameSession} onFork={onForkSession} onDelete={onDeleteSession} />
         )}
