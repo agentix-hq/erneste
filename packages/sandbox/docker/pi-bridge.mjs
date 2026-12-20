@@ -414,81 +414,95 @@ async function defaultOpenDurableRuntime({ dbPath, authPath, env, fetchImpl }) {
     },
   });
 
-  const providerConfigs = loadPiAuthConfig(authPath, env);
   const models = createModels();
   const discoveredModels = [];
 
-  for (const cfg of providerConfigs) {
-    if (cfg.id === "openai" && !cfg.baseUrl) {
-      if (cfg.apiKey && !process.env.OPENAI_API_KEY) process.env.OPENAI_API_KEY = cfg.apiKey;
-      const p = openaiProvider();
-      models.setProvider(p);
-      for (const m of p.getModels()) {
-        discoveredModels.push({ provider: "openai", id: m.id, qualifiedId: `openai/${m.id}`, name: m.name || m.id });
+  async function refreshModels() {
+    const providerConfigs = loadPiAuthConfig(authPath, env);
+    const nextDiscovered = [];
+    const nextProviders = [];
+
+    for (const cfg of providerConfigs) {
+      if (cfg.id === "openai" && !cfg.baseUrl) {
+        if (cfg.apiKey && !process.env.OPENAI_API_KEY) process.env.OPENAI_API_KEY = cfg.apiKey;
+        const p = openaiProvider();
+        nextProviders.push(p);
+        for (const m of p.getModels()) {
+          nextDiscovered.push({ provider: "openai", id: m.id, qualifiedId: `openai/${m.id}`, name: m.name || m.id });
+        }
+        continue;
       }
-      continue;
-    }
-    if (cfg.id === "anthropic" && !cfg.baseUrl) {
-      if (cfg.apiKey && !process.env.ANTHROPIC_API_KEY) process.env.ANTHROPIC_API_KEY = cfg.apiKey;
-      const p = anthropicProvider();
-      models.setProvider(p);
-      for (const m of p.getModels()) {
-        discoveredModels.push({ provider: "anthropic", id: m.id, qualifiedId: `anthropic/${m.id}`, name: m.name || m.id });
+      if (cfg.id === "anthropic" && !cfg.baseUrl) {
+        if (cfg.apiKey && !process.env.ANTHROPIC_API_KEY) process.env.ANTHROPIC_API_KEY = cfg.apiKey;
+        const p = anthropicProvider();
+        nextProviders.push(p);
+        for (const m of p.getModels()) {
+          nextDiscovered.push({ provider: "anthropic", id: m.id, qualifiedId: `anthropic/${m.id}`, name: m.name || m.id });
+        }
+        continue;
       }
-      continue;
-    }
 
-    const baseUrl = normalizeBaseUrl(cfg.baseUrl || "https://api.openai.com/v1");
-    const envVar = `PI_PROVIDER_${cfg.id.replace(/[^a-zA-Z0-9]/g, "_").toUpperCase()}_KEY`;
-    if (cfg.apiKey) process.env[envVar] = cfg.apiKey;
+      const baseUrl = normalizeBaseUrl(cfg.baseUrl || "https://api.openai.com/v1");
+      const envVar = `PI_PROVIDER_${cfg.id.replace(/[^a-zA-Z0-9]/g, "_").toUpperCase()}_KEY`;
+      if (cfg.apiKey) process.env[envVar] = cfg.apiKey;
 
-    let rawModels = Array.isArray(cfg.models) ? cfg.models : [];
-    if (rawModels.length === 0 && cfg.baseUrl) {
-      rawModels = await discoverOpenAiCompatibleModels(cfg, fetchImpl);
-    }
+      let rawModels = Array.isArray(cfg.models) ? cfg.models : [];
+      if (rawModels.length === 0 && cfg.baseUrl) {
+        rawModels = await discoverOpenAiCompatibleModels(cfg, fetchImpl);
+      }
 
-    const modelDefs = rawModels
-      .map((entry) => {
-        const id = typeof entry === "string" ? entry : String(entry?.id ?? "").trim();
-        if (!id) return null;
-        const name = typeof entry?.name === "string" && entry.name.trim() ? entry.name.trim() : id;
-        return {
-          id,
-          name,
-          api: "openai-completions",
-          provider: cfg.id,
+      const modelDefs = rawModels
+        .map((entry) => {
+          const id = typeof entry === "string" ? entry : String(entry?.id ?? "").trim();
+          if (!id) return null;
+          const name = typeof entry?.name === "string" && entry.name.trim() ? entry.name.trim() : id;
+          return {
+            id,
+            name,
+            api: "openai-completions",
+            provider: cfg.id,
+            baseUrl,
+            reasoning: Boolean(entry?.reasoning),
+            input: ["text"],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            contextWindow: Number(entry?.contextWindow) || 128_000,
+            maxTokens: Number(entry?.maxTokens) || 8_192,
+          };
+        })
+        .filter(Boolean);
+
+      if (modelDefs.length > 0) {
+        const provider = createProvider({
+          id: cfg.id,
+          name: cfg.name || cfg.id,
           baseUrl,
-          reasoning: Boolean(entry?.reasoning),
-          input: ["text"],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: Number(entry?.contextWindow) || 128_000,
-          maxTokens: Number(entry?.maxTokens) || 8_192,
-        };
-      })
-      .filter(Boolean);
-
-    if (modelDefs.length > 0) {
-      const provider = createProvider({
-        id: cfg.id,
-        name: cfg.name || cfg.id,
-        baseUrl,
-        auth: {
-          apiKey: envApiKeyAuth(`${cfg.name || cfg.id} API key`, [envVar]),
-        },
-        models: modelDefs,
-        api: openAICompletionsApi(),
-      });
-      models.setProvider(provider);
-      for (const m of modelDefs) {
-        discoveredModels.push({
-          provider: cfg.id,
-          id: m.id,
-          qualifiedId: `${cfg.id}/${m.id}`,
-          name: m.name,
+          auth: {
+            apiKey: envApiKeyAuth(`${cfg.name || cfg.id} API key`, [envVar]),
+          },
+          models: modelDefs,
+          api: openAICompletionsApi(),
         });
+        nextProviders.push(provider);
+        for (const m of modelDefs) {
+          nextDiscovered.push({
+            provider: cfg.id,
+            id: m.id,
+            qualifiedId: `${cfg.id}/${m.id}`,
+            name: m.name,
+          });
+        }
       }
     }
+
+    for (const p of nextProviders) {
+      models.setProvider(p);
+    }
+    discoveredModels.length = 0;
+    discoveredModels.push(...nextDiscovered);
+    return discoveredModels;
   }
+
+  await refreshModels();
 
   mkdirSync(path.dirname(dbPath), { recursive: true });
   const storage = await openNodeSqliteStorage(dbPath);
@@ -501,6 +515,7 @@ async function defaultOpenDurableRuntime({ dbPath, authPath, env, fetchImpl }) {
     harness,
     registry,
     discoveredModels,
+    refreshModels,
     defineExtension,
     defineTool,
     async installMcpTools(mcpServers) {
@@ -609,6 +624,16 @@ export function createPiBridge({
           agentCapabilities: { loadSession: true },
           agentInfo: { name: "erneste-pi-bridge", version: "1.0.0" },
         });
+        return;
+      }
+
+      if (method === "models/refresh") {
+        const rt = await ensureRuntime();
+        const refreshed =
+          typeof rt.refreshModels === "function"
+            ? await rt.refreshModels()
+            : rt.discoveredModels;
+        respond(id, buildModelResponse(refreshed));
         return;
       }
 

@@ -310,4 +310,53 @@ describe("erneste-pi-bridge ACP lifecycle & manual resume", () => {
     );
     expect((resumedChunk?.params as any)?.update?.content?.text).toBe("resumed answer");
   });
+
+  test("models/refresh invokes runtime refreshModels and returns updated models", async () => {
+    const dir = makeTmpDir();
+    const dbPath = path.join(dir, "durable.sqlite");
+    const sent: Array<Record<string, unknown>> = [];
+    let refreshCount = 0;
+    const discoveredModels = [
+      { provider: "local", id: "model-1", qualifiedId: "local/model-1", name: "Model 1" },
+    ];
+    const bridge = createPiBridge({
+      dbPath,
+      send: (msg) => sent.push(msg),
+      openRuntimeFn: async () => ({
+        discoveredModels,
+        async refreshModels() {
+          refreshCount += 1;
+          discoveredModels.splice(
+            0,
+            discoveredModels.length,
+            { provider: "local", id: "model-2", qualifiedId: "local/model-2", name: "Model 2" },
+          );
+          return discoveredModels;
+        },
+        async installMcpTools() {
+          return [];
+        },
+        harness: {
+          resume() {},
+          async inspect() {
+            return { tasks: [] };
+          },
+          async createConversation() {
+            return { id: "c1" };
+          },
+          async close() {},
+        },
+      }),
+    });
+
+    await bridge.handleMessage({ jsonrpc: "2.0", id: 1, method: "models/refresh", params: {} });
+    expect(refreshCount).toBe(1);
+    const result = sent[0]?.result as Record<string, any>;
+    expect(result?.models?.availableModels).toEqual([
+      { modelId: "local/model-2", name: "Model 2" },
+    ]);
+    expect(result?.configOptions?.[0]?.options).toEqual([
+      { value: "local/model-2", name: "Model 2" },
+    ]);
+  });
 });

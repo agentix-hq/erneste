@@ -130,3 +130,45 @@ test('Pi sandbox crash marks turn paused_after_crash, notifies user, and support
   expect(afterResume?.pausedReason).toBeNull();
   expect(afterResume?.pausedAt).toBeNull();
 });
+
+test('POST /api/sandboxes/pi/models/refresh calls adapter.refreshModels when running', async () => {
+  const db = createDb(':memory:');
+  let refreshed = 0;
+  const fakePiAdapter: HarnessAdapter = {
+    id: 'pi',
+    harness: 'pi',
+    async startSession() {
+      return 'pi-s1';
+    },
+    async *sendPrompt() {
+      yield { type: 'done', reason: 'end_turn' };
+    },
+    async cancel() {},
+    async healthCheck() {
+      return true;
+    },
+    async listModels() {
+      return [{ id: 'local/old', name: 'Old Model' }];
+    },
+    async refreshModels() {
+      refreshed += 1;
+      return [{ id: 'local/new', name: 'New Model' }];
+    },
+  };
+  const adapters = createDefaultRegistry().register(fakePiAdapter, 'pi');
+  const runtime = createRuntime(db, { adapters });
+  runtime.dockerManager.listStatuses = async (ids = []) =>
+    Object.fromEntries(ids.map((id) => [id, id === 'pi' ? 'running' : 'stopped']));
+  const app = createApp(db, { requireAuth: false, runtime });
+
+  const okRes = await app.request('/api/sandboxes/pi/models/refresh', { method: 'POST' });
+  expect(okRes.status).toBe(200);
+  expect(await okRes.json()).toEqual({
+    harness: 'pi',
+    models: [{ id: 'local/new', name: 'New Model' }],
+  });
+  expect(refreshed).toBe(1);
+
+  const stoppedRes = await app.request('/api/sandboxes/codex/models/refresh', { method: 'POST' });
+  expect(stoppedRes.status).toBe(409);
+});

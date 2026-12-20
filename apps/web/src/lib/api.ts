@@ -1136,6 +1136,8 @@ export const ernesteApi = {
       readSuccess(rpc.api.sandboxes[':harness'].logout.$post({ param: { harness } })),
     refreshUsage: (harness: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].usage.refresh.$post({ param: { harness } })),
+    refreshModels: (harness: string) =>
+      readSuccess(rpc.api.sandboxes[':harness'].models.refresh.$post({ param: { harness } })),
     logs: (harness: string, tail = 100) =>
       readSuccess(rpc.api.sandboxes[':harness'].logs.$get({ param: { harness }, query: { tail: String(tail) } })),
     getAntigravityUsageSettings: () =>
