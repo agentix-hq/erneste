@@ -154,6 +154,7 @@ CREATE TABLE IF NOT EXISTS remote_mcps (
   auth_config_enc TEXT,
   oauth_json TEXT NOT NULL DEFAULT '{}',
   proxy_ref TEXT,
+  allow_insecure_certs INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS plugins (
@@ -591,6 +592,9 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   }
   if (!mcpCols.some((c) => c.name === 'proxy_ref')) {
     sqlite.exec('ALTER TABLE remote_mcps ADD COLUMN proxy_ref TEXT');
+  }
+  if (!mcpCols.some((c) => c.name === 'allow_insecure_certs')) {
+    sqlite.exec('ALTER TABLE remote_mcps ADD COLUMN allow_insecure_certs INTEGER NOT NULL DEFAULT 0');
   }
   if (!pluginCols.some((c) => c.name === 'proxy_ref')) {
     sqlite.exec('ALTER TABLE plugins ADD COLUMN proxy_ref TEXT');
