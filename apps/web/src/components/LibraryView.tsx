@@ -24,6 +24,7 @@ import {
 } from '../lib/api';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
+import { MarkdownRenderer } from './MarkdownRenderer';
 import {
   Dialog,
   DialogClose,
@@ -49,6 +50,10 @@ function formatBytes(bytes: number): string {
 
 function isImageMime(mimeType: string): boolean {
   return mimeType.startsWith('image/');
+}
+
+function isMarkdownFile(file: LibraryFile): boolean {
+  return /\.(md|markdown)$/i.test(file.name);
 }
 
 function isTextPreviewable(file: LibraryFile): boolean {
@@ -470,7 +475,10 @@ export function LibraryView({
       <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
         <DialogPortal>
           <DialogOverlay />
-          <DialogContent className="fixed left-1/2 top-[18%] z-50 w-[min(92vw,560px)] -translate-x-1/2 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-2xl">
+          <DialogContent
+            style={{ top: '18%', transform: 'translate(-50%, 0)' }}
+            className="w-[min(92vw,560px)] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] shadow-2xl"
+          >
             <DialogTitle className="sr-only">Search Library</DialogTitle>
             <DialogDescription className="sr-only">
               Search files across your Library workspaces.
@@ -555,7 +563,7 @@ export function LibraryView({
       >
         <DialogPortal>
           <DialogOverlay />
-          <DialogContent className="fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[min(92vw,720px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 shadow-2xl">
+          <DialogContent className="flex max-h-[85vh] w-[min(92vw,760px)] flex-col rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 shadow-2xl">
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <DialogTitle className="truncate text-sm font-semibold">
@@ -610,9 +618,15 @@ export function LibraryView({
                   Loading preview...
                 </div>
               ) : previewText !== null ? (
-                <pre className="whitespace-pre-wrap break-words font-['JetBrains_Mono',monospace] text-xs leading-relaxed text-[var(--text)]">
-                  {previewText}
-                </pre>
+                previewFile && isMarkdownFile(previewFile) ? (
+                  <div className="p-2 text-sm text-[var(--text)]">
+                    <MarkdownRenderer text={previewText} />
+                  </div>
+                ) : (
+                  <pre className="whitespace-pre-wrap break-words font-['JetBrains_Mono',monospace] text-xs leading-relaxed text-[var(--text)]">
+                    {previewText}
+                  </pre>
+                )
               ) : (
                 <div className="py-10 text-center text-xs text-[var(--muted)]">
                   Preview is not available for this file type ({previewFile?.mimeType}). Use
@@ -633,7 +647,7 @@ export function LibraryView({
       >
         <DialogPortal>
           <DialogOverlay />
-          <DialogContent className="fixed left-1/2 top-1/2 z-50 w-[min(92vw,440px)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 shadow-2xl">
+          <DialogContent className="w-[min(92vw,440px)] rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <DialogTitle className="text-sm font-semibold">Upload file to workspace</DialogTitle>
               <DialogClose asChild>
@@ -763,7 +777,7 @@ export function LibraryView({
       >
         <DialogPortal>
           <DialogOverlay />
-          <DialogContent className="fixed left-1/2 top-1/2 z-50 w-[min(92vw,400px)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 shadow-2xl">
+          <DialogContent className="w-[min(92vw,400px)] rounded-xl border border-[var(--border)] bg-[var(--card)] p-5 shadow-2xl">
             <DialogTitle className="text-sm font-semibold">
               Delete &ldquo;{deleteTarget?.name}&rdquo;?
             </DialogTitle>
