@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Sparkles, X } from 'lucide-react';
+import { CornerDownRight, X } from 'lucide-react';
 
 export interface FollowUpEventDetail {
   sessionId: string;
@@ -70,33 +70,32 @@ export function FollowUpSuggestions({
   if (suggestions.length === 0) return null;
 
   return (
-    <div
-      className="mb-2 flex flex-wrap items-center gap-1.5"
-      aria-label="Follow-up suggestions"
-    >
-      <span className="inline-flex items-center gap-1 text-[11px] text-[var(--muted)]">
-        <Sparkles size={12} className="text-[var(--accent)]" />
-      </span>
-      {suggestions.map((suggestion) => (
+    <div className="mt-3 pt-1" aria-label="Follow-up suggestions">
+      <div className="mb-1 flex items-center justify-between">
+        <span className="text-xs font-semibold text-[var(--text)]">Follow up</span>
         <button
-          key={suggestion}
           type="button"
-          title={suggestion}
-          onClick={() => onSelect(suggestion)}
-          className="max-w-full truncate rounded-full border border-[var(--border)] bg-[var(--card)]/70 px-2.5 py-1 text-left text-xs text-[var(--text)] transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--card)]"
+          aria-label="Dismiss follow-up suggestions"
+          title="Dismiss suggestions"
+          onClick={onDismiss}
+          className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--card)] hover:text-[var(--text)]"
         >
-          {suggestion}
+          <X size={12} />
         </button>
-      ))}
-      <button
-        type="button"
-        aria-label="Dismiss follow-up suggestions"
-        title="Dismiss suggestions"
-        onClick={onDismiss}
-        className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--card)] hover:text-[var(--text)]"
-      >
-        <X size={12} />
-      </button>
+      </div>
+      <div className="divide-y divide-[var(--border)]/60">
+        {suggestions.map((suggestion) => (
+          <button
+            key={suggestion}
+            type="button"
+            onClick={() => onSelect(suggestion)}
+            className="flex w-full items-start gap-2 py-2 text-left text-xs text-[var(--muted)] transition-colors hover:text-[var(--text)]"
+          >
+            <CornerDownRight size={13} className="mt-0.5 shrink-0 opacity-70" />
+            <span>{suggestion}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

@@ -512,11 +512,6 @@ export function ChatWorkspace({
   }
   const composer = session && (
     <div className="message-composer relative">
-      <FollowUpSuggestions
-        suggestions={followUps.suggestions}
-        onSelect={handleSelectFollowUp}
-        onDismiss={followUps.dismiss}
-      />
       <UnifiedCommandPopover
         open={pickerOpen}
         trigger={triggerMatch?.trigger ?? null}
@@ -983,6 +978,15 @@ export function ChatWorkspace({
                         files={msgEditedFiles}
                         activePath={activeFilePath}
                         onSelectFile={openWorkspaceFile}
+                      />
+                    ) : undefined
+                  }
+                  afterActions={
+                    index === lastAssistantIndex ? (
+                      <FollowUpSuggestions
+                        suggestions={followUps.suggestions}
+                        onSelect={handleSelectFollowUp}
+                        onDismiss={followUps.dismiss}
                       />
                     ) : undefined
                   }
