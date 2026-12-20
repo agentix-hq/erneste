@@ -1055,17 +1055,6 @@ footer span {
   border: 0;
 }
 
-[cmdk-item] {
-  display: flex;
-  justify-content: space-between;
-  padding: 10px;
-  cursor: pointer;
-}
-
-[cmdk-item][data-selected=true] {
-  background: #302b27;
-}
-
 .hat-editor { display: flex; align-items: center; gap: 12px; color: var(--muted); }
 .hat-editor-trigger { display: inline-flex; padding: 5px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
 .hat-editor-popover { z-index: 100; width: 260px; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--side); box-shadow: 0 12px 32px #0008; }
