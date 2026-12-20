@@ -373,6 +373,17 @@ export const harnessModelPreferences = sqliteTable(
   (table) => [uniqueIndex('harness_model_prefs_conn_model_idx').on(table.connectionId, table.modelId)],
 );
 
+export const sandboxProxyProfiles = sqliteTable('sandbox_proxy_profiles', {
+  connectionId: text('connection_id').primaryKey(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(false),
+  tokenHash: text('token_hash'),
+  tokenPrefix: text('token_prefix'),
+  allowedProvidersJson: text('allowed_providers_json').notNull().default('{}'),
+  revokedAt: text('revoked_at'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
 export const directApiProviders = sqliteTable('direct_api_providers', {
   id: text('id').primaryKey(),
   kind: text('kind').notNull().default('openai'),

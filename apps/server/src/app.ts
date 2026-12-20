@@ -4,6 +4,16 @@ import { createBotsRoutes } from './routes/bots';
 import { createBotHooksRoutes } from './bot-triggers';
 import { createNotificationsRoutes, emitNotification } from './routes/notifications';
 import { registerProviderLoginRoutes } from './provider-logins';
+import {
+  createLlmProxyRoutes,
+  generateProxyToken,
+  listDirectApiProviderSummaries,
+  parseAllowedProviders,
+  resolveAllowedModelsForProfile,
+  serializeProxyProfile,
+  syncSandboxProxyConfigFiles,
+  type AllowedProvidersMap,
+} from './llm-proxy';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -387,6 +397,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         path === '/api/health' ||
         path.startsWith('/api/auth/') ||
         path === '/api/mcp' ||
+        path.startsWith('/api/llm-proxy/') ||
         path.startsWith('/api/hooks/bots/') ||
         /^\/api\/tools\/remote-mcps\/[^/]+\/oauth\/callback$/.test(path)
       ) {
@@ -3943,6 +3954,191 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const logs = [stdout, stderr].filter(Boolean).join('\n').trim();
       return c.json({ harness: conn.id, tail, exitCode, logs: logs || '(no logs yet)' });
     })
+    .get('/api/sandboxes/:harness/proxy-profile', (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const row = db
+        .select()
+        .from(schema.sandboxProxyProfiles)
+        .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+        .get();
+      return c.json({
+        profile: serializeProxyProfile(conn.id, row),
+        providers: listDirectApiProviderSummaries(db),
+      });
+    })
+    .put('/api/sandboxes/:harness/proxy-profile', async (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const body = (await c.req.json().catch(() => ({}))) as {
+        enabled?: boolean;
+        allowedProviders?: AllowedProvidersMap;
+      };
+      const existing = db
+        .select()
+        .from(schema.sandboxProxyProfiles)
+        .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+        .get();
+      const now = new Date().toISOString();
+      const enabled = body.enabled !== undefined ? Boolean(body.enabled) : Boolean(existing?.enabled);
+      const allowedProviders =
+        body.allowedProviders !== undefined
+          ? parseAllowedProviders(JSON.stringify(body.allowedProviders))
+          : parseAllowedProviders(existing?.allowedProvidersJson);
+      let newToken: string | undefined;
+      let tokenHash = existing?.tokenHash ?? null;
+      let tokenPrefix = existing?.tokenPrefix ?? null;
+      let revokedAt = existing?.revokedAt ?? null;
+      if (enabled && (!tokenHash || revokedAt)) {
+        const generated = generateProxyToken();
+        newToken = generated.token;
+        tokenHash = generated.hash;
+        tokenPrefix = generated.prefix;
+        revokedAt = null;
+      }
+      db.insert(schema.sandboxProxyProfiles)
+        .values({
+          connectionId: conn.id,
+          enabled,
+          tokenHash,
+          tokenPrefix,
+          allowedProvidersJson: JSON.stringify(allowedProviders),
+          revokedAt,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: schema.sandboxProxyProfiles.connectionId,
+          set: {
+            enabled,
+            tokenHash,
+            tokenPrefix,
+            allowedProvidersJson: JSON.stringify(allowedProviders),
+            revokedAt,
+            updatedAt: now,
+          },
+        })
+        .run();
+      const saved = db
+        .select()
+        .from(schema.sandboxProxyProfiles)
+        .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+        .get()!;
+      const proxyBaseUrl = `${new URL(runtime.sandboxMcpUrl).origin}/api/llm-proxy/v1`;
+      if (!enabled) {
+        syncSandboxProxyConfigFiles({
+          authRootDir: process.env.ERNESTE_SANDBOX_AUTH_DIR || undefined,
+          proxyBaseUrl,
+          connectionId: conn.id,
+          kind: conn.kind,
+          enabled: false,
+          token: null,
+        });
+      } else if (newToken) {
+        const models = resolveAllowedModelsForProfile(db, saved).map((m) => m.qualifiedId);
+        syncSandboxProxyConfigFiles({
+          authRootDir: process.env.ERNESTE_SANDBOX_AUTH_DIR || undefined,
+          proxyBaseUrl,
+          connectionId: conn.id,
+          kind: conn.kind,
+          enabled: true,
+          token: newToken,
+          models,
+        });
+      }
+      return c.json({
+        profile: serializeProxyProfile(conn.id, saved),
+        providers: listDirectApiProviderSummaries(db),
+        ...(newToken ? { token: newToken } : {}),
+      });
+    })
+    .post('/api/sandboxes/:harness/proxy-profile/rotate', (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const existing = db
+        .select()
+        .from(schema.sandboxProxyProfiles)
+        .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+        .get();
+      const now = new Date().toISOString();
+      const generated = generateProxyToken();
+      const enabled = existing ? Boolean(existing.enabled) : true;
+      db.insert(schema.sandboxProxyProfiles)
+        .values({
+          connectionId: conn.id,
+          enabled,
+          tokenHash: generated.hash,
+          tokenPrefix: generated.prefix,
+          allowedProvidersJson: existing?.allowedProvidersJson ?? '{}',
+          revokedAt: null,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: schema.sandboxProxyProfiles.connectionId,
+          set: {
+            enabled,
+            tokenHash: generated.hash,
+            tokenPrefix: generated.prefix,
+            revokedAt: null,
+            updatedAt: now,
+          },
+        })
+        .run();
+      const saved = db
+        .select()
+        .from(schema.sandboxProxyProfiles)
+        .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+        .get()!;
+      const proxyBaseUrl = `${new URL(runtime.sandboxMcpUrl).origin}/api/llm-proxy/v1`;
+      const models = resolveAllowedModelsForProfile(db, saved).map((m) => m.qualifiedId);
+      syncSandboxProxyConfigFiles({
+        authRootDir: process.env.ERNESTE_SANDBOX_AUTH_DIR || undefined,
+        proxyBaseUrl,
+        connectionId: conn.id,
+        kind: conn.kind,
+        enabled,
+        token: generated.token,
+        models,
+      });
+      return c.json({
+        profile: serializeProxyProfile(conn.id, saved),
+        token: generated.token,
+      });
+    })
+    .post('/api/sandboxes/:harness/proxy-profile/revoke', (c) => {
+      const conn = resolveConnection(c.req.param('harness'));
+      if (!conn) return c.json({ error: 'Unknown harness' }, 400);
+      const existing = db
+        .select()
+        .from(schema.sandboxProxyProfiles)
+        .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+        .get();
+      if (existing) {
+        const now = new Date().toISOString();
+        db.update(schema.sandboxProxyProfiles)
+          .set({ tokenHash: null, tokenPrefix: null, revokedAt: now, updatedAt: now })
+          .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+          .run();
+      }
+      const proxyBaseUrl = `${new URL(runtime.sandboxMcpUrl).origin}/api/llm-proxy/v1`;
+      syncSandboxProxyConfigFiles({
+        authRootDir: process.env.ERNESTE_SANDBOX_AUTH_DIR || undefined,
+        proxyBaseUrl,
+        connectionId: conn.id,
+        kind: conn.kind,
+        enabled: false,
+        token: null,
+      });
+      const saved = db
+        .select()
+        .from(schema.sandboxProxyProfiles)
+        .where(eq(schema.sandboxProxyProfiles.connectionId, conn.id))
+        .get();
+      return c.json({
+        profile: serializeProxyProfile(conn.id, saved),
+      });
+    })
     .post('/api/sandboxes/:harness/models/refresh', async (c) => {
       const conn = resolveConnection(c.req.param('harness'));
       if (!conn) return c.json({ error: 'Unknown harness' }, 400);
@@ -5123,6 +5319,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       },
     }),
   );
+  app.route('/api/llm-proxy', createLlmProxyRoutes({ db, getSecretKey: getOAuthSecretKey }));
   app.route('/api/hooks/bots', createBotHooksRoutes({ db, broadcast }));
   app.route('/api/notifications', createNotificationsRoutes({ db, broadcast }));
 

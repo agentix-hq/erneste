@@ -42,6 +42,26 @@ describe("erneste-pi-bridge helpers", () => {
     expect(providers.some((p) => p.id === "anthropic" && p.apiKey === "sk-ant-test")).toBe(true);
   });
 
+  test("loadPiAuthConfig loads credential-less erneste-proxy.json and env vars", () => {
+    const dir = makeTmpDir();
+    const authPath = path.join(dir, "auth.json");
+    writeFileSync(
+      path.join(dir, "erneste-proxy.json"),
+      JSON.stringify({
+        enabled: true,
+        baseUrl: "http://erneste:3001/api/llm-proxy/v1",
+        token: "ern_llm_test_token",
+        models: ["air/qwen3-8b"],
+      }),
+    );
+    const providers = loadPiAuthConfig(authPath, {});
+    const proxyProvider = providers.find((p) => p.id === "erneste-proxy");
+    expect(proxyProvider).toBeDefined();
+    expect(proxyProvider?.name).toBe("Erneste Proxy");
+    expect(proxyProvider?.baseUrl).toBe("http://erneste:3001/api/llm-proxy/v1");
+    expect(proxyProvider?.apiKey).toBe("ern_llm_test_token");
+  });
+
   test("discoverOpenAiCompatibleModels parses /v1/models response", async () => {
     const models = await discoverOpenAiCompatibleModels(
       { id: "local", baseUrl: "http://llm.local:8080", apiKey: "k" },

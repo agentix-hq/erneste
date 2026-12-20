@@ -1,6 +1,7 @@
 import { VoiceSettings } from './VoiceSettings';
 import { TestPipelinesSettings } from './TestPipelinesSettings';
 import { SkillsSettings } from './SkillsSettings';
+import { SandboxProxyProfileSection } from './SandboxProxyProfileSection';
 import { Mic, FlaskConical, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff, Braces, Check, X } from 'lucide-react';
@@ -2001,6 +2002,13 @@ export function SettingsModal({
                         </div>
                       </div>
                     </div>
+                    {(selectedKind === 'pi' || selectedKind === 'opencode' || selectedKind === 'fx') && selectedHarness && (
+                      <SandboxProxyProfileSection
+                        harness={selectedHarness}
+                        onError={onError}
+                        onChanged={() => void onRefresh()}
+                      />
+                    )}
                     <div className="harness-detail-section">
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <h4 className="!m-0">Models</h4>

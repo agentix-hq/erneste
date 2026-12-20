@@ -108,9 +108,9 @@ Introduce per-sandbox **Provider Proxy Profiles** on Erneste so sandboxed harnes
 
 ## Acceptance Criteria
 
-- [ ] `erneste-pi` completes `models/refresh` without `openAICompletionsApi is not a function`.
-- [ ] Enabling a **Direct API** provider on a sandbox's **Provider Proxy Profile** exposes `<providerSlug>/<modelId>` via `/api/llm-proxy/v1/models` and routes both `/v1/chat/completions` and `/v1/responses` (including streaming).
-- [ ] Plaintext **Direct API** keys never appear in sandbox files, environment variables, API responses, or logs.
-- [ ] Revoking or rotating a sandbox proxy token immediately invalidates the old token (`401`).
-- [ ] **Pi**, **OpenCode**, and **`fx`** auto-discover and call proxied models alongside native logins.
-- [ ] Disallowed providers/models return `403` and deleted/disabled **Direct API** providers are immediately inaccessible.
+- [x] `erneste-pi` completes `models/refresh` without `openAICompletionsApi is not a function`.
+- [x] Enabling a **Direct API** provider on a sandbox's **Provider Proxy Profile** exposes `<providerSlug>/<modelId>` via `/api/llm-proxy/v1/models` and routes both `/v1/chat/completions` and `/v1/responses` (including streaming).
+- [x] Plaintext **Direct API** keys never appear in sandbox files, environment variables, API responses, or logs.
+- [x] Revoking or rotating a sandbox proxy token immediately invalidates the old token (`401`).
+- [x] **Pi**, **OpenCode**, and **`fx`** auto-discover and call proxied models alongside native logins.
+- [x] Disallowed providers/models return `403` and deleted/disabled **Direct API** providers are immediately inaccessible.

@@ -718,6 +718,27 @@ function mcpHeaders(token: string, sessionId?: string) {
   return headers;
 }
 
+export interface SandboxProxyProfile {
+  connectionId: string;
+  enabled: boolean;
+  hasToken: boolean;
+  tokenPrefix: string | null;
+  allowedProviders: Record<string, string[] | '*'>;
+  revokedAt: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface SandboxProxyProviderSummary {
+  id: string;
+  slug: string;
+  name: string;
+  kind: string;
+  baseUrl: string;
+  enabled: boolean;
+  models: string[];
+}
+
 export const ernesteApi = {
   health: () => readSuccess(rpc.api.health.$get()),
   system: {
@@ -1138,6 +1159,36 @@ export const ernesteApi = {
       readSuccess(rpc.api.sandboxes[':harness'].usage.refresh.$post({ param: { harness } })),
     refreshModels: (harness: string) =>
       readSuccess(rpc.api.sandboxes[':harness'].models.refresh.$post({ param: { harness } })),
+    getProxyProfile: (harness: string) =>
+      readJson<{ profile: SandboxProxyProfile; providers: SandboxProxyProviderSummary[] }>(
+        fetch(`/api/sandboxes/${encodeURIComponent(harness)}/proxy-profile`, { credentials: 'include' }),
+      ),
+    updateProxyProfile: (
+      harness: string,
+      json: { enabled?: boolean; allowedProviders?: Record<string, string[] | '*'> },
+    ) =>
+      readJson<{ profile: SandboxProxyProfile; providers: SandboxProxyProviderSummary[]; token?: string }>(
+        fetch(`/api/sandboxes/${encodeURIComponent(harness)}/proxy-profile`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(json),
+        }),
+      ),
+    rotateProxyProfileToken: (harness: string) =>
+      readJson<{ profile: SandboxProxyProfile; token: string }>(
+        fetch(`/api/sandboxes/${encodeURIComponent(harness)}/proxy-profile/rotate`, {
+          method: 'POST',
+          credentials: 'include',
+        }),
+      ),
+    revokeProxyProfileToken: (harness: string) =>
+      readJson<{ profile: SandboxProxyProfile }>(
+        fetch(`/api/sandboxes/${encodeURIComponent(harness)}/proxy-profile/revoke`, {
+          method: 'POST',
+          credentials: 'include',
+        }),
+      ),
     logs: (harness: string, tail = 100) =>
       readSuccess(rpc.api.sandboxes[':harness'].logs.$get({ param: { harness }, query: { tail: String(tail) } })),
     getAntigravityUsageSettings: () =>
