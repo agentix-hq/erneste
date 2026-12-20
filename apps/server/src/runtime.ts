@@ -624,6 +624,8 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
         return new PiAdapter(
           () =>
             new DockerExecAcpTransport(container, [
+              'env',
+              'NODE_USE_ENV_PROXY=1',
               'node',
               '/usr/local/bin/erneste-pi-bridge.mjs',
             ]),
@@ -672,6 +674,20 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
         if (Array.isArray(parsed)) {
           for (const d of parsed) {
             if (typeof d === 'string' && d.trim()) extraDomains.push(d.trim());
+          }
+        }
+      } catch {}
+    }
+    const providerLogins = db.select().from(schema.harnessProviderLogins).all();
+    for (const login of providerLogins) {
+      if (!login.baseUrl) continue;
+      try {
+        const u = new URL(login.baseUrl);
+        if (u.protocol === 'http:' || u.protocol === 'https:') {
+          const host = u.hostname.toLowerCase();
+          if (host) {
+            const port = u.port ? Number(u.port) : null;
+            extraDomains.push(port ? `${host.includes(':') ? `[${host}]` : host}:${port}` : host);
           }
         }
       } catch {}
