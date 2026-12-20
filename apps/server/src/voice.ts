@@ -4,6 +4,11 @@ import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { createAuth } from './auth';
+import type { HarnessAdapter } from '@erneste/acp-bridge';
+import {
+  InternalGenerationConfigSchema,
+  runInternalGeneration,
+} from './internal-generation';
 import type { ErnesteDb } from './db';
 import { appSettings, bearerTokens, user } from './db/schema';
 import { decryptSecret, encryptSecret } from '../../../packages/mcp-gateway/src/index';
@@ -87,10 +92,52 @@ const voicePluginConnectSchema = z.object({
   allowInsecureCerts: z.boolean().optional(),
 });
 
+export const VoicePipelineSchema = z.object({
+  id: field,
+  name: field,
+  kind: z.literal('tts').default('tts'),
+  active: z.boolean(),
+  outputProviderId: field,
+  voice: field.optional(),
+  cleanup: InternalGenerationConfigSchema,
+});
+
+export type VoicePipeline = z.infer<typeof VoicePipelineSchema>;
+
 const multiConfigSchema = z.object({
   providers: z.array(inputProviderSchema).max(32),
   outputProviders: z.array(outputProviderSchema).max(32).optional(),
+  pipelines: z.array(VoicePipelineSchema).max(32).optional(),
 });
+
+function loadVoicePipelines(db: ErnesteDb): VoicePipeline[] {
+  const row = db.select().from(appSettings).where(eq(appSettings.key, 'voice_pipelines')).get();
+  if (!row) return [];
+  try {
+    const parsed = JSON.parse(row.value) as { pipelines?: unknown[] };
+    if (!Array.isArray(parsed?.pipelines)) return [];
+    const out: VoicePipeline[] = [];
+    for (const item of parsed.pipelines) {
+      const valid = VoicePipelineSchema.safeParse(item);
+      if (valid.success) out.push(valid.data);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function saveVoicePipelines(db: ErnesteDb, pipelines: VoicePipeline[], now = new Date().toISOString()) {
+  let seenActive = false;
+  const normalized = pipelines.map((p) => {
+    const active = p.active && !seenActive;
+    if (active) seenActive = true;
+    return { ...p, active };
+  });
+  const row = { key: 'voice_pipelines', value: JSON.stringify({ pipelines: normalized }), updatedAt: now };
+  db.insert(appSettings).values(row).onConflictDoUpdate({ target: appSettings.key, set: row }).run();
+  return normalized;
+}
 
 const playgroundCompareTargetsSchema = z.array(
   z.object({
@@ -788,7 +835,11 @@ const defaultOutputProviders: StoredOutputProvider[] = [
   { id: 'browser-default', name: 'Browser speech', active: true, provider: 'browser', voiceURI: '' },
 ];
 
-export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) {
+export function voiceRoutes(
+  db: ErnesteDb,
+  auth: ReturnType<typeof createAuth>,
+  voiceOpts?: { adapters?: { get(id: string): HarnessAdapter | undefined }; workspaceDir?: string },
+) {
   const loadInputs = (): StoredInputProvider[] => loadStoredInputs(db);
   const loadOutputs = (): StoredOutputProvider[] => loadStoredOutputs(db);
 
@@ -987,16 +1038,110 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
 
       return c.json({ disconnected: true });
     })
+    .post('/api/voice/pipelines/test-cleanup', async (c) => {
+      const authResult = await authenticate(c);
+      if ('error' in authResult) return authResult.error;
+      if (!authResult.canConfigure) return c.json({ error: 'Forbidden' }, 403);
+      const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(35_000)]);
+      let body: { text: string; pipelineId?: string; cleanup?: z.infer<typeof InternalGenerationConfigSchema> };
+      try {
+        const raw = await read(c.req.raw.body, 32768, signal);
+        body = z
+          .object({
+            text: z.string().trim().min(1).max(8192),
+            pipelineId: field.optional(),
+            cleanup: InternalGenerationConfigSchema.optional(),
+          })
+          .parse(JSON.parse(raw.toString()));
+      } catch {
+        return c.json({ error: 'Invalid cleanup test request' }, 400);
+      }
+      let cleanup = body.cleanup;
+      if (!cleanup && body.pipelineId) {
+        cleanup = loadVoicePipelines(db).find((p) => p.id === body.pipelineId)?.cleanup;
+      }
+      if (!cleanup) {
+        return c.json({ error: 'Missing cleanup configuration' }, 400);
+      }
+      const result = await runInternalGeneration(
+        body.text,
+        { ...cleanup, enabled: true },
+        {
+          db,
+          adapters: voiceOpts?.adapters,
+          workspaceDir: voiceOpts?.workspaceDir,
+          signal,
+        },
+        { maxOutputChars: 8192 },
+      );
+      return c.json({
+        originalText: body.text,
+        cleanedText: result.text,
+        latencyMs: result.latencyMs,
+        usedFallback: result.usedFallback,
+        ...(result.error ? { error: result.error } : {}),
+      });
+    })
+    .post('/api/voice/prepare', async (c) => {
+      const authResult = await authenticate(c);
+      if ('error' in authResult) return authResult.error;
+      const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(35_000)]);
+      let body: { text: string; pipelineId?: string };
+      try {
+        const raw = await read(c.req.raw.body, 32768, signal);
+        body = z
+          .object({
+            text: z.string().trim().min(1).max(8192),
+            pipelineId: field.optional(),
+          })
+          .parse(JSON.parse(raw.toString()));
+      } catch {
+        return c.json({ error: 'Invalid prepare speech request' }, 400);
+      }
+      const pipelines = loadVoicePipelines(db);
+      const pipeline = body.pipelineId
+        ? pipelines.find((p) => p.id === body.pipelineId)
+        : pipelines.find((p) => p.active);
+      if (!pipeline || !pipeline.cleanup.enabled) {
+        return c.json({ text: body.text, usedFallback: false, latencyMs: 0 });
+      }
+      const result = await runInternalGeneration(
+        body.text,
+        pipeline.cleanup,
+        {
+          db,
+          adapters: voiceOpts?.adapters,
+          workspaceDir: voiceOpts?.workspaceDir,
+          signal,
+        },
+        { maxOutputChars: 8192 },
+      );
+      return c.json({
+        text: result.text,
+        usedFallback: result.usedFallback,
+        latencyMs: result.latencyMs,
+      });
+    })
     .post('/api/voice/speak', async (c) => {
       const authResult = await authenticate(c);
       if ('error' in authResult) return authResult.error;
       const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(60_000)]);
-      let parsed: { text: string; providerId?: string; voice?: string; language?: string; responseFormat?: 'pcm' | 'wav' };
+      let parsed: {
+        text: string;
+        providerId?: string;
+        pipelineId?: string;
+        skipCleanup?: boolean;
+        voice?: string;
+        language?: string;
+        responseFormat?: 'pcm' | 'wav';
+      };
       try {
         const raw = await read(c.req.raw.body, 32768, signal);
         parsed = z.object({
           text: z.string().trim().min(1).max(8192),
           providerId: field.optional(),
+          pipelineId: field.optional(),
+          skipCleanup: z.boolean().optional(),
           voice: field.optional(),
           language: z.string().trim().max(32).optional(),
           responseFormat: z.enum(['pcm', 'wav']).optional(),
@@ -1004,9 +1149,34 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
       } catch {
         return c.json({ error: 'Invalid speech request' }, 400);
       }
+      const pipelines = loadVoicePipelines(db);
+      const activePipeline = parsed.pipelineId
+        ? pipelines.find((p) => p.id === parsed.pipelineId)
+        : !parsed.providerId
+          ? pipelines.find((p) => p.active)
+          : undefined;
+      const effectiveProviderId = parsed.providerId ?? activePipeline?.outputProviderId;
+      const effectiveVoice = parsed.voice ?? activePipeline?.voice;
+
+      let speechText = parsed.text;
+      if (activePipeline?.cleanup.enabled && !parsed.skipCleanup) {
+        const cleaned = await runInternalGeneration(
+          parsed.text,
+          activePipeline.cleanup,
+          {
+            db,
+            adapters: voiceOpts?.adapters,
+            workspaceDir: voiceOpts?.workspaceDir,
+            signal,
+          },
+          { maxOutputChars: 8192 },
+        );
+        speechText = cleaned.text;
+      }
+
       const outputs = loadOutputs();
-      const target = parsed.providerId
-        ? outputs.find((p) => p.id === parsed.providerId)
+      const target = effectiveProviderId
+        ? outputs.find((p) => p.id === effectiveProviderId)
         : outputs.find((p) => p.active);
       if (!target) {
         return c.json({ error: 'No voice output provider is configured.' }, 404);
@@ -1019,7 +1189,7 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
           return c.json({ error: 'Gemini TTS requires an API key.' }, 400);
         }
         try {
-          const { audioBytes, contentType } = await synthesizeGeminiSpeech(target, parsed.text, parsed.voice, signal);
+          const { audioBytes, contentType } = await synthesizeGeminiSpeech(target, speechText, effectiveVoice, signal);
           return new Response(new Uint8Array(audioBytes), {
             status: 200,
             headers: {
@@ -1050,8 +1220,8 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
           ...(target.allowInsecureCerts ? { tls: { rejectUnauthorized: false } } : {}),
           body: JSON.stringify({
             model: target.model,
-            input: parsed.text,
-            voice: parsed.voice ?? target.voice ?? 'default',
+            input: speechText,
+            voice: effectiveVoice ?? target.voice ?? 'default',
             response_format: requestedFormat,
             ...(parsed.language ? { language: parsed.language } : {}),
           }),
@@ -1241,6 +1411,7 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
                 }
               : p,
           ),
+          pipelines: loadVoicePipelines(db),
         });
       }
       const legacy = config.provider === 'openai'
@@ -1254,6 +1425,7 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
         settings: legacy,
         providers: inputProviders.map(serializeInputProvider),
         outputProviders: serializedOutputs,
+        pipelines: loadVoicePipelines(db),
         plugins: loadVoicePlugins(db).map(serializeVoicePlugin),
       });
     }
@@ -1317,6 +1489,9 @@ export function voiceRoutes(db: ErnesteDb, auth: ReturnType<typeof createAuth>) 
             }
             const outRow = { key: 'voice_output', value: JSON.stringify({ providers: nextOutputs }), updatedAt: now };
             db.insert(appSettings).values(outRow).onConflictDoUpdate({ target: appSettings.key, set: outRow }).run();
+          }
+          if (parsed.pipelines !== undefined) {
+            saveVoicePipelines(db, parsed.pipelines, now);
           }
           return c.json({ saved: true });
         }

@@ -8,6 +8,7 @@ import {
   voiceRequest,
   type SpeechOverride,
   type VoiceOutputProvider,
+  type VoicePipeline,
   type VoiceStatus,
 } from '../lib/voice';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -25,12 +26,14 @@ function VoicePickerDialog({
   open,
   onOpenChange,
   outputProviders,
+  pipelines,
   canConfigure,
   onSpeak,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   outputProviders: VoiceOutputProvider[];
+  pipelines: VoicePipeline[];
   canConfigure: boolean;
   onSpeak: (override: SpeechOverride) => void;
 }) {
@@ -43,6 +46,12 @@ function VoicePickerDialog({
     if (!open) return;
     if (speechSupported) {
       setBrowserVoices(speechSynthesis.getVoices());
+    }
+    const activePipeline = pipelines.find((p) => p.active);
+    if (activePipeline) {
+      setSelectedProviderId(`pipeline:${activePipeline.id}`);
+      setSelectedVoice(activePipeline.voice ?? '');
+      return;
     }
     const active = outputProviders.find((p) => p.active) ?? outputProviders[0];
     if (active) {
@@ -57,12 +66,22 @@ function VoicePickerDialog({
         setSelectedVoice(active.voice ?? '');
       }
     }
-  }, [open, outputProviders]);
+  }, [open, outputProviders, pipelines]);
 
-  const selectedProvider = outputProviders.find((p) => p.id === selectedProviderId);
+  const selectedPipeline = selectedProviderId.startsWith('pipeline:')
+    ? pipelines.find((p) => `pipeline:${p.id}` === selectedProviderId)
+    : undefined;
+  const selectedProvider = selectedPipeline
+    ? outputProviders.find((p) => p.id === selectedPipeline.outputProviderId)
+    : outputProviders.find((p) => p.id === selectedProviderId);
 
   function handleProviderChange(nextId: string) {
     setSelectedProviderId(nextId);
+    if (nextId.startsWith('pipeline:')) {
+      const pipe = pipelines.find((p) => `pipeline:${p.id}` === nextId);
+      setSelectedVoice(pipe?.voice ?? '');
+      return;
+    }
     const next = outputProviders.find((p) => p.id === nextId);
     if (!next) return;
     if (next.provider === 'browser') {
@@ -77,6 +96,12 @@ function VoicePickerDialog({
   }
 
   function buildOverride(): SpeechOverride {
+    if (selectedPipeline) {
+      return {
+        pipelineId: selectedPipeline.id,
+        ...(selectedVoice.trim() ? { voice: selectedVoice.trim() } : {}),
+      };
+    }
     if (!selectedProvider) return {};
     if (selectedProvider.provider === 'browser') {
       return { providerId: selectedProvider.id, voiceURI: selectedVoice };
@@ -110,11 +135,19 @@ function VoicePickerDialog({
           ...(selectedVoice.trim() ? { voice: selectedVoice.trim() } : {}),
         };
       });
+      const nextPipelines = (current.pipelines ?? pipelines).map((p) => ({
+        ...p,
+        active: selectedPipeline ? p.id === selectedPipeline.id : false,
+        ...(selectedPipeline && p.id === selectedPipeline.id && selectedVoice.trim()
+          ? { voice: selectedVoice.trim() }
+          : {}),
+      }));
       await voiceRequest('settings', {
         method: 'PUT',
         body: JSON.stringify({
           providers: current.providers ?? [],
           outputProviders: nextOutputs,
+          pipelines: nextPipelines,
         }),
       });
       window.dispatchEvent(new Event('erneste:voice-settings'));
@@ -145,12 +178,24 @@ function VoicePickerDialog({
                   value={selectedProviderId}
                   onChange={(e) => handleProviderChange(e.target.value)}
                 >
-                  {outputProviders.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                      {p.active ? ' (Default)' : ''}
-                    </option>
-                  ))}
+                  {pipelines.length > 0 && (
+                    <optgroup label="Voice Pipelines">
+                      {pipelines.map((p) => (
+                        <option key={p.id} value={`pipeline:${p.id}`}>
+                          {p.name}
+                          {p.active ? ' (Default)' : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup label="Voice Output Providers">
+                    {outputProviders.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                        {p.active && !pipelines.some((pipe) => pipe.active) ? ' (Default)' : ''}
+                      </option>
+                    ))}
+                  </optgroup>
                 </select>
               </label>
 
@@ -296,6 +341,7 @@ export function useAssistantSpeech(text: string, complete: boolean) {
       open={pickerOpen}
       onOpenChange={setPickerOpen}
       outputProviders={speech.outputProviders}
+      pipelines={speech.pipelines}
       canConfigure={speech.canConfigure}
       onSpeak={(override) => read(override)}
     />

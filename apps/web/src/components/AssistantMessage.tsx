@@ -462,6 +462,7 @@ export function AssistantMessage({
   onFork,
   onError,
   afterContent,
+  afterActions,
 }: {
   message: Message;
   agent?: Pick<Agent, 'name' | 'hatColor' | 'hatGlyph'>;
@@ -478,6 +479,7 @@ export function AssistantMessage({
   onFork?: (messageId: string) => void;
   onError?: (error: string) => void;
   afterContent?: ReactNode;
+  afterActions?: ReactNode;
 }) {
   const isWorking = (sending || busy) && isLastMessage && !message.content.trim();
   const showWaiting =
@@ -616,6 +618,7 @@ export function AssistantMessage({
         )}
         <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString()}</time>
       </div>
+      {afterActions}
     </div>
   );
 }

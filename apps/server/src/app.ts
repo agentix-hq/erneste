@@ -107,6 +107,15 @@ import {
   runOpenAiChatCompletion,
 } from './direct-api';
 import {
+  InternalGenerationConfigSchema,
+  defaultFollowUpSuggestionsConfig,
+  defaultSessionSummaryConfig,
+  loadInternalGenerationConfig,
+  parseFollowUpSuggestions,
+  runInternalGeneration,
+  saveInternalGenerationConfig,
+} from './internal-generation';
+import {
   encryptRemoteMcpAuthConfig,
   getOAuthSecretKey,
   parseRemoteMcpAuthMode,
@@ -212,10 +221,10 @@ function isSandboxCrashError(error: unknown): boolean {
 export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: boolean; runtime?: ErnesteRuntime; dataDir?: string } = {}) {
   const app = new Hono();
   const auth = createAuth(db);
-  const voice = voiceRoutes(db, auth);
-  app.use('/api/voice/*', async (c) => voice.fetch(c.req.raw));
   const requireAuth = options.requireAuth ?? true;
   const runtime = options.runtime ?? createRuntime(db, { dataDir: options.dataDir });
+  const voice = voiceRoutes(db, auth, { adapters: runtime.adapters, workspaceDir: runtime.workspace });
+  app.use('/api/voice/*', async (c) => voice.fetch(c.req.raw));
   const { broadcast } = runtime;
   const inboundOAuth = new InboundOAuthServer(db);
   const sseListeners = runtime.listeners;
@@ -1129,6 +1138,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         .map((s) => ({
           ...s,
           projectId: s.projectId ?? null,
+          summary: s.summary ?? null,
           archived: Boolean(s.archived),
           status: computeStatus(s),
           lastMessagePreview: lastMessagePreviewBySession.get(s.id) ?? null,
@@ -2185,6 +2195,65 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           const editedFiles =
             runtime.workspaceFileService.getEditedFilesByMessage(id)[assistantMsg.id] ?? [];
           await stream.writeSSE({ event: 'done', data: JSON.stringify({ message: assistantMsg, editedFiles }) });
+
+          // Fire-and-forget post-turn internal generation jobs (summary & follow-up suggestions)
+          void (async () => {
+            const userExcerpt = content.slice(0, 1000);
+            const assistantExcerpt = replyText.slice(0, 1500);
+            if (!assistantExcerpt.trim()) return;
+            const exchangeInput = `User:\n${userExcerpt}\n\nAssistant:\n${assistantExcerpt}`;
+            const workspaceDir = runtime.getAgentWorkspaceDir(currentSession.agentProfileId);
+
+            const summaryCfg = loadInternalGenerationConfig(
+              db,
+              'internal_generation_summary',
+              defaultSessionSummaryConfig,
+            );
+            if (summaryCfg.enabled) {
+              const summaryRes = await runInternalGeneration(
+                exchangeInput,
+                summaryCfg,
+                { db, adapters: runtime.adapters, workspaceDir },
+                { maxOutputChars: 180 },
+              );
+              if (summaryRes.ok && summaryRes.text.trim()) {
+                const cleanSummary = summaryRes.text.replace(/\s+/g, ' ').trim();
+                db.update(schema.chatSessions)
+                  .set({ summary: cleanSummary })
+                  .where(eq(schema.chatSessions.id, id))
+                  .run();
+                runtime.broadcast('session:summary', { sessionId: id, summary: cleanSummary });
+              }
+            }
+
+            const followUpsCfg = loadInternalGenerationConfig(
+              db,
+              'internal_generation_followups',
+              defaultFollowUpSuggestionsConfig,
+            );
+            if (followUpsCfg.enabled) {
+              const contextNote =
+                editedFiles.length > 0 ? `\n\nEdited files: ${editedFiles.map((f) => f.path).slice(0, 5).join(', ')}` : '';
+              const followUpRes = await runInternalGeneration(
+                `${exchangeInput}${contextNote}`,
+                followUpsCfg,
+                { db, adapters: runtime.adapters, workspaceDir },
+                { preserveQuotes: true, maxOutputChars: 1024 },
+              );
+              if (followUpRes.ok) {
+                const suggestions = parseFollowUpSuggestions(followUpRes.text);
+                if (suggestions.length > 0) {
+                  runtime.broadcast('session:follow_ups', {
+                    sessionId: id,
+                    messageId: assistantMsg.id,
+                    suggestions,
+                  });
+                }
+              }
+            }
+          })().catch((err) => {
+            console.warn('[internal-generation] post-turn job failed:', err);
+          });
         } catch (error) {
           if ((currentSession.harness === 'pi' || currentAdapterHarness === 'pi') && isSandboxCrashError(error)) {
             const pausedAt = new Date().toISOString();
@@ -4731,6 +4800,49 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         return c.json({ saved: true });
       },
     )
+
+    // Internal Generation Settings (Session Grid Summary & Follow-Up Suggestions)
+    .get('/api/settings/internal-generation', (c) => {
+      return c.json({
+        summary: loadInternalGenerationConfig(db, 'internal_generation_summary', defaultSessionSummaryConfig),
+        followUps: loadInternalGenerationConfig(db, 'internal_generation_followups', defaultFollowUpSuggestionsConfig),
+      });
+    })
+    .patch('/api/settings/internal-generation', async (c) => {
+      let body: Record<string, unknown>;
+      try {
+        body = (await c.req.json()) as Record<string, unknown>;
+      } catch {
+        return c.json({ error: 'Invalid JSON body' }, 400);
+      }
+      const nextSummary = body.summary
+        ? InternalGenerationConfigSchema.safeParse({
+            ...loadInternalGenerationConfig(db, 'internal_generation_summary', defaultSessionSummaryConfig),
+            ...(typeof body.summary === 'object' && body.summary !== null ? body.summary : {}),
+          })
+        : null;
+      if (nextSummary && !nextSummary.success) {
+        return c.json({ error: 'Invalid summary configuration' }, 400);
+      }
+      const nextFollowUps = body.followUps
+        ? InternalGenerationConfigSchema.safeParse({
+            ...loadInternalGenerationConfig(db, 'internal_generation_followups', defaultFollowUpSuggestionsConfig),
+            ...(typeof body.followUps === 'object' && body.followUps !== null ? body.followUps : {}),
+          })
+        : null;
+      if (nextFollowUps && !nextFollowUps.success) {
+        return c.json({ error: 'Invalid followUps configuration' }, 400);
+      }
+
+      const summary = nextSummary?.success
+        ? saveInternalGenerationConfig(db, 'internal_generation_summary', nextSummary.data)
+        : loadInternalGenerationConfig(db, 'internal_generation_summary', defaultSessionSummaryConfig);
+      const followUps = nextFollowUps?.success
+        ? saveInternalGenerationConfig(db, 'internal_generation_followups', nextFollowUps.data)
+        : loadInternalGenerationConfig(db, 'internal_generation_followups', defaultFollowUpSuggestionsConfig);
+
+      return c.json({ summary, followUps });
+    })
 
     // Routers
     .get('/api/routers', (c) => {

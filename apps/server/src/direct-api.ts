@@ -3,6 +3,7 @@ export interface DirectApiRequestOptions {
   apiKey?: string;
   allowInsecureTls?: boolean;
   timeoutMs?: number;
+  signal?: AbortSignal;
   fetcher?: typeof fetch;
 }
 
@@ -13,10 +14,11 @@ function buildFetchInit(
   const headers = new Headers(extra.headers);
   if (opts.apiKey) headers.set('Authorization', `Bearer ${opts.apiKey}`);
   headers.set('Accept', 'application/json');
+  const timeoutSignal = AbortSignal.timeout(opts.timeoutMs ?? 15_000);
   return {
     ...extra,
     headers,
-    signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
+    signal: opts.signal ? AbortSignal.any([opts.signal, timeoutSignal]) : timeoutSignal,
     ...(opts.allowInsecureTls ? { tls: { rejectUnauthorized: false } } : {}),
   };
 }

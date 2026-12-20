@@ -24,6 +24,7 @@ import { ToolPolicySwitcher } from './ToolPolicySwitcher';
 import type { ToolPolicyDraft } from './ToolPolicyEditor';
 import { HatIcon } from './HatIcon';
 import { RecentSessionsGrid } from './RecentSessionsGrid';
+import { FollowUpSuggestions, useFollowUpSuggestions } from './FollowUpSuggestions';
 import { SessionActions } from './SessionActions';
 export type { RoutingStatus };
 export function ChatWorkspace({
@@ -487,6 +488,27 @@ export function ChatWorkspace({
       lastAssistantIndex = i;
       break;
     }
+  }
+  const latestAssistantId = lastAssistantIndex >= 0 ? messages[lastAssistantIndex]?.id : undefined;
+  const followUps = useFollowUpSuggestions(
+    session?.id,
+    latestAssistantId,
+    Boolean(sending || approvals.length > 0 || text.trim().length > 0),
+  );
+  function handleSelectFollowUp(suggestion: string) {
+    const trimmed = suggestion.trim();
+    if (!trimmed) return;
+    const nextValue = text.trim() ? `${text.replace(/\s+$/, '')}\n${trimmed}` : trimmed;
+    setText(nextValue);
+    followUps.dismiss();
+    requestAnimationFrame(() => {
+      const el = textarea.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(nextValue.length, nextValue.length);
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+    });
   }
   const composer = session && (
     <div className="message-composer relative">
@@ -956,6 +978,15 @@ export function ChatWorkspace({
                         files={msgEditedFiles}
                         activePath={activeFilePath}
                         onSelectFile={openWorkspaceFile}
+                      />
+                    ) : undefined
+                  }
+                  afterActions={
+                    index === lastAssistantIndex ? (
+                      <FollowUpSuggestions
+                        suggestions={followUps.suggestions}
+                        onSelect={handleSelectFollowUp}
+                        onDismiss={followUps.dismiss}
                       />
                     ) : undefined
                   }

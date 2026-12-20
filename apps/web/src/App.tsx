@@ -298,6 +298,31 @@ export default function App() {
     source.addEventListener('connected', sync);
     source.addEventListener('handoff', sync);
     source.addEventListener('sandbox:status', () => void refresh());
+    source.addEventListener('session:summary', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as {
+          sessionId?: string;
+          summary?: string;
+        };
+        if (data.sessionId && typeof data.summary === 'string') {
+          setSessions((prev) =>
+            prev.map((s) => (s.id === data.sessionId ? { ...s, summary: data.summary } : s)),
+          );
+        }
+      } catch {}
+    });
+    source.addEventListener('session:follow_ups', (event) => {
+      try {
+        const data = JSON.parse((event as MessageEvent).data) as {
+          sessionId?: string;
+          messageId?: string;
+          suggestions?: string[];
+        };
+        if (data.sessionId && data.messageId && Array.isArray(data.suggestions)) {
+          window.dispatchEvent(new CustomEvent('erneste:follow-ups', { detail: data }));
+        }
+      } catch {}
+    });
     source.addEventListener('session:paused', (event) => {
       try {
         const data = JSON.parse((event as MessageEvent).data) as {

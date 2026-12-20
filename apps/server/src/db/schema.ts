@@ -83,6 +83,7 @@ export const chatSessions = sqliteTable('chat_sessions', {
   compactedSummary: text('compacted_summary'),
   compactedAtMessageId: text('compacted_at_message_id'),
   harnessSessionId: text('harness_session_id'),
+  summary: text('summary'),
   pausedReason: text('paused_reason'),
   pausedAt: text('paused_at'),
   createdAt: text('created_at').notNull(),
