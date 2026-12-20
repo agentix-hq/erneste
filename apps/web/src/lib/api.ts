@@ -953,6 +953,11 @@ export const ernesteApi = {
       };
     },
     sendMessage: streamMessage,
+    cancel: (sessionId: string) =>
+      fetchJson<{ cancelled: boolean; hadActiveTurn: boolean }>(
+        `/api/sessions/${encodeURIComponent(sessionId)}/cancel`,
+        { method: 'POST' },
+      ),
     usage: (sessionId: string, signal?: AbortSignal): Promise<SessionUsageResponse> =>
       readJson<SessionUsageResponse>(
         fetch(`/api/sessions/${encodeURIComponent(sessionId)}/usage`, {
@@ -1747,11 +1752,12 @@ export async function streamMessage(
   id: string,
   content: string,
   onEvent: (...args: EventArgs<MessageEvents>) => void,
-  options?: { invokedSkillIds?: string[] },
+  options?: { invokedSkillIds?: string[]; signal?: AbortSignal },
 ) {
   const response = await demoFetch(`/api/sessions/${encodeURIComponent(id)}/messages`, {
     method: 'POST',
     credentials: 'include',
+    signal: options?.signal,
     headers: {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
@@ -1769,10 +1775,12 @@ export async function streamMessage(
 export async function resumeSession(
   id: string,
   onEvent: (...args: EventArgs<MessageEvents>) => void,
+  options?: { signal?: AbortSignal },
 ) {
   const response = await demoFetch(`/api/sessions/${encodeURIComponent(id)}/resume`, {
     method: 'POST',
     credentials: 'include',
+    signal: options?.signal,
     headers: {
       Accept: 'text/event-stream',
     },

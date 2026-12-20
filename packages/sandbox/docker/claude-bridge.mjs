@@ -41,7 +41,7 @@ function send(obj) {
   process.stdout.write(`${JSON.stringify(obj)}\n`);
 }
 
-let activeAbort = null;
+const activeAborts = new Map();
 let sdkModule = null;
 
 async function getSdk() {
@@ -98,9 +98,14 @@ rl.on("line", async (line) => {
   }
 
   if (req.type === "cancel") {
-    if (activeAbort) {
-      activeAbort.abort();
-      activeAbort = null;
+    if (req.sessionId && activeAborts.has(req.sessionId)) {
+      activeAborts.get(req.sessionId).abort();
+      activeAborts.delete(req.sessionId);
+    } else if (!req.sessionId) {
+      for (const controller of activeAborts.values()) {
+        controller.abort();
+      }
+      activeAborts.clear();
     }
     send({ id, type: "cancelled" });
     return;
@@ -114,7 +119,9 @@ rl.on("line", async (line) => {
       sdkSessionId: undefined,
     };
     const controller = new AbortController();
-    activeAbort = controller;
+    if (req.sessionId) {
+      activeAborts.set(req.sessionId, controller);
+    }
 
     try {
       const { query } = await getSdk();
@@ -204,7 +211,9 @@ rl.on("line", async (line) => {
         send({ id, type: "error", message: err instanceof Error ? err.message : String(err) });
       }
     } finally {
-      if (activeAbort === controller) activeAbort = null;
+      if (req.sessionId && activeAborts.get(req.sessionId) === controller) {
+        activeAborts.delete(req.sessionId);
+      }
     }
   }
 });

@@ -1662,6 +1662,17 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         let currentAdapterHarness: string = currentSession.harness;
         let activeToolCallsRef: Map<string, Record<string, unknown>> | null = null;
         let activePendingMsgIdRef: string | null = null;
+        const turnState = {
+          cancelled: false,
+          cancel: async () => {},
+        };
+        runtime.activeTurns.set(id, turnState);
+        stream.onAbort(() => {
+          if (!turnState.cancelled) {
+            turnState.cancelled = true;
+            void turnState.cancel().catch(() => {});
+          }
+        });
         try {
           // Turn-1 Router execution (locks session to routed agent for follow-up turns)
           if (currentSession.routerId && !currentSession.routedToAgentId) {
@@ -1764,12 +1775,14 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                     if (routerAdapter) {
                       const rWorkspace = runtime.getAgentWorkspaceDir(currentSession.agentProfileId);
                       const rSessId = await routerAdapter.startSession(rWorkspace, []);
+                      turnState.cancel = () => routerAdapter.cancel(rSessId).catch(() => {});
                       if (resolvedRouter.model) await routerAdapter.setModel?.(rSessId, resolvedRouter.model);
                       let out = '';
                       for await (const ev of routerAdapter.sendPrompt(
                         rSessId,
                         buildRouterPrompt(content, candidates, routerRow.instructions),
                       )) {
+                        if (turnState.cancelled) break;
                         if (ev.type === 'text_delta') out += ev.text;
                       }
                       chosenId = parseRoutedAgentId(out, candidates);
@@ -2032,6 +2045,8 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             .join('\n\n');
           const prompt = [preamble, availableToolsBlock, availableSkillsBlock, handoff?.content, compactedContextBlock, historyBlock, invokedSkillsBlock, content].filter(Boolean).join('\n\n');
           const harnessSession = active.id;
+          turnState.cancel = () => adapter.cancel(harnessSession).catch(() => {});
+          if (turnState.cancelled) return;
           const streamedToolCalls = new Map<string, Record<string, unknown>>();
           let activeThoughtKey: string | null = null;
           let thoughtCount = 0;
@@ -2050,7 +2065,11 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           runtime.setActiveTurnMessageId(id, pendingAssistantMsgId);
           try {
           for await (const event of adapter.sendPrompt(harnessSession, prompt)) {
-            if (event.type === 'error') throw new Error(event.message);
+            if (turnState.cancelled) break;
+            if (event.type === 'error') {
+              if (turnState.cancelled) break;
+              throw new Error(event.message);
+            }
             if (event.type === 'text_delta') replyText += event.text;
             if (event.type === 'thinking_delta') {
               if (!activeThoughtKey) {
@@ -2115,6 +2134,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           } finally {
             runtime.setActiveTurnMessageId(id, null);
           }
+          const shouldSaveMessage = !turnState.cancelled || Boolean(replyText) || streamedToolCalls.size > 0;
           const assistantMsg = {
             id: pendingAssistantMsgId,
             sessionId: id,
@@ -2123,21 +2143,37 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             toolCallsJson: streamedToolCalls.size ? JSON.stringify([...streamedToolCalls.values()]) : null,
             createdAt: new Date().toISOString(),
           };
-          db.insert(schema.messages).values(assistantMsg).run();
-          for (const u of capturedRunUsage) {
-            db.insert(schema.runUsageRecords).values({
-              id: `run-usage-${crypto.randomUUID()}`,
-              sessionId: id,
-              messageId: assistantMsg.id,
-              harness: session.harness,
-              model: u.model,
-              inputTokens: u.inputTokens,
-              outputTokens: u.outputTokens,
-              cacheReadTokens: u.cacheReadTokens,
-              cacheWriteTokens: u.cacheWriteTokens,
-              rawUsageJson: u.rawUsageJson,
-              createdAt: u.createdAt,
-            }).run();
+          if (shouldSaveMessage) {
+            db.insert(schema.messages).values(assistantMsg).run();
+            for (const u of capturedRunUsage) {
+              db.insert(schema.runUsageRecords).values({
+                id: `run-usage-${crypto.randomUUID()}`,
+                sessionId: id,
+                messageId: assistantMsg.id,
+                harness: session.harness,
+                model: u.model,
+                inputTokens: u.inputTokens,
+                outputTokens: u.outputTokens,
+                cacheReadTokens: u.cacheReadTokens,
+                cacheWriteTokens: u.cacheWriteTokens,
+                rawUsageJson: u.rawUsageJson,
+                createdAt: u.createdAt,
+              }).run();
+            }
+          }
+
+          if (turnState.cancelled) {
+            const editedFiles = shouldSaveMessage
+              ? (runtime.workspaceFileService.getEditedFilesByMessage(id)[assistantMsg.id] ?? [])
+              : [];
+            await stream.writeSSE({
+              event: 'done',
+              data: JSON.stringify({
+                ...(shouldSaveMessage ? { message: assistantMsg, editedFiles } : {}),
+                cancelled: true,
+              }),
+            });
+            return;
           }
 
           // Direct API Title Generation fallback (only when Harness Default didn't emit session_title)
@@ -2255,6 +2291,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             console.warn('[internal-generation] post-turn job failed:', err);
           });
         } catch (error) {
+          if (turnState.cancelled) return;
           if ((currentSession.harness === 'pi' || currentAdapterHarness === 'pi') && isSandboxCrashError(error)) {
             const pausedAt = new Date().toISOString();
             const errorText = error instanceof Error ? error.message : String(error);
@@ -2300,8 +2337,38 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             return;
           }
           await stream.writeSSE({ event: 'error', data: JSON.stringify({ error: String(error) }) });
+        } finally {
+          if (runtime.activeTurns.get(id) === turnState) {
+            runtime.activeTurns.delete(id);
+          }
         }
       });
+    })
+
+    .post('/api/sessions/:id/cancel', async (c) => {
+      const id = c.req.param('id');
+      const session = db.select().from(schema.chatSessions).where(eq(schema.chatSessions.id, id)).get();
+      if (!session) return c.json({ error: 'Not found' }, 404);
+      const activeTurn = runtime.activeTurns.get(id);
+      if (activeTurn) {
+        activeTurn.cancelled = true;
+        await Promise.race([
+          activeTurn.cancel().catch(() => {}),
+          new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
+        ]);
+        return c.json({ cancelled: true, hadActiveTurn: true });
+      }
+      const activeHarness = runtime.harnessSessions.get(id);
+      if (activeHarness) {
+        const adapter = runtime.adapters.get(activeHarness.harness as Harness);
+        if (adapter) {
+          await Promise.race([
+            adapter.cancel(activeHarness.id).catch(() => {}),
+            new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
+          ]);
+        }
+      }
+      return c.json({ cancelled: true, hadActiveTurn: Boolean(activeHarness) });
     })
 
     .post('/api/sessions/:id/resume', async (c) => {
@@ -2334,6 +2401,17 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           createdAt: string;
         }> = [];
         const pendingAssistantMsgId = `msg-${crypto.randomUUID()}`;
+        const turnState = {
+          cancelled: false,
+          cancel: async () => {},
+        };
+        runtime.activeTurns.set(id, turnState);
+        stream.onAbort(() => {
+          if (!turnState.cancelled) {
+            turnState.cancelled = true;
+            void turnState.cancel().catch(() => {});
+          }
+        });
         try {
           const workspace = runtime.resolveSessionWorkspaceDir(session);
           let mcpToken = runtime.sandboxMcpTokens.get(session.id);
@@ -2370,9 +2448,15 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           });
 
           runtime.setActiveTurnMessageId(id, pendingAssistantMsgId);
+          turnState.cancel = () => adapter.cancel(resumed.sessionId).catch(() => {});
           try {
-            for await (const event of adapter.sendPrompt(resumed.sessionId, '')) {
-              if (event.type === 'error') throw new Error(event.message);
+            if (!turnState.cancelled) {
+              for await (const event of adapter.sendPrompt(resumed.sessionId, '')) {
+                if (turnState.cancelled) break;
+                if (event.type === 'error') {
+                  if (turnState.cancelled) break;
+                  throw new Error(event.message);
+                }
               if (event.type === 'text_delta') replyText += event.text;
               if (event.type === 'thinking_delta') {
                 if (!activeThoughtKey) {
@@ -2432,10 +2516,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
                 });
               }
             }
+            }
           } finally {
             runtime.setActiveTurnMessageId(id, null);
           }
 
+          const shouldSaveMessage = !turnState.cancelled || Boolean(replyText) || streamedToolCalls.size > 0;
           const assistantMsg = {
             id: pendingAssistantMsgId,
             sessionId: id,
@@ -2444,25 +2530,36 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             toolCallsJson: streamedToolCalls.size ? JSON.stringify([...streamedToolCalls.values()]) : null,
             createdAt: new Date().toISOString(),
           };
-          db.insert(schema.messages).values(assistantMsg).run();
-          for (const u of capturedRunUsage) {
-            db.insert(schema.runUsageRecords).values({
-              id: `run-usage-${crypto.randomUUID()}`,
-              sessionId: id,
-              messageId: assistantMsg.id,
-              harness: session.harness,
-              model: u.model,
-              inputTokens: u.inputTokens,
-              outputTokens: u.outputTokens,
-              cacheReadTokens: u.cacheReadTokens,
-              cacheWriteTokens: u.cacheWriteTokens,
-              rawUsageJson: u.rawUsageJson,
-              createdAt: u.createdAt,
-            }).run();
+          if (shouldSaveMessage) {
+            db.insert(schema.messages).values(assistantMsg).run();
+            for (const u of capturedRunUsage) {
+              db.insert(schema.runUsageRecords).values({
+                id: `run-usage-${crypto.randomUUID()}`,
+                sessionId: id,
+                messageId: assistantMsg.id,
+                harness: session.harness,
+                model: u.model,
+                inputTokens: u.inputTokens,
+                outputTokens: u.outputTokens,
+                cacheReadTokens: u.cacheReadTokens,
+                cacheWriteTokens: u.cacheWriteTokens,
+                rawUsageJson: u.rawUsageJson,
+                createdAt: u.createdAt,
+              }).run();
+            }
           }
-          const editedFiles = runtime.workspaceFileService.getEditedFilesByMessage(id)[assistantMsg.id] ?? [];
-          await stream.writeSSE({ event: 'done', data: JSON.stringify({ message: assistantMsg, editedFiles }) });
+          const editedFiles = shouldSaveMessage
+            ? (runtime.workspaceFileService.getEditedFilesByMessage(id)[assistantMsg.id] ?? [])
+            : [];
+          await stream.writeSSE({
+            event: 'done',
+            data: JSON.stringify({
+              ...(shouldSaveMessage ? { message: assistantMsg, editedFiles } : {}),
+              ...(turnState.cancelled ? { cancelled: true } : {}),
+            }),
+          });
         } catch (error) {
+          if (turnState.cancelled) return;
           if (isSandboxCrashError(error)) {
             const pausedAt = new Date().toISOString();
             const errorText = error instanceof Error ? error.message : String(error);
@@ -2490,6 +2587,10 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
             return;
           }
           await stream.writeSSE({ event: 'error', data: JSON.stringify({ error: String(error) }) });
+        } finally {
+          if (runtime.activeTurns.get(id) === turnState) {
+            runtime.activeTurns.delete(id);
+          }
         }
       });
     })

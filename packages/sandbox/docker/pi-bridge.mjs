@@ -780,6 +780,7 @@ export function createPiBridge({
         const sessionId = String(params.sessionId ?? "").trim();
         const entry = activeSessions.get(sessionId);
         if (entry) {
+          entry.cancelRequested = true;
           await entry.conversation.abort(rt.context);
         }
         if (id !== undefined) respond(id, { cancelled: true });
@@ -797,6 +798,7 @@ export function createPiBridge({
         const text = extractPromptText(params.prompt);
         const isContinue = params.resume === true || (!text.trim() && entry.hasPendingWork);
         entry.hasPendingWork = false;
+        entry.cancelRequested = false;
 
         let emittedText = "";
         let emittedThinking = "";
@@ -894,12 +896,18 @@ export function createPiBridge({
               totalCostUsd += Number(mUsage?.cost?.total ?? 0);
             }
           }
-          if (settled.status === "unanswered") {
+          const wasCancelled =
+            Boolean(entry.cancelRequested) ||
+            settled.status === "aborted" ||
+            settled.status === "cancelled" ||
+            (settled.status === "unanswered" && /abort|cancel/i.test(String(settled.reason || "")));
+          entry.cancelRequested = false;
+          if (settled.status === "unanswered" && !wasCancelled) {
             respondError(id, -32000, `Pi durable run ended unanswered: ${settled.reason || "unknown"}`);
             return;
           }
           respond(id, {
-            stopReason: "end_turn",
+            stopReason: wasCancelled ? "cancelled" : "end_turn",
             ...(usageState?.models
               ? {
                   usage: {
