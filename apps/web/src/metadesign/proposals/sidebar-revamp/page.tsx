@@ -1462,7 +1462,7 @@ function SessionsListTab({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <span className="truncate text-xs font-medium text-[var(--text)]">{s.title}</span>
-                    {!isArchivedView && (
+                    {!isArchivedView && s.status && (
                       <span className="shrink-0 rounded border border-[var(--border)] bg-[var(--bg)] px-1 py-0.2 text-[9px] capitalize text-[var(--muted)]">
                         {s.status.replace('_', ' ')}
                       </span>

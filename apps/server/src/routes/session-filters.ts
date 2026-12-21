@@ -1,11 +1,21 @@
 import { and, asc, eq } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
-import { SessionFilterCriteriaSchema, type SessionFilterCriteria } from '@erneste/shared';
+import {
+  FilterPresetScopeSchema,
+  SessionFilterCriteriaSchema,
+  type FilterPresetScope,
+  type SessionFilterCriteria,
+} from '@erneste/shared';
 import type { ErnesteDb } from '../db';
 import * as schema from '../db/schema';
 import type { createAuth } from '../auth';
 
 type ErnesteAuth = ReturnType<typeof createAuth>;
+
+function parseScope(raw: unknown): FilterPresetScope {
+  const checked = FilterPresetScopeSchema.safeParse(raw);
+  return checked.success ? checked.data : 'sessions';
+}
 
 function parseCriteria(raw: string | null | undefined): SessionFilterCriteria {
   try {
@@ -21,6 +31,7 @@ function serializePreset(row: typeof schema.sessionFilterPresets.$inferSelect) {
   return {
     id: row.id,
     userId: row.userId,
+    scope: parseScope(row.scope),
     name: row.name,
     criteria: parseCriteria(row.criteriaJson),
     isDefault: row.isDefault,
@@ -48,6 +59,25 @@ export function createSessionFilterRoutes(db: ErnesteDb, auth: ErnesteAuth) {
 
   app.get('/api/session-filters', async (c) => {
     const userId = await resolveCurrentUserId(c, db, auth);
+    const scopeParam = c.req.query('scope');
+    if (scopeParam !== undefined) {
+      const scopeChecked = FilterPresetScopeSchema.safeParse(scopeParam);
+      if (!scopeChecked.success) {
+        return c.json({ error: 'Invalid scope' }, 400);
+      }
+      const rows = db
+        .select()
+        .from(schema.sessionFilterPresets)
+        .where(
+          and(
+            eq(schema.sessionFilterPresets.userId, userId),
+            eq(schema.sessionFilterPresets.scope, scopeChecked.data),
+          ),
+        )
+        .orderBy(asc(schema.sessionFilterPresets.sortOrder), asc(schema.sessionFilterPresets.createdAt))
+        .all();
+      return c.json({ presets: rows.map(serializePreset) });
+    }
     const rows = db
       .select()
       .from(schema.sessionFilterPresets)
@@ -65,6 +95,15 @@ export function createSessionFilterRoutes(db: ErnesteDb, auth: ErnesteAuth) {
       return c.json({ error: 'Preset name is required' }, 400);
     }
 
+    let scope: FilterPresetScope = 'sessions';
+    if (body.scope !== undefined) {
+      const scopeChecked = FilterPresetScopeSchema.safeParse(body.scope);
+      if (!scopeChecked.success) {
+        return c.json({ error: 'Invalid scope' }, 400);
+      }
+      scope = scopeChecked.data;
+    }
+
     const criteriaParsed = SessionFilterCriteriaSchema.safeParse(body.criteria ?? {});
     if (!criteriaParsed.success) {
       return c.json({ error: 'Invalid filter criteria', details: criteriaParsed.error.flatten() }, 400);
@@ -76,6 +115,7 @@ export function createSessionFilterRoutes(db: ErnesteDb, auth: ErnesteAuth) {
     const record = {
       id: `filter-${crypto.randomUUID().slice(0, 8)}`,
       userId,
+      scope,
       name,
       criteriaJson: JSON.stringify(criteriaParsed.data),
       isDefault,
@@ -88,7 +128,12 @@ export function createSessionFilterRoutes(db: ErnesteDb, auth: ErnesteAuth) {
       if (isDefault) {
         tx.update(schema.sessionFilterPresets)
           .set({ isDefault: false, updatedAt: now })
-          .where(eq(schema.sessionFilterPresets.userId, userId))
+          .where(
+            and(
+              eq(schema.sessionFilterPresets.userId, userId),
+              eq(schema.sessionFilterPresets.scope, scope),
+            ),
+          )
           .run();
       }
       tx.insert(schema.sessionFilterPresets).values(record).run();
@@ -114,6 +159,15 @@ export function createSessionFilterRoutes(db: ErnesteDb, auth: ErnesteAuth) {
       return c.json({ error: 'Preset name must be a non-empty string' }, 400);
     }
 
+    let nextScope = parseScope(existing.scope);
+    if (body.scope !== undefined) {
+      const scopeChecked = FilterPresetScopeSchema.safeParse(body.scope);
+      if (!scopeChecked.success) {
+        return c.json({ error: 'Invalid scope' }, 400);
+      }
+      nextScope = scopeChecked.data;
+    }
+
     let nextCriteriaJson = existing.criteriaJson;
     if (body.criteria !== undefined) {
       const criteriaParsed = SessionFilterCriteriaSchema.safeParse(body.criteria);
@@ -127,6 +181,7 @@ export function createSessionFilterRoutes(db: ErnesteDb, auth: ErnesteAuth) {
     const nextIsDefault = body.isDefault !== undefined ? Boolean(body.isDefault) : existing.isDefault;
     const updated = {
       ...existing,
+      scope: nextScope,
       ...(body.name !== undefined ? { name: body.name.trim() } : {}),
       criteriaJson: nextCriteriaJson,
       isDefault: nextIsDefault,
@@ -138,7 +193,12 @@ export function createSessionFilterRoutes(db: ErnesteDb, auth: ErnesteAuth) {
       if (body.isDefault === true) {
         tx.update(schema.sessionFilterPresets)
           .set({ isDefault: false, updatedAt: now })
-          .where(eq(schema.sessionFilterPresets.userId, userId))
+          .where(
+            and(
+              eq(schema.sessionFilterPresets.userId, userId),
+              eq(schema.sessionFilterPresets.scope, nextScope),
+            ),
+          )
           .run();
       }
       tx.update(schema.sessionFilterPresets)

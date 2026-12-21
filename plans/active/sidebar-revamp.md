@@ -161,12 +161,12 @@ created: 2026-12-18
 ---
 
 ## Progress
-- [ ] Slice 1: Scoped Filter Presets Backend & Shared Types
-- [ ] Slice 2: Top-Level Projects & Persistent Project Scoping
-- [ ] Slice 3: Always-Visible Section Filter Preset Badges
-- [ ] Slice 4: Settings → Sidebar Toggle & Ctrl+K Command Palette Rows
-- [ ] Slice 5: Archive Sessions & Archived Sessions Tab
-- [ ] Slice 6: Tests & Verification
+- [x] Slice 1: Scoped Filter Presets Backend & Shared Types
+- [x] Slice 2: Top-Level Projects & Persistent Project Scoping
+- [x] Slice 3: Always-Visible Section Filter Preset Badges
+- [x] Slice 4: Settings → Sidebar Toggle & Ctrl+K Command Palette Rows
+- [x] Slice 5: Archive Sessions & Archived Sessions Tab
+- [x] Slice 6: Tests & Verification
 
 ## Delivery
-- Status: Draft ready for review and approval (`implementation_approved: false`).
+- Status: Implemented, verified locally (`bun test`, `bun run typecheck`, `bun run --cwd apps/web build`). Opening PR for merge and deployment.

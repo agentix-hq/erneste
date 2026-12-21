@@ -57,15 +57,46 @@ export const ProjectAgentOverrideSchema = z.object({
 export type ProjectAgentOverride = z.infer<typeof ProjectAgentOverrideSchema>;
 export const SessionStatusSchema = z.enum(['active', 'idle', 'waiting_approval', 'archived']);
 export type SessionStatus = z.infer<typeof SessionStatusSchema>;
+export const FilterPresetScopeSchema = z.enum(['sessions', 'bots', 'agents', 'projects']);
+export type FilterPresetScope = z.infer<typeof FilterPresetScopeSchema>;
+export const SessionSortOrderSchema = z.enum(['updated_desc', 'created_desc', 'created_asc', 'title_asc']);
+export type SessionSortOrder = z.infer<typeof SessionSortOrderSchema>;
+export const LabelEntityTypeSchema = z.enum(['session', 'project', 'bot', 'agent']);
+export type LabelEntityType = z.infer<typeof LabelEntityTypeSchema>;
+export const SidebarLabelSchema = z.object({
+  id,
+  userId: id,
+  name: z.string().min(1),
+  color: z.string().min(1),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+export type SidebarLabel = z.infer<typeof SidebarLabelSchema>;
+export const SidebarLabelAssignmentSchema = z.object({
+  id,
+  userId: id,
+  labelId: id,
+  entityType: LabelEntityTypeSchema,
+  entityId: id,
+  createdAt: timestamp,
+});
+export type SidebarLabelAssignment = z.infer<typeof SidebarLabelAssignmentSchema>;
 export const SessionFilterCriteriaSchema = z.object({
   projectIds: z.array(z.string()).optional(),
   agentProfileIds: z.array(z.string()).optional(),
   statuses: z.array(SessionStatusSchema).optional(),
+  labelIds: z.array(z.string()).optional(),
+  keyword: z.string().optional(),
+  sortOrder: SessionSortOrderSchema.optional(),
+  harnesses: z.array(z.string()).optional(),
+  contextTiers: z.array(ContextTierSchema).optional(),
+  overriddenOnly: z.boolean().optional(),
 });
 export type SessionFilterCriteria = z.infer<typeof SessionFilterCriteriaSchema>;
 export const SessionFilterPresetSchema = z.object({
   id,
   userId: id,
+  scope: FilterPresetScopeSchema.default('sessions'),
   name: z.string().min(1),
   criteria: SessionFilterCriteriaSchema,
   isDefault: z.boolean().default(false),

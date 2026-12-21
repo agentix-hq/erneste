@@ -517,6 +517,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS project_agent_overrides_project_agent_idx
 CREATE TABLE IF NOT EXISTS session_filter_presets (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT 'sessions',
   name TEXT NOT NULL,
   criteria_json TEXT NOT NULL DEFAULT '{}',
   is_default INTEGER NOT NULL DEFAULT 0,
@@ -524,6 +525,24 @@ CREATE TABLE IF NOT EXISTS session_filter_presets (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS sidebar_labels (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL DEFAULT '#e5993e',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sidebar_label_assignments (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  label_id TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS sidebar_label_assignments_unique_idx
+  ON sidebar_label_assignments (user_id, label_id, entity_type, entity_id);
 CREATE TABLE IF NOT EXISTS bot_triggers (
   id TEXT PRIMARY KEY,
   bot_id TEXT NOT NULL REFERENCES bots(id),
@@ -653,6 +672,10 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
   const providerLoginCols = sqlite.query('PRAGMA table_info(harness_provider_logins)').all() as { name: string }[];
   if (providerLoginCols.length > 0 && !providerLoginCols.some((c) => c.name === 'base_url')) {
     sqlite.exec('ALTER TABLE harness_provider_logins ADD COLUMN base_url TEXT');
+  }
+  const filterPresetCols = sqlite.query('PRAGMA table_info(session_filter_presets)').all() as { name: string }[];
+  if (filterPresetCols.length > 0 && !filterPresetCols.some((c) => c.name === 'scope')) {
+    sqlite.exec("ALTER TABLE session_filter_presets ADD COLUMN scope TEXT NOT NULL DEFAULT 'sessions'");
   }
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS workspace_file_versions (
