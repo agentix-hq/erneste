@@ -119,6 +119,7 @@ export const projectAgentOverrides = sqliteTable(
 export const sessionFilterPresets = sqliteTable('session_filter_presets', {
   id: text('id').primaryKey(),
   userId: text('user_id').notNull(),
+  scope: text('scope').notNull().default('sessions'),
   name: text('name').notNull(),
   criteriaJson: text('criteria_json').notNull().default('{}'),
   isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
@@ -126,6 +127,35 @@ export const sessionFilterPresets = sqliteTable('session_filter_presets', {
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
+
+export const sidebarLabels = sqliteTable('sidebar_labels', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  name: text('name').notNull(),
+  color: text('color').notNull().default('#e5993e'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const sidebarLabelAssignments = sqliteTable(
+  'sidebar_label_assignments',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    labelId: text('label_id').notNull(),
+    entityType: text('entity_type').notNull(),
+    entityId: text('entity_id').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('sidebar_label_assignments_unique_idx').on(
+      table.userId,
+      table.labelId,
+      table.entityType,
+      table.entityId,
+    ),
+  ],
+);
 
 export const messages = sqliteTable('messages', {
   id: text('id').primaryKey(),

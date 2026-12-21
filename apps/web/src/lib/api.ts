@@ -42,15 +42,46 @@ export type AgentProfile = Agent;
 
 export type SessionStatus = 'active' | 'idle' | 'waiting_approval' | 'archived';
 
+export type FilterPresetScope = 'sessions' | 'bots' | 'agents' | 'projects';
+
+export type SessionSortOrder = 'updated_desc' | 'created_desc' | 'created_asc' | 'title_asc';
+
+export type LabelEntityType = 'session' | 'project' | 'bot' | 'agent';
+
+export interface SidebarLabel {
+  id: string;
+  userId: string;
+  name: string;
+  color: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SidebarLabelAssignment {
+  id: string;
+  userId: string;
+  labelId: string;
+  entityType: LabelEntityType;
+  entityId: string;
+  createdAt: string;
+}
+
 export interface SessionFilterCriteria {
   projectIds?: string[];
   agentProfileIds?: string[];
   statuses?: SessionStatus[];
+  labelIds?: string[];
+  keyword?: string;
+  sortOrder?: SessionSortOrder;
+  harnesses?: string[];
+  contextTiers?: Array<'compact' | 'standard' | 'full'>;
+  overriddenOnly?: boolean;
 }
 
 export interface SessionFilterPreset {
   id: string;
   userId: string;
+  scope?: FilterPresetScope;
   name: string;
   criteria: SessionFilterCriteria;
   isDefault: boolean;
@@ -572,6 +603,7 @@ export type ProjectAgentOverrideInput = {
 };
 
 export type SessionFilterCreateInput = {
+  scope?: FilterPresetScope;
   name: string;
   criteria: SessionFilterCriteria;
   isDefault?: boolean;
@@ -695,9 +727,12 @@ export function deleteLibraryFile(scope: 'project' | 'session', ownerId: string,
   });
 }
 
-export async function listSessionFilters(): Promise<{ filters: SessionFilterPreset[] }> {
+export async function listSessionFilters(
+  scope?: FilterPresetScope,
+): Promise<{ filters: SessionFilterPreset[] }> {
+  const qs = scope ? `?scope=${encodeURIComponent(scope)}` : '';
   const res = await requestJson<{ presets?: SessionFilterPreset[]; filters?: SessionFilterPreset[] }>(
-    '/api/session-filters',
+    `/api/session-filters${qs}`,
   );
   return { filters: res.presets ?? res.filters ?? [] };
 }
@@ -746,9 +781,54 @@ export function listSessions(filters?: SessionFilterCriteria) {
   for (const projectId of filters.projectIds ?? []) qs.append('projectId', projectId);
   for (const agentProfileId of filters.agentProfileIds ?? []) qs.append('agentProfileId', agentProfileId);
   for (const status of filters.statuses ?? []) qs.append('status', status);
+  for (const labelId of filters.labelIds ?? []) qs.append('labelId', labelId);
+  if (filters.keyword?.trim()) qs.set('q', filters.keyword.trim());
+  if (filters.sortOrder && filters.sortOrder !== 'updated_desc') qs.set('sort', filters.sortOrder);
   const query = qs.toString();
   if (!query) return readSuccess(rpc.api.sessions.$get());
   return requestJson<{ sessions: Session[] }>(`/api/sessions?${query}`);
+}
+
+export function archiveSession(id: string, archived: boolean) {
+  return requestJson<{ session: Session }>(`/api/sessions/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ archived }),
+  });
+}
+
+export function listLabels() {
+  return requestJson<{ labels: SidebarLabel[]; assignments: SidebarLabelAssignment[] }>('/api/labels');
+}
+
+export function createLabel(input: { name: string; color: string }) {
+  return requestJson<{ label: SidebarLabel }>('/api/labels', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateLabel(id: string, input: { name?: string; color?: string }) {
+  return requestJson<{ label: SidebarLabel }>(`/api/labels/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteLabel(id: string) {
+  return requestJson<{ deleted: boolean }>(`/api/labels/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function toggleLabelAssignment(input: {
+  labelId: string;
+  entityType: LabelEntityType;
+  entityId: string;
+}) {
+  return requestJson<{ assigned: boolean; labelIds: string[] }>('/api/labels/toggle', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
 }
 
 // Compatibility for callers that supply a path and RequestInit directly.
@@ -1667,6 +1747,13 @@ export const ernesteApi = {
     create: createSessionFilter,
     update: updateSessionFilter,
     delete: deleteSessionFilter,
+  },
+  labels: {
+    list: listLabels,
+    create: createLabel,
+    update: updateLabel,
+    delete: deleteLabel,
+    toggle: toggleLabelAssignment,
   },
   events: subscribeToEvents,
   skillSources: {

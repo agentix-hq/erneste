@@ -19,6 +19,7 @@ import { HarnessLifecycleHooksProposalPage } from './proposals/harness-lifecycle
 import { NewSessionPreviousSessionsGridProposalPage } from './proposals/new-session-previous-sessions-grid/page';
 import { SidebarGeneratingSpinnerProposalPage } from './proposals/sidebar-generating-spinner/page';
 import { ErnesteMetaToolProviderProposalPage } from './proposals/erneste-meta-tool-provider/page';
+import { SidebarRevampProposalPage } from './proposals/sidebar-revamp/page';
 import { VoicePipelinesProposalPage } from './proposals/voice-pipelines/page';
 
 export interface MetadesignComponentEntry {
@@ -127,6 +128,15 @@ export const activeProposals: MetadesignProposalEntry[] = [
     targetComponent: 'VoiceSettings.tsx · VoicePipelinesTab.tsx',
     variantCount: 1,
     component: VoicePipelinesProposalPage,
+  },
+  {
+    slug: 'sidebar-revamp',
+    title: 'Sidebar Revamp & Preset Badges',
+    description:
+      'Moves Projects to the top with persistent scoping across Bots, Agents, and Sessions, plus always-visible user filter preset badges below each section.',
+    targetComponent: 'Sidebar · SessionFiltersBar',
+    variantCount: 1,
+    component: SidebarRevampProposalPage,
   },
   {
     slug: 'erneste-meta-tool-provider',

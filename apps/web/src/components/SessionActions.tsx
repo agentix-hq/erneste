@@ -3,14 +3,16 @@ import { MoreHorizontal } from 'lucide-react';
 import { ernesteApi, type Session } from '../lib/api';
 import { Popover, PopoverTrigger, PopoverPortal, PopoverContent } from './ui/popover';
 
-export function SessionActions({ session, onRename, onFork, onDelete, header = false }: {
+export function SessionActions({ session, onRename, onFork, onArchive, onDelete, header = false }: {
   session: Session;
   onRename: (id: string, title: string) => void;
   onFork: (id: string) => void;
+  onArchive?: (id: string, archived: boolean) => void;
   onDelete: (id: string) => void;
   header?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
+  const isArchived = Boolean(session.archived || session.status === 'archived');
 
   async function copyTranscript() {
     const res = await fetch(ernesteApi.sessions.exportMarkdownUrl(session.id), { credentials: 'include' });
@@ -33,6 +35,11 @@ export function SessionActions({ session, onRename, onFork, onDelete, header = f
             if (title && title !== session.title) onRename(session.id, title);
           }}>Rename</button>
           <button type="button" onClick={() => onFork(session.id)}>Fork session</button>
+          {onArchive && (
+            <button type="button" onClick={() => onArchive(session.id, !isArchived)}>
+              {isArchived ? 'Unarchive session' : 'Archive session'}
+            </button>
+          )}
           {header && (
             <button type="button" onClick={() => { void copyTranscript(); }}>
               {copied ? 'Copied transcript!' : 'Copy transcript'}

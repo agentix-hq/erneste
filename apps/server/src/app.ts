@@ -43,6 +43,7 @@ import * as schema from './db/schema';
 import { createProjectRoutes } from './routes/projects';
 import { createLibraryRoutes } from './routes/library';
 import { createSessionFilterRoutes } from './routes/session-filters';
+import { createLabelRoutes } from './routes/labels';
 import {
   buildStatistics,
   normalizeStatisticsRange,
@@ -1090,6 +1091,28 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
       const projectIds = parseMultiParam('projectId');
       const agentProfileIds = parseMultiParam('agentProfileId');
       const statuses = parseMultiParam('status');
+      const labelIds = parseMultiParam('labelId');
+      const keyword = (c.req.query('q') ?? c.req.query('keyword') ?? '').trim().toLowerCase();
+      const sortOrder = (c.req.query('sort') ?? 'updated_desc').trim();
+      const sessionLabelsBySessionId = new Map<string, Set<string>>();
+      if (labelIds.length > 0) {
+        const labelRows = db
+          .select({
+            entityId: schema.sidebarLabelAssignments.entityId,
+            labelId: schema.sidebarLabelAssignments.labelId,
+          })
+          .from(schema.sidebarLabelAssignments)
+          .where(eq(schema.sidebarLabelAssignments.entityType, 'session'))
+          .all();
+        for (const row of labelRows) {
+          let set = sessionLabelsBySessionId.get(row.entityId);
+          if (!set) {
+            set = new Set();
+            sessionLabelsBySessionId.set(row.entityId, set);
+          }
+          set.add(row.labelId);
+        }
+      }
 
       const botMainSessionIds = new Set(
         db.select({ id: schema.bots.mainSessionId }).from(schema.bots).all().map((b) => b.id),
@@ -1162,7 +1185,20 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
           if (statuses.length > 0 && !statuses.includes(s.status)) {
             return false;
           }
+          if (labelIds.length > 0) {
+            const assigned = sessionLabelsBySessionId.get(s.id);
+            if (!assigned || !labelIds.some((id) => assigned.has(id))) return false;
+          }
+          if (keyword && !(s.title ?? '').toLowerCase().includes(keyword)) {
+            return false;
+          }
           return true;
+        })
+        .sort((a, b) => {
+          if (sortOrder === 'title_asc') return (a.title ?? '').localeCompare(b.title ?? '');
+          if (sortOrder === 'created_desc') return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
+          if (sortOrder === 'created_asc') return (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
+          return (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '');
         });
 
       return c.json({ sessions });
@@ -1360,6 +1396,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
         ...(body.guardianReview !== undefined ? { guardianReview: Boolean(body.guardianReview) } : {}),
         ...(body.routerId !== undefined ? { routerId: body.routerId ? String(body.routerId) : null } : {}),
         ...(body.presetId !== undefined ? { presetId: body.presetId ? String(body.presetId) : null } : {}),
+        ...(body.archived !== undefined ? { archived: Boolean(body.archived) } : {}),
         updatedAt: new Date().toISOString(),
       };
       db.update(schema.chatSessions).set(updated).where(eq(schema.chatSessions.id, id)).run();
@@ -5730,6 +5767,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   app.route('/', createProjectRoutes(db, runtime));
   app.route('/', createLibraryRoutes(db, runtime));
   app.route('/', createSessionFilterRoutes(db, auth));
+  app.route('/', createLabelRoutes(db, auth));
 
   // Serve built React/Vite Web UI when present (all-in-one Docker / production mode)
   const webDistDir = resolve(process.env.ERNESTE_WEB_DIST ?? resolve(import.meta.dir, '../../web/dist'));

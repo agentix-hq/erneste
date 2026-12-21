@@ -2,10 +2,12 @@ import { applyTheme, selectedTheme } from '../lib/themes';
 import { useEffect, useState } from 'react';
 import {
   Bot,
+  FolderPlus,
   MessageSquare,
   Moon,
   Plus,
   Settings,
+  UserPlus,
   Wrench,
 } from 'lucide-react';
 import { ernesteApi } from '../lib/api';
@@ -60,14 +62,49 @@ export function CommandPalette({
   onClose,
   onAgent,
   onSession,
+  onNewProject,
+  onNewBot,
+  onNewAgent,
 }: {
   onClose: () => void;
   onAgent: (id: string) => void;
   onSession: (id: string) => void;
+  onNewProject?: () => void;
+  onNewBot?: () => void;
+  onNewAgent?: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState<SearchState>();
   const normalizedQuery = query.trim().toLowerCase();
+
+  const resolvedQuickActions = [
+    ...quickActions.slice(0, 1),
+    {
+      label: 'New Project',
+      Icon: FolderPlus,
+      run: () => {
+        if (onNewProject) onNewProject();
+        else document.querySelector<HTMLButtonElement>('[aria-label="New project"]')?.click();
+      },
+    },
+    {
+      label: 'New Bot',
+      Icon: Bot,
+      run: () => {
+        if (onNewBot) onNewBot();
+        else document.querySelector<HTMLButtonElement>('[aria-label="New bot"]')?.click();
+      },
+    },
+    {
+      label: 'New Agent',
+      Icon: UserPlus,
+      run: () => {
+        if (onNewAgent) onNewAgent();
+        else document.querySelector<HTMLButtonElement>('[aria-label="New agent"]')?.click();
+      },
+    },
+    ...quickActions.slice(1),
+  ];
 
   useEffect(() => {
     const controller = new AbortController();
@@ -121,7 +158,7 @@ export function CommandPalette({
       select: openSettings,
     },
   ];
-  const actions = quickActions.filter((action) =>
+  const actions = resolvedQuickActions.filter((action) =>
     action.label.toLowerCase().includes(normalizedQuery),
   );
 

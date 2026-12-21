@@ -1,27 +1,39 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isDemoMode } from './lib/demo-mode';
 import {
+  archiveSession,
+  createLabel,
   createSessionFilter,
+  deleteLabel,
   deleteSessionFilter,
   ernesteApi,
+  getProjectAgents,
+  listLabels,
   listProjects,
   listSessionFilters,
   listSessions,
   rpc,
   resumeSession,
   streamMessage,
+  toggleLabelAssignment,
+  updateLabel,
   updateSessionFilter,
   type Agent,
   type Approval,
   type DirectApiProvider,
   type EditedFileSummary,
+  type FilterPresetScope,
+  type LabelEntityType,
   type Message,
   type Project,
+  type ResolvedProjectAgent,
   type RouterConfig,
   type Sandbox,
   type Session,
   type SessionFilterCriteria,
   type SessionFilterPreset,
+  type SidebarLabel,
+  type SidebarLabelAssignment,
 } from './lib/api';
 import {
   Sidebar,
@@ -49,6 +61,12 @@ import { BotModal } from './components/BotModal';
 import { ProjectView } from './components/ProjectView';
 import { LibraryView } from './components/LibraryView';
 import { ProjectsModal } from './components/ProjectsModal';
+import { SessionsListView } from './components/SessionsListView';
+import {
+  buildLabelMap,
+  filterSessionsForList,
+  mergeScopedSessionCriteria,
+} from './components/sidebar-helpers';
 
 type Modal = 'settings' | 'agent' | 'edit-agent' | 'search' | null;
 type SessionDetail = {
@@ -84,6 +102,14 @@ export default function App() {
   const [activeFilterCriteria, setActiveFilterCriteria] = useState<SessionFilterCriteria>({});
   const [activeView, setActiveView] = useState<ActiveView>('chat');
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [scopedProjectId, setScopedProjectId] = useState<string | null>(null);
+  const scopedProjectIdRef = useRef<string | null>(null);
+  scopedProjectIdRef.current = scopedProjectId;
+  const [scopedProjectAgents, setScopedProjectAgents] = useState<ResolvedProjectAgent[] | null>(
+    null,
+  );
+  const [labels, setLabels] = useState<SidebarLabel[]>([]);
+  const [labelAssignments, setLabelAssignments] = useState<SidebarLabelAssignment[]>([]);
   const [libraryFilter, setLibraryFilter] = useState<string>('all');
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
   const [sandboxes, setSandboxes] = useState<Sandbox[]>([]);
@@ -177,12 +203,41 @@ export default function App() {
 
   const fetchFilteredSessions = useCallback(async (criteria: SessionFilterCriteria) => {
     try {
-      const history = await listSessions(criteria);
+      const merged = mergeScopedSessionCriteria(criteria, scopedProjectIdRef.current);
+      const history = await listSessions(merged);
       setSessions(history.sessions);
     } catch (error) {
       setNotice(String(error));
     }
   }, []);
+
+  const refreshLabels = useCallback(async () => {
+    try {
+      const res = await listLabels();
+      setLabels(res.labels ?? []);
+      setLabelAssignments(res.assignments ?? []);
+    } catch {
+      // ignore transient label error
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!scopedProjectId) {
+      setScopedProjectAgents(null);
+      return;
+    }
+    let cancelled = false;
+    void getProjectAgents(scopedProjectId)
+      .then((res) => {
+        if (!cancelled) setScopedProjectAgents(res.agents ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setScopedProjectAgents(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scopedProjectId]);
 
   const refreshFilterPresets = useCallback(async () => {
     try {
@@ -219,7 +274,10 @@ export default function App() {
         setActiveFilterCriteria(resolved.activeCriteria);
       }
 
-      const history = await listSessions(criteriaToUse);
+      const history = await listSessions(
+        mergeScopedSessionCriteria(criteriaToUse, scopedProjectIdRef.current),
+      );
+      void refreshLabels();
 
       setAgents(profiles.agents);
       setSessions(history.sessions);
@@ -819,6 +877,7 @@ export default function App() {
   }
 
   async function handleSaveFilterPreset(input: {
+    scope?: FilterPresetScope;
     name: string;
     criteria: SessionFilterCriteria;
     isDefault: boolean;
@@ -826,10 +885,92 @@ export default function App() {
     try {
       const { filter } = await createSessionFilter(input);
       await refreshFilterPresets();
-      setActivePresetId(filter.id);
-      setActiveFilterCriteria(filter.criteria);
-      activeFilterCriteriaRef.current = filter.criteria;
-      await fetchFilteredSessions(filter.criteria);
+      if ((input.scope ?? 'sessions') === 'sessions') {
+        setActivePresetId(filter.id);
+        setActiveFilterCriteria(filter.criteria);
+        activeFilterCriteriaRef.current = filter.criteria;
+        await fetchFilteredSessions(filter.criteria);
+      }
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  async function handleOverwriteFilterPreset(
+    presetId: string,
+    criteria: SessionFilterCriteria,
+  ) {
+    try {
+      const { filter } = await updateSessionFilter(presetId, { criteria });
+      await refreshFilterPresets();
+      if ((filter.scope ?? 'sessions') === 'sessions') {
+        setActivePresetId(filter.id);
+        setActiveFilterCriteria(filter.criteria);
+        activeFilterCriteriaRef.current = filter.criteria;
+        await fetchFilteredSessions(filter.criteria);
+      }
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  async function handleArchiveSession(id: string, archived: boolean) {
+    try {
+      await archiveSession(id, archived);
+      await fetchFilteredSessions(activeFilterCriteriaRef.current);
+      if (selectedSession.current === id) void loadSession();
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  async function handleCreateLabel(name: string, color: string) {
+    try {
+      await createLabel({ name, color });
+      await refreshLabels();
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  async function handleUpdateLabel(id: string, patch: { name?: string; color?: string }) {
+    try {
+      await updateLabel(id, patch);
+      await refreshLabels();
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  async function handleDeleteLabel(id: string) {
+    try {
+      await deleteLabel(id);
+      await refreshLabels();
+      if (activeFilterCriteriaRef.current.labelIds?.includes(id)) {
+        const nextCriteria = {
+          ...activeFilterCriteriaRef.current,
+          labelIds: activeFilterCriteriaRef.current.labelIds.filter((lid) => lid !== id),
+        };
+        setActiveFilterCriteria(nextCriteria);
+        activeFilterCriteriaRef.current = nextCriteria;
+        await fetchFilteredSessions(nextCriteria);
+      }
+    } catch (error) {
+      setNotice(String(error));
+    }
+  }
+
+  async function handleToggleEntityLabel(
+    entityType: LabelEntityType,
+    entityId: string,
+    labelId: string,
+  ) {
+    try {
+      await toggleLabelAssignment({ labelId, entityType, entityId });
+      await refreshLabels();
+      if (entityType === 'session' && activeFilterCriteriaRef.current.labelIds?.length) {
+        await fetchFilteredSessions(activeFilterCriteriaRef.current);
+      }
     } catch (error) {
       setNotice(String(error));
     }
@@ -901,11 +1042,21 @@ export default function App() {
   return (
     <div className="app">
       <Sidebar
-        agents={agents}
+        agents={scopedProjectId && scopedProjectAgents ? scopedProjectAgents : agents}
         bots={bots}
         activeBotId={activeBotId}
         projects={projects}
-        sessions={sessions}
+        sessions={filterSessionsForList({
+          sessions,
+          includeArchived: Boolean(activeFilterCriteria.statuses?.includes('archived')),
+        })}
+        labels={labels}
+        labelMaps={{
+          session: buildLabelMap(labelAssignments, 'session'),
+          project: buildLabelMap(labelAssignments, 'project'),
+          bot: buildLabelMap(labelAssignments, 'bot'),
+          agent: buildLabelMap(labelAssignments, 'agent'),
+        }}
         unreadNotifications={unreadNotifications}
         notificationsActive={showNotifications}
         scheduledTasksActive={showScheduledTasks}
@@ -937,6 +1088,7 @@ export default function App() {
         sessionId={showAgents || activeView !== 'chat' ? '' : sessionId}
         activeView={showAgents ? 'chat' : activeView}
         activeProjectId={activeProjectId}
+        scopedProjectId={scopedProjectId}
         filterPresets={sessionFilterPresets}
         activePresetId={activePresetId}
         activeFilterCriteria={activeFilterCriteria}
@@ -955,10 +1107,39 @@ export default function App() {
           setShowScheduledTasks(false);
           setShowNotifications(false);
           setActiveBotId('');
-          setActiveProjectId(id);
-          setActiveView('project');
+          if (scopedProjectId === id) {
+            scopedProjectIdRef.current = null;
+            setScopedProjectId(null);
+            void fetchFilteredSessions(activeFilterCriteriaRef.current);
+          } else {
+            scopedProjectIdRef.current = id;
+            setScopedProjectId(id);
+            setActiveProjectId(id);
+            setActiveView('project');
+            void fetchFilteredSessions(activeFilterCriteriaRef.current);
+          }
+        }}
+        onProjectNew={() => setProjectsModalOpen(true)}
+        onClearProjectScope={() => {
+          scopedProjectIdRef.current = null;
+          setScopedProjectId(null);
+          void fetchFilteredSessions(activeFilterCriteriaRef.current);
         }}
         onAllProjects={() => setProjectsModalOpen(true)}
+        onAllSessions={() => {
+          setShowAgents(false);
+          setShowScheduledTasks(false);
+          setShowNotifications(false);
+          setActiveBotId('');
+          setActiveView((prev) => (prev === 'sessions' ? 'chat' : 'sessions'));
+        }}
+        onArchivedSessions={() => {
+          setShowAgents(false);
+          setShowScheduledTasks(false);
+          setShowNotifications(false);
+          setActiveBotId('');
+          setActiveView((prev) => (prev === 'archived' ? 'chat' : 'archived'));
+        }}
         onLibrary={() => {
           setShowAgents(false);
           setShowScheduledTasks(false);
@@ -976,6 +1157,7 @@ export default function App() {
           selectSession(id);
         }}
         onDelete={deleteSession}
+        onArchive={handleArchiveSession}
         onRename={(id, title) => {
           void ernesteApi.sessions.update(id, { title }).then(() => {
             void refresh();
@@ -1027,9 +1209,14 @@ export default function App() {
         onSelectFilterPreset={handleSelectFilterPreset}
         onApplyCustomFilter={handleApplyCustomFilter}
         onSaveFilterPreset={handleSaveFilterPreset}
+        onOverwriteFilterPreset={handleOverwriteFilterPreset}
         onDeleteFilterPreset={handleDeleteFilterPreset}
         onToggleDefaultFilterPreset={handleToggleDefaultFilterPreset}
         onClearFilter={handleClearFilter}
+        onCreateLabel={handleCreateLabel}
+        onUpdateLabel={handleUpdateLabel}
+        onDeleteLabel={handleDeleteLabel}
+        onToggleEntityLabel={handleToggleEntityLabel}
       />
       {showAgents ? (
         <main className="agent-directory">
@@ -1232,6 +1419,23 @@ export default function App() {
             }}
             onPresetsChanged={() => void refreshFilterPresets()}
             onError={setNotice}
+          />
+        </main>
+      ) : activeView === 'sessions' || activeView === 'archived' ? (
+        <main className="flex-1 overflow-hidden">
+          <SessionsListView
+            mode={activeView === 'archived' ? 'archived' : 'all'}
+            sessions={sessions}
+            projects={projects}
+            agents={agents}
+            onSelectSession={(id) => {
+              setShowAgents(false);
+              setActiveView('chat');
+              selectSession(id);
+            }}
+            onArchive={handleArchiveSession}
+            onDelete={deleteSession}
+            onClose={() => setActiveView('chat')}
           />
         </main>
       ) : activeView === 'library' ? (
@@ -1438,6 +1642,9 @@ export default function App() {
       {modal === 'search' && (
         <CommandPalette
           onClose={closeModal}
+          onNewProject={() => setProjectsModalOpen(true)}
+          onNewBot={() => setBotModal({})}
+          onNewAgent={() => setModal('agent')}
           onAgent={(id) => {
             const profile = agents.find((item) => item.id === id);
             setShowAgents(false);

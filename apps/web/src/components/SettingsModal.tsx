@@ -10,7 +10,7 @@ import { TestPipelinesSettings } from './TestPipelinesSettings';
 import { SkillsSettings } from './SkillsSettings';
 import { StatisticsSettings } from './StatisticsSettings';
 import { SandboxProxyProfileSection } from './SandboxProxyProfileSection';
-import { Mic, FlaskConical, Sparkles, BarChart3, DollarSign } from 'lucide-react';
+import { Mic, FlaskConical, Sparkles, BarChart3, DollarSign, PanelLeft } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff, Braces, Check, X } from 'lucide-react';
 import { isModelFavorite, isModelHidden, sortModelsForHarness, useModelPrefs } from '../lib/model-prefs';
@@ -44,6 +44,10 @@ import { AllowInsecureCertsCheckbox } from './ui/allow-insecure-certs-checkbox';
 import { Input } from './ui/input';
 import { Badge } from './ui/badge';
 import { Popover, PopoverTrigger, PopoverContent, PopoverPortal } from './ui/popover';
+import {
+  getShowSidebarCreateButtons,
+  setShowSidebarCreateButtons,
+} from './sidebar-helpers';
 import { accountChangedEvent } from './Sidebar';
 import { ConnectHarnessModal } from './ConnectHarnessModal';
 import { HarnessProviderLogins } from './HarnessProviderLogins';
@@ -98,6 +102,7 @@ const tools = (json?: string): string[] => {
 export const SETTINGS_TABS = [
   'Account',
   'Appearance',
+  'Sidebar',
   'Voice',
   'Sessions',
   'Routers',
@@ -148,6 +153,9 @@ export function SettingsModal({
   );
   const [defaultGuardianReview, setDefaultGuardianReview] = useState(
     () => localStorage.getItem('erneste:default-guardian-review') !== '0',
+  );
+  const [showSidebarCreateButtons, setShowSidebarCreateButtonsState] = useState(
+    () => getShowSidebarCreateButtons(),
   );
   const [titleGenPrimary, setTitleGenPrimary] = useState('harness-default');
   const [titleGenFallback, setTitleGenFallback] = useState('');
@@ -869,7 +877,7 @@ export function SettingsModal({
               <DialogTitle>Settings</DialogTitle>
               <TabsList aria-label="Settings sections">
                 {([
-                  ['Account', UserRound], ['Appearance', Palette], ['Voice', Mic], ['Sessions', MessageSquare],
+                  ['Account', UserRound], ['Appearance', Palette], ['Sidebar', PanelLeft], ['Voice', Mic], ['Sessions', MessageSquare],
                   ['Routers', Route], ['Direct API', Cpu],
                   ['Harnesses', Boxes], ['Tools', Wrench], ['Skills', Sparkles], ['Statistics', BarChart3], ['Connectors', Cable], ['Developer', FlaskConical], ['More', Ellipsis],
                 ] as const).map(([label, Icon]) => (
@@ -2600,6 +2608,33 @@ export function SettingsModal({
                 </div>
               </TabsContent>
               <TabsContent value="Voice"><VoiceSettings /></TabsContent>
+              <TabsContent value="Sidebar">
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="text-base font-semibold">Sidebar</h3>
+                    <p className="text-xs text-[var(--muted)]">
+                      Configure section controls and quick-create buttons in the workspace sidebar.
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between gap-4 rounded-lg border border-[var(--border)] bg-[var(--card)]/50 p-4">
+                    <div>
+                      <div className="text-sm font-medium text-[var(--text)]">
+                        Show + create buttons in sidebar headers
+                      </div>
+                      <div className="text-xs text-[var(--muted)]">
+                        When off, use Ctrl+K (Command Palette) for New Project, New Bot, and New Agent.
+                      </div>
+                    </div>
+                    <Switch
+                      checked={showSidebarCreateButtons}
+                      onCheckedChange={(checked) => {
+                        setShowSidebarCreateButtonsState(checked);
+                        setShowSidebarCreateButtons(checked);
+                      }}
+                    />
+                  </div>
+                </div>
+              </TabsContent>
               <TabsContent value="Appearance">
                 <h3>Color scheme</h3>
                 <div className="scheme-grid">
