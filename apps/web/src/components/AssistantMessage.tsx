@@ -56,7 +56,41 @@ interface ParsedWebResult {
   published?: string;
 }
 
-function extractWebSearchResults(data: Record<string, unknown>): ParsedWebResult[] {
+export interface ParsedWebSearchData {
+  results: ParsedWebResult[];
+  provider?: string;
+  query?: string;
+  rawText?: string;
+  hasResultsField: boolean;
+}
+
+function mapRawWebResults(items: unknown[]): ParsedWebResult[] {
+  return items
+    .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+    .map((r) => ({
+      title: String(r.title ?? r.url ?? ''),
+      url: String(r.url ?? ''),
+      snippet:
+        typeof r.snippet === 'string'
+          ? r.snippet
+          : typeof r.description === 'string'
+            ? r.description
+            : typeof r.content === 'string'
+              ? r.content
+              : typeof r.markdown === 'string'
+                ? r.markdown
+                : undefined,
+      published:
+        typeof r.published === 'string'
+          ? r.published
+          : typeof r.publishedDate === 'string'
+            ? r.publishedDate
+            : undefined,
+    }))
+    .filter((r) => r.title || r.url);
+}
+
+export function extractWebSearchData(data: Record<string, unknown>): ParsedWebSearchData {
   const candidates: unknown[] = [data.rawOutput, data.output, data.result];
   if (Array.isArray(data.content)) {
     for (const item of data.content) {
@@ -70,62 +104,116 @@ function extractWebSearchResults(data: Record<string, unknown>): ParsedWebResult
       }
     }
   }
-  const tryParse = (val: unknown): ParsedWebResult[] => {
-    if (!val) return [];
+
+  let fallback: ParsedWebSearchData | null = null;
+
+  const tryParse = (val: unknown): ParsedWebSearchData | null => {
+    if (!val) return null;
     if (typeof val === 'string') {
       const trimmed = val.trim();
       if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
         try {
           return tryParse(JSON.parse(trimmed));
         } catch {
-          return [];
+          return null;
         }
       }
-      return [];
+      return null;
     }
     if (typeof val === 'object') {
       const rec = val as Record<string, unknown>;
+      const provider = typeof rec.provider === 'string' && rec.provider.trim() ? rec.provider.trim() : undefined;
+      const query = typeof rec.query === 'string' && rec.query.trim() ? rec.query.trim() : undefined;
+      const rawText = typeof rec.rawText === 'string' && rec.rawText.trim() ? rec.rawText.trim() : undefined;
+
       if (Array.isArray(rec.results)) {
-        return rec.results
-          .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
-          .map((r) => ({
-            title: String(r.title ?? r.url ?? ''),
-            url: String(r.url ?? ''),
-            snippet:
-              typeof r.snippet === 'string'
-                ? r.snippet
-                : typeof r.description === 'string'
-                  ? r.description
-                  : typeof r.content === 'string'
-                    ? r.content
-                    : undefined,
-            published: typeof r.published === 'string' ? r.published : undefined,
-          }))
-          .filter((r) => r.title || r.url);
+        return {
+          results: mapRawWebResults(rec.results),
+          provider,
+          query,
+          rawText,
+          hasResultsField: true,
+        };
       }
+
+      const firecrawlWeb = Array.isArray(rec.web)
+        ? rec.web
+        : Array.isArray((rec.data as Record<string, unknown> | undefined)?.web)
+          ? ((rec.data as Record<string, unknown>).web as unknown[])
+          : null;
+      if (firecrawlWeb) {
+        return {
+          results: mapRawWebResults(firecrawlWeb),
+          provider,
+          query,
+          rawText,
+          hasResultsField: true,
+        };
+      }
+
       if (rec.result) {
         const nested = tryParse(rec.result);
-        if (nested.length) return nested;
+        if (nested && (nested.results.length > 0 || nested.rawText || nested.hasResultsField)) {
+          return nested;
+        }
       }
       if (Array.isArray(rec.content)) {
+        let contentFallback: ParsedWebSearchData | null = null;
         for (const item of rec.content) {
           if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).text === 'string') {
             const nested = tryParse((item as Record<string, unknown>).text);
-            if (nested.length) return nested;
+            if (nested?.results.length) return nested;
+            if (nested && !contentFallback) contentFallback = nested;
           }
         }
+        if (contentFallback) return contentFallback;
+      }
+
+      if (rawText) {
+        return {
+          results: [],
+          provider,
+          query,
+          rawText,
+          hasResultsField: false,
+        };
       }
     }
-    return [];
+    return null;
   };
+
   for (const c of candidates) {
     const found = tryParse(c);
-    if (found.length) return found;
+    if (!found) continue;
+    if (found.results.length > 0) return found;
+    if (!fallback) fallback = found;
   }
-  return [];
+
+  return fallback ?? { results: [], hasResultsField: false };
 }
 
-function ToolCallRow({ call }: { call: unknown }) {
+function renderTextWithLinks(text: string): ReactNode[] {
+  const urlPattern = /(https?:\/\/[^\s)>,]+)/g;
+  const parts = text.split(urlPattern);
+  return parts.map((part, i) => {
+    if (part.startsWith('http://') || part.startsWith('https://')) {
+      return (
+        <a
+          key={`${part}-${i}`}
+          href={part}
+          target="_blank"
+          rel="noreferrer"
+          className="text-[var(--accent)] hover:underline"
+        >
+          {part}
+        </a>
+      );
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
+export function ToolCallRow({ call }: { call: unknown }) {
   const data = typeof call === 'object' && call !== null ? (call as Record<string, unknown>) : {};
   const rawName = String(data.toolName || data.title || data.name || 'tool');
   const rawInput = (data.rawInput ?? data.args ?? {}) as Record<string, unknown>;
@@ -160,11 +248,26 @@ function ToolCallRow({ call }: { call: unknown }) {
     displayDetail = nestedArgs.query;
   }
 
-  const webResults = isWebSearch ? extractWebSearchResults(data) : [];
-  const hasFormatted = isWebSearch && webResults.length > 0;
+  const webSearch = isWebSearch ? extractWebSearchData(data) : null;
+  const webResults = webSearch?.results ?? [];
+  const hasFormatted =
+    isWebSearch &&
+    webSearch !== null &&
+    (webResults.length > 0 || Boolean(webSearch.rawText) || webSearch.hasResultsField);
+  const userSelectedTabRef = useRef(false);
   const [activeTab, setActiveTab] = useState<'formatted' | 'request' | 'response'>(
     hasFormatted ? 'formatted' : 'request',
   );
+  useEffect(() => {
+    if (hasFormatted && !userSelectedTabRef.current) {
+      setActiveTab('formatted');
+    }
+  }, [hasFormatted]);
+
+  const selectTab = (tab: 'formatted' | 'request' | 'response') => {
+    userSelectedTabRef.current = true;
+    setActiveTab(tab);
+  };
 
   const requestPayload = data.rawInput ?? data.args ?? call;
   const responsePayload = data.rawOutput ?? data.content ?? null;
@@ -191,7 +294,7 @@ function ToolCallRow({ call }: { call: unknown }) {
           {hasFormatted && (
             <button
               type="button"
-              onClick={() => setActiveTab('formatted')}
+              onClick={() => selectTab('formatted')}
               className={
                 'rounded px-2 py-0.5 text-[11px] font-medium transition-colors ' +
                 (activeTab === 'formatted'
@@ -199,12 +302,14 @@ function ToolCallRow({ call }: { call: unknown }) {
                   : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
               }
             >
-              Formatted ({webResults.length})
+              {webResults.length > 0 || !webSearch?.rawText
+                ? `Formatted (${webResults.length})`
+                : 'Formatted'}
             </button>
           )}
           <button
             type="button"
-            onClick={() => setActiveTab('request')}
+            onClick={() => selectTab('request')}
             className={
               'rounded px-2 py-0.5 text-[11px] font-medium transition-colors ' +
               (activeTab === 'request'
@@ -216,7 +321,7 @@ function ToolCallRow({ call }: { call: unknown }) {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('response')}
+            onClick={() => selectTab('response')}
             className={
               'rounded px-2 py-0.5 text-[11px] font-medium transition-colors ' +
               (activeTab === 'response'
@@ -228,27 +333,44 @@ function ToolCallRow({ call }: { call: unknown }) {
           </button>
         </div>
         {activeTab === 'formatted' && hasFormatted ? (
-          <div className="max-h-72 space-y-2.5 overflow-y-auto py-1 pr-1">
-            {webResults.map((res, i) => (
-              <div key={`${res.url}-${i}`} className="space-y-0.5">
-                <a
-                  href={res.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="block truncate text-xs font-medium text-[var(--accent)] hover:underline"
-                >
-                  {res.title || res.url}
-                </a>
-                <div className="truncate text-[11px] text-emerald-400/80">
-                  {res.url}
-                  {res.published ? ` · ${res.published.slice(0, 10)}` : ''}
+          webResults.length > 0 ? (
+            <div className="max-h-72 space-y-2.5 overflow-y-auto py-1 pr-1">
+              {webResults.map((res, i) => (
+                <div key={`${res.url}-${i}`} className="space-y-0.5">
+                  <a
+                    href={res.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block truncate text-xs font-medium text-[var(--accent)] hover:underline"
+                  >
+                    {res.title || res.url}
+                  </a>
+                  <div className="truncate text-[11px] text-emerald-400/80">
+                    {res.url}
+                    {res.published ? ` · ${res.published.slice(0, 10)}` : ''}
+                  </div>
+                  {res.snippet && (
+                    <p className="line-clamp-2 text-xs text-[var(--muted-foreground)]">{res.snippet}</p>
+                  )}
                 </div>
-                {res.snippet && (
-                  <p className="line-clamp-2 text-xs text-[var(--muted-foreground)]">{res.snippet}</p>
-                )}
+              ))}
+            </div>
+          ) : webSearch?.rawText ? (
+            <div className="max-h-72 space-y-1.5 overflow-y-auto py-1 pr-1 text-xs">
+              {webSearch.provider && (
+                <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]/70">
+                  {webSearch.provider}
+                </div>
+              )}
+              <div className="whitespace-pre-wrap leading-relaxed text-[var(--muted-foreground)]">
+                {renderTextWithLinks(webSearch.rawText)}
               </div>
-            ))}
-          </div>
+            </div>
+          ) : (
+            <div className="py-2 text-xs text-[var(--muted-foreground)]">
+              No results found{webSearch?.provider ? ` (${webSearch.provider})` : ''}.
+            </div>
+          )
         ) : activeTab === 'request' ? (
           <pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs text-[var(--muted-foreground)]">
             {typeof requestPayload === 'string'
