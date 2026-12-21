@@ -28,6 +28,22 @@ describe('WorkspaceFilePanel markdown viewer toggle', () => {
     expect(html).toContain('>View<');
   });
 
+  test('renders Copy and Download action buttons in tab details bar', () => {
+    const html = renderToStaticMarkup(
+      <WorkspaceFilePanel
+        sessionId="sess-1"
+        openTabs={['moe-vs-dense-llms.md']}
+        activePath="moe-vs-dense-llms.md"
+        onSelectTab={() => {}}
+        onCloseTab={() => {}}
+        onCloseAll={() => {}}
+      />,
+    );
+
+    expect(html).toContain('aria-label="Copy file content"');
+    expect(html).toContain('aria-label="Download file"');
+  });
+
   test('hides View toggle button for non-markdown files', () => {
     const html = renderToStaticMarkup(
       <WorkspaceFilePanel

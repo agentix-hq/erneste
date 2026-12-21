@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { File as PierreFile, PatchDiff } from '@pierre/diffs/react';
 import {
+  Check,
   ChevronDown,
   Code,
+  Copy,
+  Download,
   Eye,
   FileCode2,
   FileMinus2,
@@ -74,6 +77,8 @@ export function WorkspaceFilePanel({
   const [viewMode, setViewMode] = useState<VersionViewMode>('current');
   const [markdownPreview, setMarkdownPreview] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [panelWidth, setPanelWidth] = useState<number>(() => {
     try {
       const saved = Number(localStorage.getItem('erneste:workspace-file-panel-width'));
@@ -113,7 +118,18 @@ export function WorkspaceFilePanel({
     setViewMode('current');
     setMarkdownPreview(false);
     setMenuOpen(false);
+    setCopied(false);
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
   }, [activePath]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!sessionId || !activePath) return;
@@ -140,8 +156,35 @@ export function WorkspaceFilePanel({
   const themeType = useMemo(() => resolvePierreThemeType(), [activePath, viewMode]);
   const isMarkdown = isMarkdownPath(activePath);
   const showRenderedMarkdown = isMarkdown && viewMode === 'current' && markdownPreview;
+  const hasCurrentContent = Boolean(history?.exists && history.currentContent !== null);
   const versions = history?.versions ?? [];
   const latestVersion = versions[0]?.versionNumber ?? 1;
+
+  async function handleCopy() {
+    if (!history?.exists || history.currentContent === null) return;
+    try {
+      await navigator.clipboard.writeText(history.currentContent);
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard API may be unavailable or denied; avoid breaking the viewer.
+    }
+  }
+
+  function handleDownload() {
+    if (!history?.exists || history.currentContent === null) return;
+    const mimeType = isMarkdown ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8';
+    const blob = new Blob([history.currentContent], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = basename(activePath);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 
   const versionButtonLabel =
     viewMode === 'current'
@@ -260,6 +303,28 @@ export function WorkspaceFilePanel({
               <span>{showRenderedMarkdown ? 'Source' : 'View'}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            disabled={!hasCurrentContent}
+            aria-label={copied ? 'Copied file content' : 'Copy file content'}
+            title={copied ? 'Copied' : 'Copy file content'}
+            className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--muted)] transition-colors hover:border-[var(--text)]/30 hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {copied ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownload}
+            disabled={!hasCurrentContent}
+            aria-label="Download file"
+            title="Download file"
+            className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--muted)] transition-colors hover:border-[var(--text)]/30 hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Download size={12} />
+          </button>
 
           <div className="relative shrink-0">
             <button
