@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rune-theme-erneste",
+    "crates/erneste-api",
+    "crates/erneste-android-jni",
+    "crates/erneste-mobile",
+]
+
+[workspace.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "4c2130f2dabda3f948486206ff3fe8f85d5cfb80" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "4c2130f2dabda3f948486206ff3fe8f85d5cfb80" }
+rune-theme-erneste = { path = "crates/rune-theme-erneste" }
+erneste-api = { path = "crates/erneste-api" }
+erneste-android-jni = { path = "crates/erneste-android-jni" }
+
+# Rune requires its patched upstream crates; dependency-level patches do not propagate.
+[patch.crates-io]
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "4c2130f2dabda3f948486206ff3fe8f85d5cfb80" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "4c2130f2dabda3f948486206ff3fe8f85d5cfb80" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "4c2130f2dabda3f948486206ff3fe8f85d5cfb80" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "4c2130f2dabda3f948486206ff3fe8f85d5cfb80" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "4c2130f2dabda3f948486206ff3fe8f85d5cfb80" }
