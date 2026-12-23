@@ -20,6 +20,8 @@ import {
   type HarnessAdapterRegistry,
 } from '@erneste/acp-bridge';
 import { ConnectorHub } from '@erneste/connector';
+import { synthesizeSpeechStream, transcribeAudioBuffer } from './voice';
+import { VoiceSatelliteHub, type SatelliteTurnEvent } from './voice-satellite-hub';
 import {
   ApprovalManager,
   computeSha256Hex,
@@ -702,15 +704,18 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   }
   syncConnectionsFromDb();
 
-  async function executeSessionTurn(opts: {
+  async function* streamSessionTurn(opts: {
     sessionId?: string | null;
     harness: string;
     model?: string | null;
     prompt: string;
-  }): Promise<string> {
+    instructionsAppend?: string | null;
+    signal?: AbortSignal;
+  }): AsyncGenerator<SatelliteTurnEvent> {
     const adapter = adapters.get(opts.harness);
     if (!adapter) {
-      throw new Error(`No adapter registered for harness "${opts.harness}"`);
+      yield { type: 'error', message: `No adapter registered for harness "${opts.harness}"` };
+      return;
     }
 
     const parts: string[] = [];
@@ -744,22 +749,64 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
         parts.push(`<conversation-history>\n${transcript}\n</conversation-history>`);
       }
     }
+    if (opts.instructionsAppend?.trim()) {
+      parts.push(`<voice-instructions>\n${opts.instructionsAppend.trim()}\n</voice-instructions>`);
+    }
     parts.push(opts.prompt);
 
     const acpSessionId = await adapter.startSession('/home/agent');
     if (opts.model && adapter.setModel) {
       await adapter.setModel(acpSessionId, opts.model).catch(() => {});
     }
-    let assistantText = '';
     for await (const ev of adapter.sendPrompt(acpSessionId, parts.join('\n\n'))) {
+      if (opts.signal?.aborted) return;
       if (ev.type === 'text_delta' && typeof ev.text === 'string') {
+        yield { type: 'text_delta', text: ev.text };
+      } else if (ev.type === 'tool_call_start') {
+        const d = ev.data as { name?: string; title?: string } | null | undefined;
+        const toolName = typeof d?.name === 'string' ? d.name : typeof d?.title === 'string' ? d.title : ev.id;
+        yield { type: 'tool_call', name: toolName };
+      } else if (ev.type === 'error') {
+        yield { type: 'error', message: ev.message || 'Harness execution error' };
+        return;
+      }
+    }
+  }
+
+  async function executeSessionTurn(opts: {
+    sessionId?: string | null;
+    harness: string;
+    model?: string | null;
+    prompt: string;
+  }): Promise<string> {
+    let assistantText = '';
+    for await (const ev of streamSessionTurn(opts)) {
+      if (ev.type === 'text_delta') {
         assistantText += ev.text;
       } else if (ev.type === 'error') {
-        throw new Error(ev.message || 'Harness execution error');
+        throw new Error(ev.message);
       }
     }
     return assistantText.trim();
   }
+
+  const voiceSatelliteHub = new VoiceSatelliteHub({
+    db,
+    transcribeAudio: (providerId, audio, signal) => transcribeAudioBuffer(db, providerId, audio, signal),
+    synthesizeSpeech: (opts, signal) => synthesizeSpeechStream(db, opts, signal),
+    streamTurn: (opts) => streamSessionTurn(opts),
+    callTool: (ctx, toolName, args) =>
+      gateway.execute(
+        {
+          profileId: ctx.profileId,
+          sessionId: ctx.sessionId,
+          policy: ctx.policy,
+          tier: ctx.tier,
+        },
+        toolName,
+        args,
+      ),
+  });
 
   const scheduler = new TaskScheduler({
     db,
@@ -843,6 +890,8 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     webSearchRouter,
     gateway,
     scheduler,
+    voiceSatelliteHub,
+    streamSessionTurn,
     executeSessionTurn,
     setActiveProfileId(id: string | null) {
       activeMetaProfileId = id;
@@ -870,6 +919,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     },
     stop: async () => {
       scheduler.stop();
+      voiceSatelliteHub.dispose();
       await egressProxy.stop();
     },
     workspace: workspaceRoot,
