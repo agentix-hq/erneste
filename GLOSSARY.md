@@ -41,3 +41,4 @@ Canonical domain terminology for **Erneste**. Use these terms consistently acros
 - **Tool Facade**: The minimal 3-tool MCP surface (`search_tools`, `execute`, `web_search`) exposed by default to keep tool definitions from bloating agent context.
 - **Plugin**: A trusted MCP server running directly inside the Erneste host process (Bun/TS) for low-overhead, zero-container integrations.
 - **MCP Connector**: A lightweight outbound proxy daemon running on a personal computer (e.g., macOS laptop) that tunnels locally running MCP servers to the Erneste **MCP Gateway** without requiring inbound firewall ports.
+- **Static Pipeline**: A fast-path, multi-step voice command handler exposed by a **Plugin** that matches spoken patterns and extracts slots, runs plugin-owned resolution logic (such as fuzzy entity lookup), invokes tools through the **MCP Gateway** and **Permission Layer**, and returns a concise spoken reply without starting a full **Harness** turn.
