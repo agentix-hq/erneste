@@ -231,7 +231,12 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   const auth = createAuth(db);
   const requireAuth = options.requireAuth ?? true;
   const runtime = options.runtime ?? createRuntime(db, { dataDir: options.dataDir });
-  const voice = voiceRoutes(db, auth, { adapters: runtime.adapters, workspaceDir: runtime.workspace });
+  const voice = voiceRoutes(db, auth, {
+    adapters: runtime.adapters,
+    workspaceDir: runtime.workspace,
+    onCatalogChange: () => runtime.voiceSatelliteHub.broadcastManifest(),
+    isSatelliteOnline: (satelliteId) => runtime.voiceSatelliteHub.isOnline(satelliteId),
+  });
   app.use('/api/voice/*', async (c) => voice.fetch(c.req.raw));
   const { broadcast } = runtime;
   const inboundOAuth = new InboundOAuthServer(db);

@@ -563,7 +563,7 @@ function serializeJsonArray(raw: string | null | undefined): string[] {
   }
 }
 
-function serializePipeline(row: typeof voicePipelines.$inferSelect) {
+export function serializePipeline(row: typeof voicePipelines.$inferSelect) {
   let target: VoicePipelineTarget;
   try {
     target = JSON.parse(row.targetJson) as VoicePipelineTarget;
@@ -596,7 +596,7 @@ function serializePipeline(row: typeof voicePipelines.$inferSelect) {
   };
 }
 
-function serializeWakeWord(row: typeof wakeWordModels.$inferSelect) {
+export function serializeWakeWord(row: typeof wakeWordModels.$inferSelect) {
   const downloaded = existsSync(row.filePath);
   return {
     id: row.id,
@@ -613,7 +613,10 @@ function serializeWakeWord(row: typeof wakeWordModels.$inferSelect) {
   };
 }
 
-function serializeSatellite(row: typeof voiceSatellites.$inferSelect) {
+function serializeSatellite(
+  row: typeof voiceSatellites.$inferSelect,
+  isOnlineOverride?: (satelliteId: string) => boolean,
+) {
   let enabledPipelineIds: string[] | null = null;
   if (row.enabledPipelineIdsJson) {
     try {
@@ -632,7 +635,9 @@ function serializeSatellite(row: typeof voiceSatellites.$inferSelect) {
     capabilities = {};
   }
   const lastSeenMs = row.lastSeenAt ? Date.parse(row.lastSeenAt) : 0;
-  const online = row.status === 'paired' && lastSeenMs > 0 && Date.now() - lastSeenMs < 120_000;
+  const online =
+    Boolean(isOnlineOverride?.(row.id)) ||
+    (row.status === 'paired' && lastSeenMs > 0 && Date.now() - lastSeenMs < 120_000);
   return {
     id: row.id,
     name: row.name,
@@ -818,7 +823,7 @@ export function resolveVoicePipelineExecution(
   };
 }
 
-function authenticateSatelliteBearer(db: ErnesteDb, req: Request) {
+export function authenticateSatelliteBearer(db: ErnesteDb, req: Request) {
   const authHeader = req.headers.get('Authorization') ?? '';
   if (!authHeader.toLowerCase().startsWith('bearer ')) return null;
   const raw = authHeader.slice(7).trim();
@@ -829,7 +834,99 @@ function authenticateSatelliteBearer(db: ErnesteDb, req: Request) {
   return found;
 }
 
-export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthenticateFn) {
+export function buildSatelliteManifest(
+  db: ErnesteDb,
+  satelliteRow: typeof voiceSatellites.$inferSelect,
+) {
+  let enabledIds: string[] | null = null;
+  if (satelliteRow.enabledPipelineIdsJson) {
+    try {
+      const parsed = JSON.parse(satelliteRow.enabledPipelineIdsJson);
+      if (Array.isArray(parsed)) {
+        enabledIds = parsed.filter((x): x is string => typeof x === 'string');
+      }
+    } catch {
+      enabledIds = null;
+    }
+  }
+  const allPipelines = db
+    .select()
+    .from(voicePipelines)
+    .all()
+    .map(serializePipeline)
+    .filter((p) => p.enabled && (!enabledIds || enabledIds.includes(p.id)));
+
+  const allWakeWords = db
+    .select()
+    .from(wakeWordModels)
+    .all()
+    .map(serializeWakeWord);
+
+  const referencedWakeWordIds = new Set<string>();
+  for (const p of allPipelines) {
+    for (const wwId of p.wakeWordIds) referencedWakeWordIds.add(wwId);
+  }
+  const wakeWords = (referencedWakeWordIds.size > 0
+    ? allWakeWords.filter((w) => referencedWakeWordIds.has(w.id))
+    : allWakeWords
+  ).map((w) => ({
+    id: w.id,
+    name: w.name,
+    slug: w.slug,
+    url: `/api/voice/wake-words/${encodeURIComponent(w.id)}/download`,
+    sha256: w.sha256,
+    threshold: w.defaultThreshold,
+    downloaded: w.downloaded,
+  }));
+
+  const baseModels = getBaseModelsStatus().map((b) => ({
+    kind: b.kind,
+    url: `/api/voice/wake-words/base/${b.kind}/download`,
+    sha256: b.sha256,
+    downloaded: b.status === 'ready',
+  }));
+
+  const pipelines = allPipelines.map((p) => ({
+    id: p.id,
+    name: p.name,
+    wakeWordIds: p.wakeWordIds,
+    vadSilenceMs: p.vadSilenceMs,
+    maxCaptureMs: p.maxCaptureMs,
+    ttsVoice: p.ttsVoice,
+    permissionScope: p.permissionScope,
+  }));
+
+  const versionHash = createHash('sha256')
+    .update(JSON.stringify({ baseModels, wakeWords, pipelines }))
+    .digest('hex')
+    .slice(0, 12);
+
+  return {
+    type: 'manifest_sync' as const,
+    version: versionHash,
+    baseModels,
+    wakeWords,
+    pipelines,
+  };
+}
+
+export function voicePipelineRoutes(
+  db: ErnesteDb,
+  authenticate: VoiceAuthenticateFn,
+  options?: {
+    onCatalogChange?: () => void;
+    isSatelliteOnline?: (satelliteId: string) => boolean;
+  },
+) {
+  const notifyCatalogChange = () => {
+    try {
+      options?.onCatalogChange?.();
+    } catch {
+      // Never break REST responses if WS broadcast fails
+    }
+  };
+  const serializeSat = (row: typeof voiceSatellites.$inferSelect) =>
+    serializeSatellite(row, options?.isSatelliteOnline);
   seedDefaultWakeWords(db);
   let commandCache = loadStaticCommandSets();
 
@@ -899,6 +996,7 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
       .run();
 
     const created = db.select().from(voicePipelines).where(eq(voicePipelines.id, id)).get();
+    notifyCatalogChange();
     return c.json({ pipeline: created ? serializePipeline(created) : null }, 201);
   });
 
@@ -969,6 +1067,7 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
       .run();
 
     const updated = db.select().from(voicePipelines).where(eq(voicePipelines.id, id)).get();
+    notifyCatalogChange();
     return c.json({ pipeline: updated ? serializePipeline(updated) : null });
   });
 
@@ -981,6 +1080,7 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
     const existing = db.select().from(voicePipelines).where(eq(voicePipelines.id, id)).get();
     if (!existing) return c.json({ error: 'Pipeline not found' }, 404);
     db.delete(voicePipelines).where(eq(voicePipelines.id, id)).run();
+    notifyCatalogChange();
     return c.json({ deleted: true });
   });
 
@@ -995,8 +1095,16 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
 
     let transcript = '';
     try {
-      const body = z.object({ transcript: z.string().trim().max(2000) }).parse(await c.req.json());
-      transcript = body.transcript;
+      const body = z
+        .object({
+          transcript: z.string().trim().max(2000).optional(),
+          text: z.string().trim().max(2000).optional(),
+        })
+        .parse(await c.req.json());
+      transcript = body.transcript ?? body.text ?? '';
+      if (!transcript) {
+        return c.json({ error: 'Provide { transcript: string }' }, 400);
+      }
     } catch {
       return c.json({ error: 'Provide { transcript: string }' }, 400);
     }
@@ -1072,6 +1180,7 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
     }
 
     const rows = db.select().from(wakeWordModels).all();
+    notifyCatalogChange();
     return c.json({
       models: rows.map(serializeWakeWord),
       baseModels: getBaseModelsStatus(),
@@ -1133,6 +1242,7 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
       .run();
 
     const created = db.select().from(wakeWordModels).where(eq(wakeWordModels.id, id)).get();
+    notifyCatalogChange();
     return c.json({ model: created ? serializeWakeWord(created) : null }, 201);
   });
 
@@ -1157,6 +1267,7 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
     const dir = getWakeWordDir();
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `${kind}.onnx`), bytes);
+    notifyCatalogChange();
     return c.json({ baseModels: getBaseModelsStatus() });
   });
 
@@ -1192,6 +1303,7 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
       .run();
 
     const updated = db.select().from(wakeWordModels).where(eq(wakeWordModels.id, id)).get();
+    notifyCatalogChange();
     return c.json({ model: updated ? serializeWakeWord(updated) : null });
   });
 
@@ -1223,6 +1335,7 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
       // ignore missing file
     }
     db.delete(wakeWordModels).where(eq(wakeWordModels.id, id)).run();
+    notifyCatalogChange();
     return c.json({ deleted: true });
   });
 
@@ -1348,7 +1461,7 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
     const authResult = await authenticate(c);
     if ('error' in authResult) return authResult.error;
     const rows = db.select().from(voiceSatellites).all();
-    return c.json({ satellites: rows.map(serializeSatellite) });
+    return c.json({ satellites: rows.map(serializeSat) });
   });
 
   app.post('/api/voice/satellites/pairing', async (c) => {
@@ -1385,7 +1498,7 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
 
     const created = db.select().from(voiceSatellites).where(eq(voiceSatellites.id, id)).get();
     return c.json({
-      satellite: created ? serializeSatellite(created) : null,
+      satellite: created ? serializeSat(created) : null,
       pairingCode: code,
       expiresAt,
     }, 201);
@@ -1439,7 +1552,7 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
 
     const updated = db.select().from(voiceSatellites).where(eq(voiceSatellites.id, found.id)).get();
     return c.json({
-      satellite: updated ? serializeSatellite(updated) : null,
+      satellite: updated ? serializeSat(updated) : null,
       token,
     });
   });
@@ -1481,7 +1594,8 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
       .run();
 
     const updated = db.select().from(voiceSatellites).where(eq(voiceSatellites.id, id)).get();
-    return c.json({ satellite: updated ? serializeSatellite(updated) : null });
+    notifyCatalogChange();
+    return c.json({ satellite: updated ? serializeSat(updated) : null });
   });
 
   app.post('/api/voice/satellites/:id/revoke', async (c) => {
@@ -1498,7 +1612,8 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
       .where(eq(voiceSatellites.id, id))
       .run();
     const updated = db.select().from(voiceSatellites).where(eq(voiceSatellites.id, id)).get();
-    return c.json({ satellite: updated ? serializeSatellite(updated) : null });
+    notifyCatalogChange();
+    return c.json({ satellite: updated ? serializeSat(updated) : null });
   });
 
   app.delete('/api/voice/satellites/:id', async (c) => {
@@ -1510,6 +1625,7 @@ export function voicePipelineRoutes(db: ErnesteDb, authenticate: VoiceAuthentica
     const existing = db.select().from(voiceSatellites).where(eq(voiceSatellites.id, id)).get();
     if (!existing) return c.json({ error: 'Satellite not found' }, 404);
     db.delete(voiceSatellites).where(eq(voiceSatellites.id, id)).run();
+    notifyCatalogChange();
     return c.json({ deleted: true });
   });
 

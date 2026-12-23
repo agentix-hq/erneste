@@ -835,10 +835,143 @@ const defaultOutputProviders: StoredOutputProvider[] = [
   { id: 'browser-default', name: 'Browser speech', active: true, provider: 'browser', voiceURI: '' },
 ];
 
+export async function transcribeAudioBuffer(
+  db: ErnesteDb,
+  providerId: string | null | undefined,
+  audio: Buffer,
+  signal: AbortSignal,
+  language?: string,
+): Promise<{ text: string; providerId: string } | { error: string; status: number }> {
+  const inputs = loadStoredInputs(db);
+  const target = providerId
+    ? inputs.find((p) => p.id === providerId)
+    : inputs.find((p) => p.active);
+  const legacy = toLegacySettings(target);
+  if (!target || legacy.provider === 'off') {
+    return { error: 'No server-side speech-to-text provider is configured.', status: 400 };
+  }
+  try {
+    const text = await transcribe(legacy, audio, signal, language);
+    return { text, providerId: target.id };
+  } catch (err) {
+    const detail = err instanceof Error && err.message ? err.message : 'Transcription failed';
+    return { error: signal.aborted ? 'Speech provider timed out' : detail, status: signal.aborted ? 504 : 502 };
+  }
+}
+
+export async function synthesizeSpeechStream(
+  db: ErnesteDb,
+  opts: {
+    text: string;
+    providerId?: string | null;
+    voice?: string | null;
+    language?: string;
+    responseFormat?: 'pcm' | 'wav';
+  },
+  signal: AbortSignal,
+): Promise<
+  | {
+      sampleRate: number;
+      channels: number;
+      bitDepth: number;
+      contentType: string;
+      stream: ReadableStream<Uint8Array>;
+    }
+  | { error: string; status: number }
+> {
+  const outputs = loadStoredOutputs(db);
+  const target = opts.providerId
+    ? outputs.find((p) => p.id === opts.providerId)
+    : outputs.find((p) => p.active);
+  if (!target) {
+    return { error: 'No voice output provider is configured.', status: 404 };
+  }
+  if (target.provider !== 'openai' && target.provider !== 'gemini') {
+    return { error: `Server-side speech synthesis is not supported for provider "${target.provider}".`, status: 400 };
+  }
+  if (target.provider === 'gemini') {
+    if (!target.keyEnc) {
+      return { error: 'Gemini TTS requires an API key.', status: 400 };
+    }
+    try {
+      const { audioBytes, contentType } = await synthesizeGeminiSpeech(
+        target,
+        opts.text,
+        opts.voice ?? undefined,
+        signal,
+      );
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(audioBytes));
+          controller.close();
+        },
+      });
+      return { sampleRate: 24000, channels: 1, bitDepth: 16, contentType, stream };
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? err.message : 'Speech synthesis failed';
+      return { error: signal.aborted ? 'Speech provider timed out' : detail, status: signal.aborted ? 504 : 502 };
+    }
+  }
+  const base = target.baseUrl
+    .replace(/\/+$/, '')
+    .replace(/\/v1\/audio\/speech$/, '')
+    .replace(/\/v1$/, '');
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(target.keyEnc ? { Authorization: 'Bearer ' + decryptSecret(target.keyEnc, getOAuthSecretKey()) } : {}),
+  };
+  const requestedFormat = opts.responseFormat ?? 'pcm';
+  try {
+    const response = await fetch(`${base}/v1/audio/speech`, {
+      method: 'POST',
+      headers,
+      signal,
+      redirect: 'error',
+      ...(target.allowInsecureCerts ? { tls: { rejectUnauthorized: false } } : {}),
+      body: JSON.stringify({
+        model: target.model,
+        input: opts.text,
+        voice: opts.voice ?? target.voice ?? 'default',
+        response_format: requestedFormat,
+        ...(opts.language ? { language: opts.language } : {}),
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(await readAirError(response, signal));
+    }
+    if (requestedFormat === 'pcm' && response.body) {
+      return {
+        sampleRate: Number(response.headers.get('x-sample-rate') || '24000') || 24000,
+        channels: Number(response.headers.get('x-channels') || '1') || 1,
+        bitDepth: Number(response.headers.get('x-bit-depth') || '16') || 16,
+        contentType: response.headers.get('content-type') || 'audio/pcm',
+        stream: response.body,
+      };
+    }
+    const audioBytes = await read(response.body, 16 * 1024 * 1024, signal);
+    const contentType = response.headers.get('content-type') || 'audio/wav';
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(audioBytes));
+        controller.close();
+      },
+    });
+    return { sampleRate: 24000, channels: 1, bitDepth: 16, contentType, stream };
+  } catch (err) {
+    const detail = err instanceof Error && err.message ? err.message : 'Speech synthesis failed';
+    return { error: signal.aborted ? 'Speech provider timed out' : detail, status: signal.aborted ? 504 : 502 };
+  }
+}
+
 export function voiceRoutes(
   db: ErnesteDb,
   auth: ReturnType<typeof createAuth>,
-  voiceOpts?: { adapters?: { get(id: string): HarnessAdapter | undefined }; workspaceDir?: string },
+  voiceOpts?: {
+    adapters?: { get(id: string): HarnessAdapter | undefined };
+    workspaceDir?: string;
+    onCatalogChange?: () => void;
+    isSatelliteOnline?: (satelliteId: string) => boolean;
+  },
 ) {
   const loadInputs = (): StoredInputProvider[] => loadStoredInputs(db);
   const loadOutputs = (): StoredOutputProvider[] => loadStoredOutputs(db);
@@ -879,7 +1012,10 @@ export function voiceRoutes(
     return { userId, viaBearer, canConfigure };
   };
 
-  const pipelineApp = voicePipelineRoutes(db, authenticate);
+  const pipelineApp = voicePipelineRoutes(db, authenticate, {
+    onCatalogChange: voiceOpts?.onCatalogChange,
+    isSatelliteOnline: voiceOpts?.isSatelliteOnline,
+  });
 
   return new Hono()
     .route('/', pipelineApp)
