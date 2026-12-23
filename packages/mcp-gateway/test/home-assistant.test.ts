@@ -141,4 +141,64 @@ describe('homeAssistantPlugin', () => {
       plugin.executeStaticPipeline!('turn_off', { query: 'office lamp' }, ctx),
     ).rejects.toThrow('Permission denied');
   });
+
+  test('strips leading filler words and handles brightness, climate, cover, media, and lock pipelines', async () => {
+    const entities: HomeAssistantEntity[] = [
+      ...SAMPLE_ENTITIES,
+      { entity_id: 'climate.living_room', domain: 'climate', state: 'heat', friendly_name: 'Living Room Thermostat' },
+      { entity_id: 'cover.office_blinds', domain: 'cover', state: 'open', friendly_name: 'Office Blinds' },
+      { entity_id: 'media_player.living_room_tv', domain: 'media_player', state: 'playing', friendly_name: 'Living Room TV' },
+      { entity_id: 'lock.front_door', domain: 'lock', state: 'locked', friendly_name: 'Front Door' },
+    ];
+    const plugin = homeAssistantPlugin({
+      listEntities: async () => entities,
+      getEntityState: async () => ({}),
+      callService: async (domain, service, data) => ({ domain, service, data }),
+    });
+
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const run = async (id: string, slots: Record<string, string>, transcript: string) => {
+      calls.length = 0;
+      const res = await plugin.executeStaticPipeline!(id, slots, {
+        transcript,
+        signal: new AbortController().signal,
+        callTool: async (name, args) => {
+          calls.push({ name, args });
+          return plugin.execute(name, args);
+        },
+      });
+      return res;
+    };
+
+    const fillerRes = await run('turn_off', { query: 'the kitchen lights' }, 'turn the kitchen lights off');
+    expect(fillerRes.reply).toBe('Turned off Kitchen Ceiling Lights.');
+
+    const dimRes = await run('set_level', { query: 'kitchen lights', level: '40' }, 'dim kitchen lights to 40 percent');
+    expect(dimRes.reply).toBe('Set Kitchen Ceiling Lights to 40 percent.');
+    expect(calls[1]).toEqual({
+      name: 'call_service',
+      args: { domain: 'light', service: 'turn_on', entity_id: 'light.kitchen_ceiling', data: { brightness_pct: 40 } },
+    });
+
+    const volRes = await run('set_level', { query: 'living room tv', level: '25' }, 'set volume of living room tv to 25');
+    expect(volRes.reply).toBe('Set Living Room TV to 25 percent.');
+    expect(calls[1]).toEqual({
+      name: 'call_service',
+      args: { domain: 'media_player', service: 'volume_set', entity_id: 'media_player.living_room_tv', data: { volume_level: 0.25 } },
+    });
+
+    const tempRes = await run('set_temperature', { query: 'living room', temp: '21' }, 'set living room to 21 degrees');
+    expect(tempRes.reply).toBe('Set Living Room Thermostat to 21 degrees.');
+
+    const coverRes = await run('close_cover', { query: 'office blinds' }, 'close office blinds');
+    expect(coverRes.reply).toBe('Closed Office Blinds.');
+
+    const muteRes = await run('media_mute', { query: 'living room tv' }, 'mute living room tv');
+    expect(muteRes.reply).toBe('Muted Living Room TV.');
+
+    const unlockRes = await run('unlock_entity', { query: 'front door' }, 'unlock front door');
+    expect(unlockRes.reply).toBe('Unlocked Front Door.');
+    const unlockSpec = plugin.manifest.staticPipelines?.find((p) => p.id === 'unlock_entity');
+    expect(unlockSpec?.access).toBe('destructive');
+  });
 });

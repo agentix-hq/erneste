@@ -25,7 +25,10 @@ const CONTROLLABLE_DOMAINS = new Set([
   'script',
   'input_boolean',
   'scene',
+  'lock',
 ]);
+
+const LEADING_FILLER_RE = /^(?:the|my|a|an|please)\s+/;
 
 function normalizeText(value: string): string {
   return value
@@ -34,6 +37,14 @@ function normalizeText(value: string): string {
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function stripLeadingFiller(value: string): string {
+  let out = normalizeText(value);
+  while (LEADING_FILLER_RE.test(out)) {
+    out = out.replace(LEADING_FILLER_RE, '').trim();
+  }
+  return out;
 }
 
 function tokenize(value: string): string[] {
@@ -65,11 +76,12 @@ export function normalizeRawHaState(raw: Record<string, unknown>): HomeAssistant
 export function rankHomeAssistantEntities(
   entities: HomeAssistantEntity[],
   query: string,
-  options?: { controllableOnly?: boolean },
+  options?: { controllableOnly?: boolean; preferredDomains?: string[] },
 ): Array<{ entity: HomeAssistantEntity; score: number }> {
-  const qNorm = normalizeText(query);
+  const qNorm = stripLeadingFiller(query);
   if (!qNorm) return [];
   const qTokens = tokenize(qNorm);
+  const preferred = options?.preferredDomains ? new Set(options.preferredDomains) : null;
 
   const ranked: Array<{ entity: HomeAssistantEntity; score: number }> = [];
   for (const entity of entities) {
@@ -104,8 +116,9 @@ export function rankHomeAssistantEntities(
     }
 
     if (score >= 40) {
-      // Slight preference for exact domain match when user says "lights" / "fan" etc.
-      if (CONTROLLABLE_DOMAINS.has(entity.domain) && score > 0) {
+      if (preferred?.has(entity.domain)) {
+        score += 12;
+      } else if (CONTROLLABLE_DOMAINS.has(entity.domain)) {
         score += 1;
       }
       ranked.push({ entity, score });
@@ -171,10 +184,14 @@ export function homeAssistantPlugin(adapter: HomeAssistantAdapter): Plugin {
     query: string,
     ctx: StaticPipelineContext,
     controllableOnly: boolean,
+    preferredDomains?: string[],
   ): Promise<HomeAssistantEntity | null> => {
     const raw = await ctx.callTool('list_entities', {});
     const entities = Array.isArray(raw) ? (raw as HomeAssistantEntity[]) : [];
-    const ranked = rankHomeAssistantEntities(entities, query, { controllableOnly });
+    const ranked = rankHomeAssistantEntities(entities, query, {
+      controllableOnly,
+      preferredDomains,
+    });
     return ranked[0]?.entity ?? null;
   };
 
@@ -274,28 +291,155 @@ export function homeAssistantPlugin(adapter: HomeAssistantAdapter): Plugin {
         {
           id: 'turn_off',
           description: 'Find the best-matching Home Assistant device and turn it off.',
-          patterns: ['turn off $QUERY', 'switch off $QUERY', 'shut off $QUERY', 'disable $QUERY'],
+          patterns: [
+            'turn off $QUERY',
+            'turn $QUERY off',
+            'switch off $QUERY',
+            'switch $QUERY off',
+            'shut off $QUERY',
+            'shut $QUERY off',
+            'power off $QUERY',
+            'power $QUERY off',
+            'disable $QUERY',
+            'kill $QUERY',
+          ],
           access: 'write',
           tools: ['list_entities', 'turn_off'],
         },
         {
           id: 'turn_on',
           description: 'Find the best-matching Home Assistant device and turn it on.',
-          patterns: ['turn on $QUERY', 'switch on $QUERY', 'enable $QUERY'],
+          patterns: [
+            'turn on $QUERY',
+            'turn $QUERY on',
+            'switch on $QUERY',
+            'switch $QUERY on',
+            'power on $QUERY',
+            'power $QUERY on',
+            'enable $QUERY',
+            'start $QUERY',
+          ],
           access: 'write',
           tools: ['list_entities', 'turn_on'],
         },
         {
           id: 'toggle',
           description: 'Find the best-matching Home Assistant device and toggle it.',
-          patterns: ['toggle $QUERY'],
+          patterns: ['toggle $QUERY', 'flip $QUERY'],
           access: 'write',
           tools: ['list_entities', 'toggle'],
         },
         {
+          id: 'set_level',
+          description: 'Set brightness, volume, fan speed, or cover position percentage.',
+          patterns: [
+            'set $QUERY to $LEVEL percent',
+            'set the brightness of $QUERY to $LEVEL percent',
+            'set the brightness of $QUERY to $LEVEL',
+            'dim $QUERY to $LEVEL percent',
+            'dim $QUERY to $LEVEL',
+            'set volume of $QUERY to $LEVEL percent',
+            'set volume of $QUERY to $LEVEL',
+            'set $QUERY volume to $LEVEL percent',
+            'set $QUERY volume to $LEVEL',
+          ],
+          access: 'write',
+          tools: ['list_entities', 'call_service'],
+        },
+        {
+          id: 'set_temperature',
+          description: 'Set target temperature on a Home Assistant climate entity.',
+          patterns: [
+            'set $QUERY to $TEMP degrees',
+            'set the temperature in $QUERY to $TEMP degrees',
+            'set the temperature in $QUERY to $TEMP',
+            'set $QUERY temperature to $TEMP degrees',
+            'set $QUERY temperature to $TEMP',
+          ],
+          access: 'write',
+          tools: ['list_entities', 'call_service'],
+        },
+        {
+          id: 'open_cover',
+          description: 'Open a Home Assistant cover, blind, shutter, or garage door.',
+          patterns: ['open $QUERY', 'raise $QUERY'],
+          access: 'write',
+          tools: ['list_entities', 'call_service'],
+        },
+        {
+          id: 'close_cover',
+          description: 'Close a Home Assistant cover, blind, shutter, or garage door.',
+          patterns: ['close $QUERY', 'lower $QUERY', 'shut $QUERY'],
+          access: 'write',
+          tools: ['list_entities', 'call_service'],
+        },
+        {
+          id: 'media_pause',
+          description: 'Pause or stop a Home Assistant media player.',
+          patterns: ['pause $QUERY', 'stop $QUERY'],
+          access: 'write',
+          tools: ['list_entities', 'call_service'],
+        },
+        {
+          id: 'media_play',
+          description: 'Play or resume a Home Assistant media player.',
+          patterns: ['resume $QUERY', 'unpause $QUERY', 'play $QUERY'],
+          access: 'write',
+          tools: ['list_entities', 'call_service'],
+        },
+        {
+          id: 'media_mute',
+          description: 'Mute a Home Assistant media player.',
+          patterns: ['mute $QUERY'],
+          access: 'write',
+          tools: ['list_entities', 'call_service'],
+        },
+        {
+          id: 'media_unmute',
+          description: 'Unmute a Home Assistant media player.',
+          patterns: ['unmute $QUERY'],
+          access: 'write',
+          tools: ['list_entities', 'call_service'],
+        },
+        {
+          id: 'activate_scene',
+          description: 'Activate a Home Assistant scene or run a script.',
+          patterns: ['activate $QUERY', 'run $QUERY', 'trigger $QUERY'],
+          access: 'write',
+          tools: ['list_entities', 'call_service'],
+        },
+        {
+          id: 'lock_entity',
+          description: 'Lock a Home Assistant lock entity.',
+          patterns: ['lock $QUERY'],
+          access: 'write',
+          tools: ['list_entities', 'call_service'],
+        },
+        {
+          id: 'unlock_entity',
+          description: 'Unlock a Home Assistant lock entity (always destructive access).',
+          patterns: ['unlock $QUERY'],
+          access: 'destructive',
+          tools: ['list_entities', 'call_service'],
+        },
+        {
           id: 'entity_status',
-          description: 'Look up the current state of a Home Assistant entity.',
-          patterns: ['status of $QUERY', 'is $QUERY on', 'is $QUERY off', 'what is the state of $QUERY'],
+          description: 'Look up the current state or reading of a Home Assistant entity.',
+          patterns: [
+            'status of $QUERY',
+            'is $QUERY on',
+            'is $QUERY off',
+            'is $QUERY open',
+            'is $QUERY closed',
+            'is $QUERY locked',
+            'is $QUERY unlocked',
+            'what is the state of $QUERY',
+            'what is the temperature in $QUERY',
+            "what's the temperature in $QUERY",
+            'how warm is $QUERY',
+            'how cold is $QUERY',
+            'check $QUERY',
+          ],
           access: 'read',
           tools: ['list_entities'],
         },
@@ -343,7 +487,13 @@ export function homeAssistantPlugin(adapter: HomeAssistantAdapter): Plugin {
       }
 
       if (id === 'entity_status') {
-        const entity = await resolveEntity(query, ctx, false);
+        const isTemp = /temp|warm|cold/i.test(ctx.transcript);
+        const entity = await resolveEntity(
+          query,
+          ctx,
+          false,
+          isTemp ? ['sensor', 'climate'] : undefined,
+        );
         if (!entity) {
           return { reply: `I couldn't find ${query} in Home Assistant.` };
         }
@@ -362,6 +512,163 @@ export function homeAssistantPlugin(adapter: HomeAssistantAdapter): Plugin {
         const verb = id === 'turn_off' ? 'Turned off' : id === 'turn_on' ? 'Turned on' : 'Toggled';
         return {
           reply: `${verb} ${entity.friendly_name}.`,
+          data: { action: id, entity },
+        };
+      }
+
+      if (id === 'set_level') {
+        const level = Number(slots.level);
+        if (!Number.isFinite(level) || level < 0 || level > 100) {
+          return { reply: 'Please give a percentage between 0 and 100.' };
+        }
+        const prefersVolume = /volume/i.test(ctx.transcript);
+        const entity = await resolveEntity(
+          query,
+          ctx,
+          true,
+          prefersVolume ? ['media_player'] : ['light', 'cover', 'fan', 'media_player'],
+        );
+        if (!entity) {
+          return { reply: `I couldn't find ${query} in Home Assistant.` };
+        }
+        if (entity.domain === 'media_player') {
+          await ctx.callTool('call_service', {
+            domain: 'media_player',
+            service: 'volume_set',
+            entity_id: entity.entity_id,
+            data: { volume_level: Math.round(level) / 100 },
+          });
+        } else if (entity.domain === 'cover') {
+          await ctx.callTool('call_service', {
+            domain: 'cover',
+            service: 'set_cover_position',
+            entity_id: entity.entity_id,
+            data: { position: Math.round(level) },
+          });
+        } else if (entity.domain === 'fan') {
+          await ctx.callTool('call_service', {
+            domain: 'fan',
+            service: 'set_percentage',
+            entity_id: entity.entity_id,
+            data: { percentage: Math.round(level) },
+          });
+        } else {
+          await ctx.callTool('call_service', {
+            domain: 'light',
+            service: 'turn_on',
+            entity_id: entity.entity_id,
+            data: { brightness_pct: Math.round(level) },
+          });
+        }
+        return {
+          reply: `Set ${entity.friendly_name} to ${Math.round(level)} percent.`,
+          data: { action: id, level: Math.round(level), entity },
+        };
+      }
+
+      if (id === 'set_temperature') {
+        const temp = Number(slots.temp);
+        if (!Number.isFinite(temp)) {
+          return { reply: 'Please specify a valid temperature.' };
+        }
+        const entity = await resolveEntity(query, ctx, true, ['climate']);
+        if (!entity) {
+          return { reply: `I couldn't find a thermostat matching ${query}.` };
+        }
+        await ctx.callTool('call_service', {
+          domain: 'climate',
+          service: 'set_temperature',
+          entity_id: entity.entity_id,
+          data: { temperature: temp },
+        });
+        return {
+          reply: `Set ${entity.friendly_name} to ${temp} degrees.`,
+          data: { action: id, temperature: temp, entity },
+        };
+      }
+
+      if (id === 'open_cover' || id === 'close_cover') {
+        const service = id;
+        const entity = await resolveEntity(query, ctx, true, ['cover']);
+        if (!entity) {
+          return { reply: `I couldn't find ${query} in Home Assistant.` };
+        }
+        await ctx.callTool('call_service', {
+          domain: entity.domain,
+          service,
+          entity_id: entity.entity_id,
+        });
+        return {
+          reply: `${id === 'open_cover' ? 'Opened' : 'Closed'} ${entity.friendly_name}.`,
+          data: { action: id, entity },
+        };
+      }
+
+      if (id === 'media_pause' || id === 'media_play') {
+        const service = id === 'media_pause' ? 'media_pause' : 'media_play';
+        const entity = await resolveEntity(query, ctx, true, ['media_player']);
+        if (!entity) {
+          return { reply: `I couldn't find a media player matching ${query}.` };
+        }
+        await ctx.callTool('call_service', {
+          domain: 'media_player',
+          service,
+          entity_id: entity.entity_id,
+        });
+        return {
+          reply: `${id === 'media_pause' ? 'Paused' : 'Resumed'} ${entity.friendly_name}.`,
+          data: { action: id, entity },
+        };
+      }
+
+      if (id === 'media_mute' || id === 'media_unmute') {
+        const muted = id === 'media_mute';
+        const entity = await resolveEntity(query, ctx, true, ['media_player']);
+        if (!entity) {
+          return { reply: `I couldn't find a media player matching ${query}.` };
+        }
+        await ctx.callTool('call_service', {
+          domain: 'media_player',
+          service: 'volume_mute',
+          entity_id: entity.entity_id,
+          data: { is_volume_muted: muted },
+        });
+        return {
+          reply: `${muted ? 'Muted' : 'Unmuted'} ${entity.friendly_name}.`,
+          data: { action: id, entity },
+        };
+      }
+
+      if (id === 'activate_scene') {
+        const entity = await resolveEntity(query, ctx, true, ['scene', 'script']);
+        if (!entity) {
+          return { reply: `I couldn't find a scene or script matching ${query}.` };
+        }
+        const service = entity.domain === 'script' ? 'turn_on' : 'turn_on';
+        await ctx.callTool('call_service', {
+          domain: entity.domain,
+          service,
+          entity_id: entity.entity_id,
+        });
+        return {
+          reply: `Activated ${entity.friendly_name}.`,
+          data: { action: id, entity },
+        };
+      }
+
+      if (id === 'lock_entity' || id === 'unlock_entity') {
+        const service = id === 'lock_entity' ? 'lock' : 'unlock';
+        const entity = await resolveEntity(query, ctx, true, ['lock']);
+        if (!entity) {
+          return { reply: `I couldn't find a lock matching ${query}.` };
+        }
+        await ctx.callTool('call_service', {
+          domain: 'lock',
+          service,
+          entity_id: entity.entity_id,
+        });
+        return {
+          reply: `${service === 'lock' ? 'Locked' : 'Unlocked'} ${entity.friendly_name}.`,
           data: { action: id, entity },
         };
       }
