@@ -1089,7 +1089,7 @@ function seedDefaults(db: ReturnType<typeof drizzle<typeof schema>>) {
   db.insert(schema.plugins)
     .values([
       { id: 'plugin-obsidian', name: 'obsidian', enabled: true, configJson: JSON.stringify({ vaultPath: '/notes' }), createdAt: now },
-      { id: 'plugin-smart-home', name: 'smart-home', enabled: true, configJson: JSON.stringify({ hubUrl: 'http://homeassistant.local:8123' }), createdAt: now },
+      { id: 'plugin-home-assistant', name: 'home-assistant', enabled: false, configJson: JSON.stringify({ endpoint: 'http://homeassistant.local:8123' }), createdAt: now },
     ])
     .run();
 

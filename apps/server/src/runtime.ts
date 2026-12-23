@@ -38,7 +38,7 @@ import {
   type ResolvedProxy,
   RemoteMcpRegistry,
   SearxngProvider,
-  smartHomePlugin,
+  homeAssistantPlugin,
   WebSearchRouter,
   type ApprovalRequest,
   type ConnectorToolTransport,
@@ -96,12 +96,15 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   const skillsService = createSkillsService(db, getOAuthSecretKey());
   const pluginHost = new PluginHost();
   pluginHost.register(obsidianPlugin(options.vaultDir ?? workspaceRoot));
-  pluginHost.register(smartHomePlugin({
-    async listDevices() {
-      throw new Error('Smart home adapter not configured');
+  pluginHost.register(homeAssistantPlugin({
+    async listEntities() {
+      throw new Error('Home Assistant plugin not configured');
     },
-    async setDeviceState() {
-      throw new Error('Smart home adapter not configured');
+    async getEntityState() {
+      throw new Error('Home Assistant plugin not configured');
+    },
+    async callService() {
+      throw new Error('Home Assistant plugin not configured');
     },
   }));
 
@@ -393,7 +396,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     }
 
     for (const pl of enabledPlugins) {
-      if (['obsidian', 'smart-home', 'erneste-meta'].includes(pl.name)) continue;
+      if (['obsidian', 'erneste-meta'].includes(pl.name)) continue;
       let cfg: Record<string, string> = {};
       try {
         const parsed = JSON.parse(pl.configJson || '{}');
@@ -792,6 +795,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
 
   const voiceSatelliteHub = new VoiceSatelliteHub({
     db,
+    pluginHost,
     transcribeAudio: (providerId, audio, signal) => transcribeAudioBuffer(db, providerId, audio, signal),
     synthesizeSpeech: (opts, signal) => synthesizeSpeechStream(db, opts, signal),
     streamTurn: (opts) => streamSessionTurn(opts),

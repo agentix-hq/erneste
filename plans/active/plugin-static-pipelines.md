@@ -205,7 +205,7 @@ Replace `packages/mcp-gateway/src/starter-plugins/smart-home.ts` with `packages/
 
 ## Progress
 
-- [ ] Slice 1: Plugin Spec & SDK Shim (`packages/mcp-gateway`)
-- [ ] Slice 2: Unified `home-assistant` Plugin (replaces `smart-home`)
-- [ ] Slice 3: Voice Pipeline & `VoiceSatelliteHub` Integration (`apps/server`)
-- [ ] Slice 4: Web UI & Docs
+- [x] Slice 1: Plugin Spec & SDK Shim (`packages/mcp-gateway`)
+- [x] Slice 2: Unified `home-assistant` Plugin (replaces `smart-home`)
+- [x] Slice 3: Voice Pipeline & `VoiceSatelliteHub` Integration (`apps/server`)
+- [x] Slice 4: Web UI & Docs

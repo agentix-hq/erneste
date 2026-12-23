@@ -13,6 +13,7 @@ import type { ErnesteDb } from './db';
 import { appSettings, bearerTokens, user } from './db/schema';
 import { decryptSecret, encryptSecret } from '../../../packages/mcp-gateway/src/index';
 import { getOAuthSecretKey } from './oauth-store';
+import type { PluginHost, ProfilePolicy } from '../../../packages/mcp-gateway/src/index';
 import { voicePipelineRoutes } from './voice-pipelines';
 
 const format = { rate: 16000, width: 2, channels: 1 };
@@ -971,6 +972,17 @@ export function voiceRoutes(
     workspaceDir?: string;
     onCatalogChange?: () => void;
     isSatelliteOnline?: (satelliteId: string) => boolean;
+    pluginHost?: PluginHost;
+    callTool?: (
+      ctx: {
+        profileId: string;
+        sessionId: string;
+        policy: ProfilePolicy;
+        tier: 'compact' | 'standard' | 'full';
+      },
+      toolName: string,
+      args: Record<string, unknown>,
+    ) => Promise<unknown>;
   },
 ) {
   const loadInputs = (): StoredInputProvider[] => loadStoredInputs(db);
@@ -1015,6 +1027,8 @@ export function voiceRoutes(
   const pipelineApp = voicePipelineRoutes(db, authenticate, {
     onCatalogChange: voiceOpts?.onCatalogChange,
     isSatelliteOnline: voiceOpts?.isSatelliteOnline,
+    pluginHost: voiceOpts?.pluginHost,
+    callTool: voiceOpts?.callTool,
   });
 
   return new Hono()

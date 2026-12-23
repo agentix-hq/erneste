@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
+import {
+  homeAssistantPlugin,
+  PluginHost,
+} from '../../../packages/mcp-gateway/src/index';
 import { createDb } from './db';
 import { agentProfiles, voicePipelines, voiceSatellites, wakeWordModels } from './db/schema';
 import {
@@ -214,5 +218,74 @@ describe('VoiceSatelliteHub', () => {
 
     const bin = sock.binaryFrames().map((b) => new TextDecoder().decode(b));
     expect(bin).toEqual(['PCM:It is four.', 'PCM:Anything else?']);
+  });
+
+  test('executes plugin:home-assistant static pipeline through callTool with effective policy', async () => {
+    const { db, token } = seedTestDb();
+    db.update(voicePipelines)
+      .set({ staticCommandSetIdsJson: JSON.stringify(['plugin:home-assistant']) })
+      .run();
+
+    const host = new PluginHost();
+    const haEntities = [
+      { entity_id: 'light.kitchen_ceiling', domain: 'light', state: 'on', friendly_name: 'Kitchen Ceiling Lights' },
+    ];
+    host.register(
+      homeAssistantPlugin({
+        listEntities: async () => haEntities,
+        getEntityState: async () => ({}),
+        callService: async (domain, service, data) => ({ domain, service, data }),
+      }),
+    );
+
+    const calls: Array<{ toolName: string; args: Record<string, unknown> }> = [];
+    const hub = new VoiceSatelliteHub({
+      db,
+      pluginHost: host,
+      transcribeAudio: async () => ({ text: 'turn off kitchen lights', providerId: 'stt-1' }),
+      callTool: async (_ctx, toolName, args) => {
+        calls.push({ toolName, args });
+        return host.execute(toolName, args);
+      },
+      synthesizeSpeech: async ({ text }) => ({
+        sampleRate: 24000,
+        channels: 1,
+        bitDepth: 16,
+        contentType: 'audio/pcm',
+        stream: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(`PCM:${text}`));
+            controller.close();
+          },
+        }),
+      }),
+    });
+
+    const sock = new MockSocket(token);
+    hub.open(sock);
+
+    await hub.message(
+      sock,
+      JSON.stringify({
+        type: 'turn_audio',
+        turnId: 'turn-ha-1',
+        pipelineId: 'pipe-main',
+        format: 'wav',
+        audioBase64: Buffer.from('fake-wav').toString('base64'),
+      }),
+    );
+
+    for (let i = 0; i < 40; i++) {
+      if (sock.jsonMessages().some((m) => m.type === 'turn_status' && m.stage === 'done')) break;
+      await Bun.sleep(10);
+    }
+
+    expect(calls).toEqual([
+      { toolName: 'home-assistant.list_entities', args: {} },
+      { toolName: 'home-assistant.turn_off', args: { entity_id: 'light.kitchen_ceiling' } },
+    ]);
+
+    const bin = sock.binaryFrames().map((b) => new TextDecoder().decode(b));
+    expect(bin).toEqual(['PCM:Turned off Kitchen Ceiling Lights.']);
   });
 });

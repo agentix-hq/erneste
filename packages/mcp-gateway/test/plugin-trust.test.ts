@@ -241,7 +241,7 @@ describe('PluginHost multi-registry disambiguation and pre-activation hash guard
     const ids = manifests.map((m) => m.id);
 
     expect(ids).toContain('obsidian');
-    expect(ids).toContain('smart-home');
+    expect(ids).toContain('home-assistant');
     expect(ids).toContain('imap');
     expect(ids).toContain('caldav');
     expect(ids).toContain('opencode-browse');

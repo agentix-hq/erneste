@@ -14,7 +14,7 @@ export * from './skill-tools';
 export * from './code-mode';
 export * from './http-mcp';
 export * from './starter-plugins/obsidian';
-export * from './starter-plugins/smart-home';
+export * from './starter-plugins/home-assistant';
 export * from './starter-plugins/imap';
 export * from './starter-plugins/caldav';
 export * from './starter-plugins/opencode-browse';
