@@ -21,6 +21,11 @@ import { SidebarGeneratingSpinnerProposalPage } from './proposals/sidebar-genera
 import { ErnesteMetaToolProviderProposalPage } from './proposals/erneste-meta-tool-provider/page';
 import { SidebarRevampProposalPage } from './proposals/sidebar-revamp/page';
 import { VoicePipelinesProposalPage } from './proposals/voice-pipelines/page';
+import { BuiltinServerBrowserProposalPage } from './proposals/builtin-server-browser/page';
+import { DirectIntegrationsProposalPage } from './proposals/direct-integrations-and-draft-proposals/page';
+import { GenerativeUiAndViewsProposalPage } from './proposals/generative-ui-and-views/page';
+import { EmbeddedOfficeSuiteProposalPage } from './proposals/embedded-office-suite/page';
+import { IntegratedTerminalsProposalPage } from './proposals/integrated-terminals-and-sandboxes/page';
 
 export interface MetadesignComponentEntry {
   slug: string;
@@ -120,6 +125,51 @@ export const componentShowcases: MetadesignComponentEntry[] = [
 ];
 
 export const activeProposals: MetadesignProposalEntry[] = [
+  {
+    slug: 'builtin-server-browser',
+    title: 'Built-in Server Browser',
+    description:
+      'Right-panel live Chromium streaming (CDP/noVNC) with persistent named profiles, tab ownership, and explicit Take Over / Hand Back human handoff.',
+    targetComponent: 'src/components/BrowserPanel.tsx',
+    variantCount: 2,
+    component: BuiltinServerBrowserProposalPage,
+  },
+  {
+    slug: 'direct-integrations-and-draft-proposals',
+    title: 'Direct Integrations, Draft Proposals & View Templates',
+    description:
+      'Hybrid T3-style @ mention picker, Related Files tab beside Edited Files, right-sidebar structured Draft Proposals, and reusable GenUI View Templates.',
+    targetComponent: 'DraftProposalPanel.tsx · RelatedFilesBar.tsx',
+    variantCount: 2,
+    component: DirectIntegrationsProposalPage,
+  },
+  {
+    slug: 'generative-ui-and-views',
+    title: 'Generative UI, Personal Views & Snapshot Publishing',
+    description:
+      'Declarative in-chat visualizations (OpenUI Lang pilot), server-side Code Mode personal Views with per-View permissions, and frozen-snapshot publishing.',
+    targetComponent: 'VisualRenderer.tsx · ViewsPanel.tsx',
+    variantCount: 2,
+    component: GenerativeUiAndViewsProposalPage,
+  },
+  {
+    slug: 'embedded-office-suite',
+    title: 'Embedded Office Suite (Docs, Sheets, Slides)',
+    description:
+      'Modular web-native Docs (.edoc.json), Sheets (.esheet.json), and Slides (.eslides.json) in the right panel with live in-place agent editing and version revert.',
+    targetComponent: 'src/components/OfficePanel.tsx',
+    variantCount: 2,
+    component: EmbeddedOfficeSuiteProposalPage,
+  },
+  {
+    slug: 'integrated-terminals-and-sandboxes',
+    title: 'Integrated Terminals & Execution Sandboxes',
+    description:
+      'Right-panel Open Terminal UX with ApprovalManager gating and Settings → Terminal Sandboxes for Docker, Bare-Metal, and scoped remote VM/SSH targets.',
+    targetComponent: 'TerminalPanel.tsx · TerminalSandboxesSettings.tsx',
+    variantCount: 2,
+    component: IntegratedTerminalsProposalPage,
+  },
   {
     slug: 'voice-pipelines',
     title: 'Voice Pipelines & Settings Tabs',
