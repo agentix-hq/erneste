@@ -70,6 +70,7 @@ export function SectionFilterBadgeRow({
   onToggleDefault?: (preset: SessionFilterPreset) => void;
   onDelete?: (id: string) => void;
 }) {
+  if (presets.length === 0 && !hasActiveCustom) return null;
   const allActive = !activePresetId && !hasActiveCustom;
   return (
     <div className="mb-1 flex items-center gap-1 overflow-x-auto px-1.5 py-0.5 text-[10px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
