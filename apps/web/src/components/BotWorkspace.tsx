@@ -578,7 +578,9 @@ export function BotWorkspace({ bot, onEditBot, onRefreshBots, sessionView }: Bot
                           >
                             <Copy size={15} />
                           </button>
-                          <time dateTime={m.createdAt}>{new Date(m.createdAt).toLocaleString()}</time>
+                          <time className="ml-auto tabular-nums" dateTime={m.createdAt}>
+                            {new Date(m.createdAt).toLocaleString()}
+                          </time>
                         </div>
                       </div>
                     ),

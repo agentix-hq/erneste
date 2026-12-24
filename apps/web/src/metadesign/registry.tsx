@@ -11,6 +11,7 @@ import { VoiceComposerStripShowcase } from './components/VoiceComposerStripShowc
 import { HarnessCardShowcase } from './components/HarnessCardShowcase';
 import { SidebarShowcase } from './components/SidebarShowcase';
 import { EditedFilesGridProposalPage } from './proposals/edited-files-grid/page';
+import { EditedFilesCardsProposalPage } from './proposals/edited-files-cards/page';
 import { ModelContextTierProposalPage } from './proposals/model-context-tier/page';
 import { WorkspaceFileTabProposalPage } from './proposals/workspace-file-tab/page';
 import { AgentToolUxMakeoverProposalPage } from './proposals/agent-tool-ux-makeover/page';
@@ -120,6 +121,15 @@ export const componentShowcases: MetadesignComponentEntry[] = [
 ];
 
 export const activeProposals: MetadesignProposalEntry[] = [
+  {
+    slug: 'edited-files-cards',
+    title: 'Edited Files Cards (Codex-style)',
+    description:
+      'Codex-style small card variants for EditedFilesGrid below assistant messages: summary card with Review button and +N more expansion, individual 2-column file cards, and compact expandable bar.',
+    targetComponent: 'src/components/EditedFilesGrid.tsx',
+    variantCount: 3,
+    component: EditedFilesCardsProposalPage,
+  },
   {
     slug: 'voice-pipelines',
     title: 'Voice Pipelines & Settings Tabs',

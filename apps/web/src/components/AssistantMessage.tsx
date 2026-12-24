@@ -754,7 +754,9 @@ export function AssistantMessage({
             </Tooltip>
           </TooltipProvider>
         )}
-        <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString()}</time>
+        <time className="ml-auto tabular-nums" dateTime={message.createdAt}>
+          {new Date(message.createdAt).toLocaleString()}
+        </time>
       </div>
       {afterActions}
     </div>
