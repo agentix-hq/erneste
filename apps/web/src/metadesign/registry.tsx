@@ -122,15 +122,6 @@ export const componentShowcases: MetadesignComponentEntry[] = [
 
 export const activeProposals: MetadesignProposalEntry[] = [
   {
-    slug: 'edited-files-cards',
-    title: 'Edited Files Cards (Codex-style)',
-    description:
-      'Codex-style small card variants for EditedFilesGrid below assistant messages: summary card with Review button and +N more expansion, individual 2-column file cards, and compact expandable bar.',
-    targetComponent: 'src/components/EditedFilesGrid.tsx',
-    variantCount: 3,
-    component: EditedFilesCardsProposalPage,
-  },
-  {
     slug: 'voice-pipelines',
     title: 'Voice Pipelines & Settings Tabs',
     description:
@@ -160,6 +151,15 @@ export const activeProposals: MetadesignProposalEntry[] = [
 ];
 
 export const archivedProposals: MetadesignProposalEntry[] = [
+  {
+    slug: 'edited-files-cards',
+    title: 'Edited Files Cards (Codex-style)',
+    description:
+      'Codex-style small card variants for EditedFilesGrid below assistant messages. Finalized as Option C (Compact Expandable) with View diff / View diffs button.',
+    targetComponent: 'src/components/EditedFilesGrid.tsx',
+    variantCount: 3,
+    component: EditedFilesCardsProposalPage,
+  },
   {
     slug: 'sidebar-generating-spinner',
     title: 'Sidebar Generating Spinner',
