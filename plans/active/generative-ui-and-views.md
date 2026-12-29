@@ -1,89 +1,107 @@
 ---
-title: Generative UI, Personal Views & Snapshot Publishing
+title: Generative UI, React Views (Git-Tree Workspaces) & Snapshot Publishing
 status: draft
 draft_completed: true
 implementation_approved: false
 issues: []
 created: 2026-12-23
+updated: 2026-12-29
 ---
 
-# Generative UI, Personal Views & Snapshot Publishing
+# Generative UI, React Views (Git-Tree Workspaces) & Snapshot Publishing
 
 ## Problem Statement
-Chat text and static Markdown tables are often the wrong interface for structured data, recurring personal dashboards, or shareable reports. At the same time, treating "generative UI" as one catch-all feature leads to security risks (arbitrary JS in chat), broken permissions, and flaky model-regenerated layouts.
+Chat text and static Markdown tables are often the wrong interface for interactive mini-apps, recurring personal dashboards, or shareable reports. At the same time, inventing a custom UI DSL (like A2UI or OpenUI Lang) causes LLM syntax hallucinations and limits interactivity, while copying full directories via `git worktree` for every thread draft wastes disk space and slows down parallel iteration.
 
 ## Goal
-Implement Erneste's generative UI architecture as three cleanly separated mechanisms (alongside View Templates in [`direct-integrations-and-draft-proposals.md`](./direct-integrations-and-draft-proposals.md)):
-1. **One-Off In-Chat Visualizations**: Declarative **OpenUI Lang** (piloted against typed JSON/tool calls) triggered via `$generate-ui` and `show_visual`, rendered with Erneste's own React components, persisted per message with Markdown fallback and zero generated JS in chat.
-2. **Views (Personal Mini-Apps)**: Agent-built mini-apps backed by static, versioned server-side **Code Mode** JS queries over MCP, allowed component layouts, typed inputs, timestamped caches, and per-View/per-Tool permissions via a shared `views` tool.
-3. **Publishing Views**: Explicit frozen snapshots with independent **Share Latest** and **Share specific versions** links, allowing visitors local sort/filter without triggering queries or accessing credentials.
+Unify Claude-style interactive Artifacts and live data-backed mini-apps under a single **View** concept:
+1. **Full React Views in a Sandboxed Iframe**: Agents build Views in standard React/TSX using pre-bundled **`@erneste/ui`** components (`Erneste.Card`, `Erneste.Table`, `Erneste.Chart`, `Erneste.Metric`, `Erneste.Badge`, etc. styled with `DESIGN.md` tokens) inside a locked-down `<iframe sandbox="allow-scripts">` (zero cookies/localStorage/network access).
+2. **Views Are Git-Tree Workspaces (`workspaceId = viewId`)**:
+   - Created via `view_quickdraft` (scaffolds `App.tsx`, optional `query.ts` for Code Mode, `view.json`, and returns `viewId`).
+   - Deeper edits reuse `workspace_file` with `workspaceId: viewId` and a new **batched edit** mode (`operations: [...]`, `commitMsg: string`) that commits atomically to a bare Git repo (`views/<viewId>.git`) and returns instant in-memory `esbuild` bundle/typecheck feedback.
+   - Zero-copy parallel drafts via Git refs (`main` vs. `refs/drafts/<threadId>`) read directly from Git tree objects—no `git worktree` copying.
+3. **Human-in-the-Loop Non-Blocking Approval (`Save Version`)**:
+   - Agents iterate freely on `refs/drafts/<threadId>` with live right-panel preview—no blocking approval modals per edit.
+   - When `refs/drafts/<threadId>` is ahead of `main`, the View's top bar shows a clear **`Draft (N edits)`** indicator (with `Live` / `Draft` toggle), **`Save Version`** (squash-merges to `main` with `threadId` + summary metadata), and **`Discard`**.
+4. **Server-Side Code Mode & Frozen-Snapshot Publishing**:
+   - Data refreshes re-run the saved server-side `query.ts` inside a locked-down V8/Bun worker isolate (`mcp.call()` through MCP Gateway, including `workspace_file`, with zero direct FS/shell/network) and push fresh JSON into the iframe via `postMessage` (**0 LLM calls**).
+   - Publishing freezes an immutable snapshot (React bundle + frozen JSON data) with independent **Share Latest** and **Share specific versions** toggles.
+5. **Skill-Injected Full Tool Schemas (`$views` / `/view`)**:
+   - Turn 1 advertises skills by slug only and keeps `views` / `view_quickdraft` tool definitions compact.
+   - Invoking `$views` (`/view` or `get_skill("views")`) automatically attaches the full tool schemas and `@erneste/ui` component prop reference via `associatedTools`—without granting any permissions.
 
 ---
 
 ## Domain & Architecture
 
-### 1. One-Off In-Chat Visualizations (`show_visual`)
-- **Skill & Trigger**: `$generate-ui` skill documents available components, when to call `show_visual`, and Markdown fallback rules (skills never grant tool permissions).
-- **Declarative Renderer (`apps/web`)**: Validates declarative OpenUI Lang (or typed JSON) and renders using Erneste's own React component library styled with `DESIGN.md` tokens. No generated JS execution in chat.
-  - **v1 Component Primitives**: Layout (`Stack`, `Grid`, `Card`), Data (`Table`, `KeyValue`, `Metric`/`Stat`), Charts (`Bar`, `Line`, `Pie`/`Donut`), and Content (`Markdown`, `Badge`, `Callout`, `Link`).
-- **Persistence & Streaming**: Persisted on the chat message so reloads never re-query the model; streams preview incrementally when the harness streams tool arguments.
-- **Pilot Benchmark**: Compare OpenUI Lang vs. typed JSON/tool call on the same research response (input/output tokens, time to first render, render errors, retries, fallback quality).
+### 1. Bare Git Repo & Virtual Tree FS (`packages/sandbox`, `apps/server`)
+- Each View lives in a bare Git repo (`views/<viewId>.git`)—no working-tree checkout on disk:
+  - `main`: Active live View shown in **Library → Views**.
+  - `refs/drafts/<threadId>`: Per-thread draft branch enabling parallel edits across threads with zero worktree duplication.
+- `workspace_file` supports `workspaceId?: string` and `operationType: 'batch'` (`operations`, `commitMsg`):
+  - Applies all edits atomically into a new Git tree + commit on `refs/drafts/<threadId>`.
+  - Runs an in-memory `esbuild` bundle (via a virtual Git-tree plugin) and returns any compile/type errors immediately in the tool result.
+- **Squash-Merge Approval**: Clicking **Save Version** in the View top bar squash-merges `refs/drafts/<threadId>` onto `main` with commit metadata (`threadId`, `messageId`, summary) and clears the draft indicator.
 
-### 2. Views (Server-Side Code Mode Mini-Apps)
-- **Placement**: Inline in chat, expanded in the right-hand side panel, or permanently in **Library → Views**.
-- **Code Mode Isolation Runtime**: Runs in a **locked-down V8/Bun worker isolate** (strict CPU/memory/timeout limits; zero direct filesystem, shell, or raw network access—distinct from coding Execution Sandboxes). Its only capability is an injected `mcp.call(toolName, args)` bridge routed through Erneste's MCP Gateway (which can call external MCP tools as well as `workspace_file`, all governed by the Permission Layer).
-- **Anatomy of a View**:
-  1. Static, versioned server-side **Code Mode** JS query calling prepared MCP read tools (not rewritten by the model on every call; tool names statically identifiable).
-  2. Layout composed from allowed UI components.
-  3. Typed inputs + timestamped cache keyed to exact input combinations (never showing stale data for a different input under a new heading).
-- **Permissions**: Inherits creator agent's tool permissions by default, with per-View / per-Tool overrides (`Inherit` / `Allow` / `Ask` / `Block`) bounded by workspace rules. View overrides never grant the agent new general permissions. Automatic refreshes are read-only in v1 and never bypass `Ask`.
-- **Shared `views` Tool**: Single shared MCP tool (`Create` / `List` / `Read` / `Update` / `Delete` + `Refresh`). `Read` returns cached data + timestamp without executing underlying tools; `Refresh` runs under the View's permission rules.
-- **Scheduling**: Private Views support refresh intervals, timezone, recurring quiet hours, and exception days; after a pause, one catch-up run executes and reports real execution/errors.
+### 2. Sandboxed React Iframe & `postMessage` Bridge (`apps/web`)
+- Renders inside `<iframe sandbox="allow-scripts">` (no `allow-same-origin`, strict CSP blocking external network requests).
+- Pre-bundled iframe runtime includes `react`, `react-dom`, `lucide-react`, charting library, `@erneste/ui` primitives, `DESIGN.md` CSS variables, and an `ErrorBoundary` (with a one-click "Ask agent to fix" action on runtime errors).
+- `postMessage` protocol:
+  - Host → Iframe: `{ type: 'init' | 'data', data, inputs, theme }`
+  - Iframe → Host: `{ type: 'setInput', key, value } | { type: 'refresh' } | { type: 'resize', height }`
 
-### 3. Publishing Views (Frozen Snapshots)
-- **Workflow**: Edit privately → preview exact visitor view → explicitly publish. Publishing freezes both presentation and data; private refreshes never mutate published snapshots.
-- **Sharing Controls**: Independent toggles for **Share Latest** and **Share specific versions**. No public directory.
-- **Visitor Security**: Local sort/filter on published data only; zero query execution, zero MCP calls, zero credential exposure, separate rate/access limit, and revocation stops server access immediately.
+### 3. Server-Side Code Mode & Per-View Permissions (`packages/mcp-gateway`, `apps/server`)
+- Static, versioned `query.ts` runs in a **locked-down V8/Bun worker isolate** (strict CPU/memory/timeout limits; zero direct FS/shell/network).
+- Only injected capability is `mcp.call(toolName, args)` routed through Erneste's MCP Gateway (covering external MCP tools and `workspace_file`).
+- Inherits creator agent's tool permissions by default, with per-View / per-Tool overrides (`Inherit` / `Allow` / `Ask` / `Block`) bounded by workspace rules. Automatic refreshes are read-only in v1 and never bypass `Ask`.
+- Input-keyed timestamped cache prevents stale cross-input data display; private Views support refresh intervals, timezone, recurring quiet hours, and single catch-up runs.
+
+### 4. Publishing Views (Frozen Snapshots)
+- Explicit workflow: Save Version → preview exact visitor view → **Publish**.
+- Publishing freezes both the compiled React bundle and its JSON data; private refreshes and new drafts never modify published snapshots.
+- Independent toggles for **Share Latest** and **Share specific versions**; visitors get full local React interactivity (sort/filter/tabs) with zero MCP calls, zero credentials, separate rate limiting, and instant revocation.
 
 ---
 
 ## Requirements
 
 ### Functional Requirements
-1. In-chat visualizations render declaratively via Erneste's React components with Markdown fallback and zero client-side generated JS.
-2. Views execute static Code Mode queries strictly server-side with per-View/per-Tool permission enforcement.
-3. Query-input cache keys prevent cross-input stale data leakage.
-4. Published Views are immutable frozen snapshots with independent Latest vs. specific-version link toggles.
+1. `view_quickdraft` creates a View workspace (`workspaceId = viewId`) in a bare Git repo and renders it in the right panel.
+2. `workspace_file` supports `workspaceId` and batched atomic commits with `commitMsg` and immediate `esbuild` feedback.
+3. Parallel thread drafts run on `refs/drafts/<threadId>` without `git worktree` copying.
+4. Non-blocking top-bar **Save Version** squash-merges `refs/drafts/<threadId>` onto `main` with `threadId` metadata; **Discard** drops the draft.
+5. Code Mode refreshes execute server-side in a V8/Bun isolate via `mcp.call()` with per-View permissions and input-keyed caching.
+6. Published Views are immutable frozen snapshots with independent Latest vs. specific-version toggles.
 
 ### Non-Goals
-- Arbitrary untrusted JavaScript execution in chat messages.
-- Automatic public exposure of local LAN instances or a public View directory.
-- Homelab outage/monitoring dashboards (those belong in Dashwise).
+- Custom UI DSLs (A2UI / OpenUI Lang) or arbitrary `<script>` injection into the main Erneste DOM.
+- Copying full directories via `git worktree` for View drafts.
+- Public View directory or automatic LAN exposure.
 
 ---
 
 ## Vertical Implementation Slices
 
-1. **Slice 1 — One-Off In-Chat Visualizations & OpenUI Lang Pilot**
-   - `show_visual` tool, `$generate-ui` skill, declarative React renderer, message persistence, and OpenUI vs. typed-JSON benchmark.
-2. **Slice 2 — Server-Side Code Mode Runner & `views` Tool**
-   - Isolated server-side JS query runner over MCP, static tool-name extraction, per-View permission overrides, input-keyed cache, and shared `views` MCP tool.
-3. **Slice 3 — Views UI, Library Integration & Schedules**
-   - Inline, right-panel, and **Library → Views** surfaces, pure display filters vs. input-keyed refresh, and quiet-hours/catch-up scheduler.
+1. **Slice 1 — Bare Git-Tree Virtual FS & Batched `workspace_file`**
+   - Bare repo storage, Git-tree read/write/commit helpers, `workspace_file` `workspaceId` + `batch` + `commitMsg`, and in-memory `esbuild` virtual plugin.
+2. **Slice 2 — `view_quickdraft`, Sandboxed React Iframe & Top-Bar `Save Version`**
+   - Pre-bundled `@erneste/ui` iframe shell, `ErrorBoundary`, `postMessage` bridge, `$views` skill with `associatedTools` full-schema injection, and non-blocking top-bar `Draft (N edits)` / `Save Version` (squash-merge) / `Discard`.
+3. **Slice 3 — Server-Side Code Mode Runner, Input-Keyed Cache & Schedules**
+   - Locked-down V8/Bun worker isolate with `mcp.call()` gateway bridge, per-View permission overrides, input-keyed cache, **Library → Views**, and quiet-hours scheduler.
 4. **Slice 4 — Frozen Snapshot Publishing**
-   - Preview exact visitor view, publish frozen snapshots, **Share Latest** / **Share specific versions** toggles, rate-limited public viewer with local sort/filter.
+   - Visitor preview, immutable bundle+data snapshots, **Share Latest** / **Share specific versions** toggles, and rate-limited public viewer.
 
 ---
 
 ## Testing Decisions & Acceptance Criteria
-- **Unit tests**: Permission inheritance & override precedence (`Inherit`/`Allow`/`Ask`/`Block`), input-keyed cache isolation, static tool-name extraction, quiet-hours single catch-up logic.
-- **Integration tests**: `views.Read` does not invoke underlying MCP tools; `views.Refresh` respects `Ask`/`Block`; revoking access blocks stale-cache bypass; published snapshot stays frozen across private refreshes.
-- **UI verification**: In-chat visuals survive reload; Views render cleanly in chat, right panel, and Library; published preview matches visitor view.
+- **Unit tests**: Bare Git-tree batch commits, zero-copy parallel draft isolation (`refs/drafts/<t1>` vs. `refs/drafts/<t2>`), squash-merge commit metadata (`threadId`), permission inheritance/override precedence, input-keyed cache isolation.
+- **Integration tests**: `view_quickdraft` → `workspace_file(batch)` returns `esbuild` errors on broken TSX and succeeds on valid TSX → `Save Version` squash-merges to `main`; Code Mode `Refresh` respects `Ask`/`Block`; published snapshot stays frozen across drafts and refreshes.
+- **UI verification**: Sandboxed iframe renders `@erneste/ui` components matching `DESIGN.md`, top-bar `Save Version` / `Live vs. Draft` toggle is clear and non-blocking, and `ErrorBoundary` catches runtime crashes cleanly.
 
 ---
 
 ## Progress
-- [ ] Slice 1: One-Off In-Chat Visualizations & OpenUI Lang Pilot
-- [ ] Slice 2: Server-Side Code Mode Runner & `views` Tool
-- [ ] Slice 3: Views UI, Library Integration & Schedules
+- [ ] Slice 1: Bare Git-Tree Virtual FS & Batched `workspace_file`
+- [ ] Slice 2: `view_quickdraft`, Sandboxed React Iframe & Top-Bar `Save Version`
+- [ ] Slice 3: Server-Side Code Mode Runner, Input-Keyed Cache & Schedules
 - [ ] Slice 4: Frozen Snapshot Publishing
