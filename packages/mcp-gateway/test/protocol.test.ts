@@ -68,16 +68,16 @@ test('catalog config creates plugins and encrypts secrets', async () => {
   const key = crypto.getRandomValues(new Uint8Array(32));
   await host.configure('obsidian', { vaultPath: '/some/vault' }, key);
   await host.configure(
-    'smart-home',
+    'home-assistant',
     { endpoint: 'https://example.com', token: 'secret' },
     key,
   );
   expect(host.tools().map((tool) => tool.name)).toContain('obsidian.read_note');
   expect(host.tools().map((tool) => tool.name)).toContain(
-    'smart-home.list_devices',
+    'home-assistant.list_entities',
   );
   expect(
-    decryptSecret(host.configurations.get('smart-home')!.secrets.token!, key),
+    decryptSecret(host.configurations.get('home-assistant')!.secrets.token!, key),
   ).toBe('secret');
   await expect(
     host.configure('obsidian', { vaultPath: '', bad: 'x' }, key),

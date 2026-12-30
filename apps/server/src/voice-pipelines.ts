@@ -7,6 +7,8 @@ import { z } from 'zod';
 import {
   applyVoicePermissionScope,
   resolveToolPolicy,
+  type PluginHost,
+  type ProfilePolicy,
   type ToolAccessKind,
   type ToolPolicyInput,
   type VoicePermissionScope,
@@ -57,14 +59,16 @@ export interface StaticCommandRule {
   tool: string;
   argsTemplate: Record<string, string>;
   responseTemplate: string;
-  access: 'read' | 'write';
+  access: 'read' | 'write' | 'destructive';
+  pluginId?: string;
+  pipelineId?: string;
 }
 
 export interface StaticCommandSet {
   id: string;
   label: string;
   file: string;
-  source: 'builtin' | 'file';
+  source: 'builtin' | 'file' | 'plugin';
   rules: StaticCommandRule[];
 }
 
@@ -298,38 +302,6 @@ const BUILTIN_COMMAND_SETS: StaticCommandSet[] = [
         tool: 'weather.get_forecast',
         argsTemplate: { location: '{{city}}', when: '{{day || "today"}}' },
         responseTemplate: "{{city}} ({{day || 'today'}}): 14°C, light breeze.",
-        access: 'read',
-      },
-    ],
-  },
-  {
-    id: 'smart-home',
-    label: 'Smart Home',
-    file: 'smart-home.yaml',
-    source: 'builtin',
-    rules: [
-      {
-        id: 'lights-set',
-        setId: 'smart-home',
-        description: 'Turn lights on or off in a room',
-        pattern: '^turn (?<state>on|off) the (?<room>.+?) lights?$',
-        displayPattern: 'Turn {state} the {room} lights',
-        slots: ['state', 'room'],
-        tool: 'smart_home.set_light',
-        argsTemplate: { room: '{{room}}', power: '{{state}}' },
-        responseTemplate: 'Turned {{state}} the {{room}} lights.',
-        access: 'write',
-      },
-      {
-        id: 'temp-read',
-        setId: 'smart-home',
-        description: 'Read room temperature',
-        pattern: "^what(?:'s| is) the temperature in the (?<room>.+)$",
-        displayPattern: "What's the temperature in the {room}?",
-        slots: ['room'],
-        tool: 'smart_home.get_sensor',
-        argsTemplate: { room: '{{room}}', metric: 'temperature' },
-        responseTemplate: 'The {{room}} is 21.4°C.',
         access: 'read',
       },
     ],
@@ -910,14 +882,70 @@ export function buildSatelliteManifest(
   };
 }
 
+export function buildPluginStaticCommandSets(pluginHost?: PluginHost): StaticCommandSet[] {
+  if (!pluginHost) return [];
+  const byPlugin = new Map<string, { label: string; rules: StaticCommandRule[] }>();
+  for (const entry of pluginHost.listStaticPipelines()) {
+    const setId = `plugin:${entry.pluginId}`;
+    let bucket = byPlugin.get(setId);
+    if (!bucket) {
+      bucket = { label: `${entry.pluginName} (Plugin)`, rules: [] };
+      byPlugin.set(setId, bucket);
+    }
+    entry.pipeline.patterns.forEach((rawPattern, idx) => {
+      try {
+        const compiled = compileCommandPattern(rawPattern);
+        bucket!.rules.push({
+          id: `${entry.pipeline.id}${idx > 0 ? `#${idx + 1}` : ''}`,
+          setId,
+          description: entry.pipeline.description ?? entry.pipeline.id,
+          pattern: compiled.regexSource,
+          displayPattern: rawPattern,
+          slots: compiled.slots,
+          tool: entry.pipeline.tools?.[0] ? `${entry.pluginId}.${entry.pipeline.tools[0]}` : '',
+          argsTemplate: {},
+          responseTemplate: '',
+          access: entry.pipeline.access ?? 'write',
+          pluginId: entry.pluginId,
+          pipelineId: entry.pipeline.id,
+        });
+      } catch {
+        // Skip invalid pattern
+      }
+    });
+  }
+  return Array.from(byPlugin.entries()).map(([id, bucket]) => ({
+    id,
+    label: bucket.label,
+    file: id,
+    source: 'plugin' as const,
+    rules: bucket.rules,
+  }));
+}
+
 export function voicePipelineRoutes(
   db: ErnesteDb,
   authenticate: VoiceAuthenticateFn,
   options?: {
     onCatalogChange?: () => void;
     isSatelliteOnline?: (satelliteId: string) => boolean;
+    pluginHost?: PluginHost;
+    callTool?: (
+      ctx: {
+        profileId: string;
+        sessionId: string;
+        policy: ProfilePolicy;
+        tier: 'compact' | 'standard' | 'full';
+      },
+      toolName: string,
+      args: Record<string, unknown>,
+    ) => Promise<unknown>;
   },
 ) {
+  const getAllCommandSets = () => ({
+    sets: [...commandCache.sets, ...buildPluginStaticCommandSets(options?.pluginHost)],
+    diagnostics: commandCache.diagnostics,
+  });
   const notifyCatalogChange = () => {
     try {
       options?.onCatalogChange?.();
@@ -1110,13 +1138,54 @@ export function voicePipelineRoutes(
     }
 
     const pipeline = serializePipeline(existing);
-    const matched = matchStaticCommand(transcript, commandCache.sets, pipeline.staticCommandSetIds);
+    const matched = matchStaticCommand(transcript, getAllCommandSets().sets, pipeline.staticCommandSetIds);
     const resolution = resolveVoicePipelineExecution(db, existing);
+
+    let stage: 'static_command' | 'static_pipeline' | 'target' = matched ? 'static_command' : 'target';
+    let replyText: string | null = matched ? matched.renderedReply : null;
+    let data: unknown = undefined;
+
+    if (matched?.rule.pluginId && matched.rule.pipelineId) {
+      stage = 'static_pipeline';
+      const plugin = options?.pluginHost?.get(matched.rule.pluginId);
+      if (plugin?.executeStaticPipeline && options?.callTool) {
+        try {
+          const pluginResult = await plugin.executeStaticPipeline(
+            matched.rule.pipelineId,
+            matched.slots,
+            {
+              transcript,
+              pipelineId: pipeline.id,
+              signal: c.req.raw.signal,
+              callTool: (toolName, args) => {
+                const qualified = toolName.includes('.')
+                  ? toolName
+                  : `${matched.rule.pluginId}.${toolName}`;
+                return options.callTool!(
+                  {
+                    profileId: resolution.resolvedAgentId || 'voice-pipeline',
+                    sessionId: `voice-test-${pipeline.id}-${randomUUID().slice(0, 8)}`,
+                    policy: resolution.effectivePolicy,
+                    tier: resolution.effectiveContextTier,
+                  },
+                  qualified,
+                  args,
+                );
+              },
+            },
+          );
+          replyText = pluginResult.reply;
+          data = pluginResult.data;
+        } catch (err) {
+          replyText = err instanceof Error ? err.message : 'Plugin static pipeline execution failed.';
+        }
+      }
+    }
 
     return c.json({
       pipelineId: pipeline.id,
       transcript,
-      stage: matched ? 'static_command' : 'target',
+      stage,
       matchedCommand: matched,
       resolvedAgentId: resolution.resolvedAgentId,
       agentName: resolution.agentName,
@@ -1125,7 +1194,8 @@ export function voicePipelineRoutes(
       effectiveScope: resolution.effectiveScope,
       effectiveContextTier: resolution.effectiveContextTier,
       presetPolicy: resolution.presetPolicy,
-      replyText: matched ? matched.renderedReply : null,
+      replyText,
+      ...(data !== undefined ? { data } : {}),
     });
   });
 
@@ -1427,7 +1497,7 @@ export function voicePipelineRoutes(
   app.get('/api/voice/commands', async (c) => {
     const authResult = await authenticate(c);
     if ('error' in authResult) return authResult.error;
-    return c.json(commandCache);
+    return c.json(getAllCommandSets());
   });
 
   app.post('/api/voice/commands/reload', async (c) => {
@@ -1435,7 +1505,7 @@ export function voicePipelineRoutes(
     if ('error' in authResult) return authResult.error;
     if (!authResult.canConfigure) return c.json({ error: 'Forbidden' }, 403);
     commandCache = loadStaticCommandSets();
-    return c.json(commandCache);
+    return c.json(getAllCommandSets());
   });
 
   app.post('/api/voice/commands/match', async (c) => {
@@ -1452,7 +1522,7 @@ export function voicePipelineRoutes(
     } catch {
       return c.json({ error: 'Invalid match request' }, 400);
     }
-    const result = matchStaticCommand(body.transcript, commandCache.sets, body.setIds);
+    const result = matchStaticCommand(body.transcript, getAllCommandSets().sets, body.setIds);
     return c.json({ matched: Boolean(result), result });
   });
 

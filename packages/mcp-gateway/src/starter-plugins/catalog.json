@@ -18,11 +18,11 @@
     "secretFields": []
   },
   {
-    "id": "smart-home",
-    "name": "Smart Home",
-    "description": "List and control smart-home devices via Home Assistant HTTP API.",
+    "id": "home-assistant",
+    "name": "Home Assistant",
+    "description": "List, query, and control Home Assistant entities via REST services and static voice pipelines.",
     "version": "1.0.0",
-    "sha256": "77bed7d90e739a050f60d5de1576ce9aff05e13bff6090f3afd25f23533e70d3",
+    "sha256": "9a56953092003bad09e93ca3af488cd9f922292bd957f6686836d5fb6bda06a2",
     "requestedAccess": ["network:http"],
     "config": ["endpoint"],
     "secrets": ["token"],
@@ -30,14 +30,14 @@
       {
         "name": "endpoint",
         "required": true,
-        "description": "Base URL of the smart-home API endpoint"
+        "description": "Base URL of the Home Assistant instance (e.g. http://homeassistant.local:8123)"
       }
     ],
     "secretFields": [
       {
         "name": "token",
         "required": true,
-        "description": "Long-lived bearer access token"
+        "description": "Home Assistant Long-Lived Access Token"
       }
     ]
   },

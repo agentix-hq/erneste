@@ -236,6 +236,18 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     workspaceDir: runtime.workspace,
     onCatalogChange: () => runtime.voiceSatelliteHub.broadcastManifest(),
     isSatelliteOnline: (satelliteId) => runtime.voiceSatelliteHub.isOnline(satelliteId),
+    pluginHost: runtime.pluginHost,
+    callTool: (ctx, toolName, args) =>
+      runtime.gateway.execute(
+        {
+          profileId: ctx.profileId,
+          sessionId: ctx.sessionId,
+          policy: ctx.policy,
+          tier: ctx.tier,
+        },
+        toolName,
+        args,
+      ),
   });
   app.use('/api/voice/*', async (c) => voice.fetch(c.req.raw));
   const { broadcast } = runtime;
