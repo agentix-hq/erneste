@@ -83,6 +83,6 @@ Add a **server-side built-in browser** with live streaming in Erneste's right-ha
 ---
 
 ## Progress
-- [ ] Slice 1: Browser Worker Container & `BrowserManager` Lifecycle
-- [ ] Slice 2: MCP `browserProvider` & Accessibility Snapshot/Act Loop
-- [ ] Slice 3: Right-Panel Live Screencast & Human Handoff
+- [x] Slice 1: Browser Worker Container & `BrowserManager` Lifecycle
+- [x] Slice 2: MCP `browserProvider` & Accessibility Snapshot/Act Loop
+- [x] Slice 3: Right-Panel Live Screencast & Human Handoff

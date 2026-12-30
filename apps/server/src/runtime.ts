@@ -58,6 +58,7 @@ import * as schema from './db/schema';
 import { TaskScheduler } from './scheduler';
 import { createSkillsService } from './skills';
 import { createBotMetaToolProvider } from './bot-orchestration';
+import { BrowserManager } from './browser-manager';
 import { WorkspaceFileService } from './workspace-file-service';
 
 interface RuntimeOptions {
@@ -284,6 +285,9 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     getActiveTurnMessageId,
     broadcast,
   });
+  const browserManager = new BrowserManager({
+    onBroadcast: broadcast,
+  });
   const gateway = new McpGateway(
     sources,
     approvalManager,
@@ -297,6 +301,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
         return { slug: skill.slug, name: skill.name, content: skill.content };
       },
     },
+    browserManager.asToolProvider(),
   );
   const proxyRouter = new ProxyRouter();
 
@@ -916,12 +921,15 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
       }
       await scheduler.recoverOnBoot();
       scheduler.start();
+      browserManager.start();
     },
     stop: async () => {
       scheduler.stop();
       voiceSatelliteHub.dispose();
+      await browserManager.stop();
       await egressProxy.stop();
     },
+    browserManager,
     workspace: workspaceRoot,
     dataDir,
     workspaceManager,

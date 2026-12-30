@@ -1,5 +1,6 @@
 import { voiceRoutes } from './voice';
 import { createScheduledTasksRoutes } from './routes/scheduled-tasks';
+import { createBrowserRoutes } from './routes/browser';
 import { createBotsRoutes } from './routes/bots';
 import { createBotHooksRoutes } from './bot-triggers';
 import { createNotificationsRoutes, emitNotification } from './routes/notifications';
@@ -5741,6 +5742,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
 
   // Mount Scheduled Tasks (#15), Bots & Notifications (#18) sub-routers after /api/* auth middleware
   app.route('/api/scheduled-tasks', createScheduledTasksRoutes({ db, scheduler: runtime.scheduler, broadcast }));
+  app.route('/api/browser', createBrowserRoutes({ browserManager: runtime.browserManager }));
   app.route(
     '/api/bots',
     createBotsRoutes({
