@@ -11,6 +11,7 @@ export * from './gateway';
 export * from './bot-meta-tools';
 export * from './browser-tools';
 export * from './workspace-file-tools';
+export * from './view-tools';
 export * from './skill-tools';
 export * from './code-mode';
 export * from './http-mcp';

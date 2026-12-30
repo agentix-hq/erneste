@@ -1,7 +1,12 @@
 import { existsSync } from 'node:fs';
 import { and, asc, desc, eq, max } from 'drizzle-orm';
 import type { WorkspaceFileProvider } from '@erneste/mcp-gateway';
-import type { WorkspaceManager } from '@erneste/sandbox';
+import {
+  bundleViewFromTree,
+  type ViewBatchOperation,
+  type ViewGitStore,
+  type WorkspaceManager,
+} from '@erneste/sandbox';
 import {
   buildUnifiedPatch,
   computeCompactDiff,
@@ -57,6 +62,7 @@ function countOccurrences(haystack: string, needle: string): number {
 export interface WorkspaceFileServiceDeps {
   db: ErnesteDb;
   workspaceManager: WorkspaceManager;
+  viewGitStore?: ViewGitStore;
   getActiveTurnMessageId: (sessionId: string) => string | null;
   broadcast: (event: string, data: unknown) => void;
 }
@@ -155,7 +161,147 @@ export class WorkspaceFileService implements WorkspaceFileProvider {
     };
   }
 
+  private async executeViewWorkspace(
+    sessionId: string,
+    viewId: string,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    const store = this.deps.viewGitStore;
+    if (!store) {
+      throw new Error('View workspace store is not configured');
+    }
+    if (!store.repoExists(viewId)) {
+      throw new Error(`View workspace not found: ${viewId}`);
+    }
+    const operationType = args.operationType;
+    const effectiveRef = await store.getEffectiveRef(viewId, sessionId);
+
+    if (operationType === 'read') {
+      const relPath = normalizeRelPath(args.path);
+      const text = await store.readFile(viewId, effectiveRef, relPath);
+      if (text === null) {
+        throw new Error(`File not found in view ${viewId}: ${relPath}`);
+      }
+      const allLines = text.split(/\r?\n/);
+      const totalLines = allLines.length;
+      const startLine =
+        typeof args.startLine === 'number' && Number.isFinite(args.startLine)
+          ? Math.max(1, Math.floor(args.startLine))
+          : 1;
+      const endLine =
+        typeof args.endLine === 'number' && Number.isFinite(args.endLine)
+          ? Math.min(totalLines, Math.max(startLine, Math.floor(args.endLine)))
+          : totalLines;
+      const sliced =
+        startLine === 1 && endLine === totalLines
+          ? text
+          : allLines.slice(startLine - 1, endLine).join('\n');
+      return {
+        workspaceId: viewId,
+        ref: effectiveRef,
+        path: relPath,
+        content: sliced,
+        totalLines,
+        startLine,
+        endLine,
+        size: Buffer.byteLength(text, 'utf8'),
+      };
+    }
+
+    if (operationType === 'searchFilename' || operationType === 'searchFileContents') {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) throw new Error('query is required');
+      const prefix = normalizePrefix(args.path);
+      const files = await store.readTreeFiles(viewId, effectiveRef);
+      const regex = globToRegex(query);
+      const matches: Array<{ path: string; line?: number; text?: string }> = [];
+      for (const [filePath, content] of files.entries()) {
+        if (prefix && !filePath.startsWith(prefix)) continue;
+        if (operationType === 'searchFilename') {
+          const hit = regex ? regex.test(filePath) : filePath.toLowerCase().includes(query.toLowerCase());
+          if (hit) matches.push({ path: filePath });
+        } else {
+          const lines = content.split(/\r?\n/);
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i]!;
+            if (line.toLowerCase().includes(query.toLowerCase())) {
+              matches.push({ path: filePath, line: i + 1, text: line.slice(0, 200) });
+              if (matches.length >= 100) break;
+            }
+          }
+        }
+        if (matches.length >= 100) break;
+      }
+      return { workspaceId: viewId, ref: effectiveRef, matches };
+    }
+
+    let operations: ViewBatchOperation[];
+    let commitMsg: string;
+
+    if (operationType === 'batch') {
+      if (!Array.isArray(args.operations) || args.operations.length === 0) {
+        throw new Error('operations (non-empty array) is required for operationType="batch"');
+      }
+      if (typeof args.commitMsg !== 'string' || !args.commitMsg.trim()) {
+        throw new Error('commitMsg (non-empty string) is required for operationType="batch"');
+      }
+      operations = args.operations as ViewBatchOperation[];
+      commitMsg = args.commitMsg.trim();
+    } else if (operationType === 'new' || operationType === 'edit' || operationType === 'delete') {
+      const relPath = normalizeRelPath(args.path);
+      operations = [
+        {
+          operationType,
+          path: relPath,
+          content: typeof args.content === 'string' ? args.content : undefined,
+          oldText: typeof args.oldText === 'string' ? args.oldText : undefined,
+          newText: typeof args.newText === 'string' ? args.newText : undefined,
+          replaceAll: args.replaceAll === true,
+        },
+      ];
+      commitMsg =
+        typeof args.commitMsg === 'string' && args.commitMsg.trim()
+          ? args.commitMsg.trim()
+          : `${operationType} ${relPath}`;
+    } else {
+      throw new Error(`Unsupported operationType for view workspace: ${String(operationType)}`);
+    }
+
+    const commit = await store.commitBatch(viewId, {
+      threadId: sessionId,
+      operations,
+      commitMsg,
+    });
+    const bundle = await bundleViewFromTree(commit.treeFiles);
+    const draftStatus = await store.getDraftStatus(viewId, sessionId);
+
+    this.deps.broadcast('view_updated', {
+      viewId,
+      sessionId,
+      ref: commit.ref,
+      commitSha: commit.commitSha,
+      aheadCount: draftStatus.aheadCount,
+      bundleOk: bundle.ok,
+    });
+
+    return {
+      workspaceId: viewId,
+      ref: commit.ref,
+      commitSha: commit.commitSha,
+      filesChanged: commit.filesChanged,
+      draftAheadCount: draftStatus.aheadCount,
+      bundle: {
+        ok: bundle.ok,
+        errors: bundle.errors,
+        warnings: bundle.warnings,
+      },
+    };
+  }
+
   async execute(sessionId: string, args: Record<string, unknown>): Promise<unknown> {
+    if (typeof args.workspaceId === 'string' && args.workspaceId.trim()) {
+      return this.executeViewWorkspace(sessionId, args.workspaceId.trim(), args);
+    }
     const operationType = args.operationType;
     const { scope, ownerId } = this.resolveSessionWorkspace(sessionId);
     const messageId = this.deps.getActiveTurnMessageId(sessionId);

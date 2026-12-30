@@ -753,6 +753,46 @@ export function createDb(dbPath = process.env.ERNESTE_DB_PATH ?? 'erneste.sqlite
       session_id TEXT NOT NULL,
       last_active_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS views (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      creator_profile_id TEXT,
+      project_id TEXT,
+      session_id TEXT,
+      has_query INTEGER NOT NULL DEFAULT 0,
+      default_inputs_json TEXT NOT NULL DEFAULT '{}',
+      tool_permissions_json TEXT NOT NULL DEFAULT '{}',
+      schedule_json TEXT NOT NULL DEFAULT '{}',
+      share_latest INTEGER NOT NULL DEFAULT 0,
+      share_specific_versions INTEGER NOT NULL DEFAULT 0,
+      public_slug TEXT UNIQUE,
+      last_refreshed_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS view_cache_entries (
+      id TEXT PRIMARY KEY,
+      view_id TEXT NOT NULL,
+      inputs_key TEXT NOT NULL,
+      data_json TEXT NOT NULL,
+      fetched_at TEXT NOT NULL,
+      UNIQUE(view_id, inputs_key)
+    );
+    CREATE TABLE IF NOT EXISTS view_snapshots (
+      id TEXT PRIMARY KEY,
+      view_id TEXT NOT NULL,
+      version_number INTEGER NOT NULL,
+      commit_sha TEXT NOT NULL,
+      bundle_code TEXT NOT NULL,
+      frozen_data_json TEXT NOT NULL DEFAULT 'null',
+      frozen_inputs_json TEXT NOT NULL DEFAULT '{}',
+      share_token TEXT NOT NULL UNIQUE,
+      revoked_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_view_snapshots_view_ver
+      ON view_snapshots(view_id, version_number DESC);
   `);
   const dpCols = sqlite.query('PRAGMA table_info(direct_api_providers)').all() as { name: string }[];
   if (!dpCols.some((c) => c.name === 'warmup_config_json')) {

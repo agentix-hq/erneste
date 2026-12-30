@@ -767,3 +767,49 @@ export const voiceSatelliteSessions = sqliteTable('voice_satellite_sessions', {
   sessionId: text('session_id').notNull(),
   lastActiveAt: text('last_active_at').notNull(),
 });
+
+export const views = sqliteTable('views', {
+  id: text('id').primaryKey(),
+  title: text('title').notNull(),
+  description: text('description').notNull().default(''),
+  creatorProfileId: text('creator_profile_id'),
+  projectId: text('project_id'),
+  sessionId: text('session_id'),
+  hasQuery: integer('has_query', { mode: 'boolean' }).notNull().default(false),
+  defaultInputsJson: text('default_inputs_json').notNull().default('{}'),
+  toolPermissionsJson: text('tool_permissions_json').notNull().default('{}'),
+  scheduleJson: text('schedule_json').notNull().default('{}'),
+  shareLatest: integer('share_latest', { mode: 'boolean' }).notNull().default(false),
+  shareSpecificVersions: integer('share_specific_versions', { mode: 'boolean' })
+    .notNull()
+    .default(false),
+  publicSlug: text('public_slug').unique(),
+  lastRefreshedAt: text('last_refreshed_at'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const viewCacheEntries = sqliteTable(
+  'view_cache_entries',
+  {
+    id: text('id').primaryKey(),
+    viewId: text('view_id').notNull(),
+    inputsKey: text('inputs_key').notNull(),
+    dataJson: text('data_json').notNull(),
+    fetchedAt: text('fetched_at').notNull(),
+  },
+  (table) => [uniqueIndex('view_cache_view_inputs_idx').on(table.viewId, table.inputsKey)],
+);
+
+export const viewSnapshots = sqliteTable('view_snapshots', {
+  id: text('id').primaryKey(),
+  viewId: text('view_id').notNull(),
+  versionNumber: integer('version_number').notNull(),
+  commitSha: text('commit_sha').notNull(),
+  bundleCode: text('bundle_code').notNull(),
+  frozenDataJson: text('frozen_data_json').notNull().default('null'),
+  frozenInputsJson: text('frozen_inputs_json').notNull().default('{}'),
+  shareToken: text('share_token').notNull().unique(),
+  revokedAt: text('revoked_at'),
+  createdAt: text('created_at').notNull(),
+});

@@ -101,7 +101,7 @@ Unify Claude-style interactive Artifacts and live data-backed mini-apps under a 
 ---
 
 ## Progress
-- [ ] Slice 1: Bare Git-Tree Virtual FS & Batched `workspace_file`
-- [ ] Slice 2: `view_quickdraft`, Sandboxed React Iframe & Top-Bar `Save Version`
-- [ ] Slice 3: Server-Side Code Mode Runner, Input-Keyed Cache & Schedules
-- [ ] Slice 4: Frozen Snapshot Publishing
+- [x] Slice 1: Bare Git-Tree Virtual FS & Batched `workspace_file`
+- [x] Slice 2: `view_quickdraft`, Sandboxed React Iframe & Top-Bar `Save Version`
+- [x] Slice 3: Server-Side Code Mode Runner, Input-Keyed Cache & Schedules
+- [x] Slice 4: Frozen Snapshot Publishing

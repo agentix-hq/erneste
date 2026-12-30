@@ -39,6 +39,8 @@ import {
   RemoteMcpRegistry,
   SearxngProvider,
   homeAssistantPlugin,
+  VIEW_QUICKDRAFT_TOOL_SCHEMA,
+  WORKSPACE_FILE_TOOL_SCHEMA,
   WebSearchRouter,
   type ApprovalRequest,
   type ConnectorToolTransport,
@@ -60,6 +62,8 @@ import { createSkillsService } from './skills';
 import { createBotMetaToolProvider } from './bot-orchestration';
 import { BrowserManager } from './browser-manager';
 import { WorkspaceFileService } from './workspace-file-service';
+import { ViewsService } from './views-service';
+import { ViewGitStore } from '@erneste/sandbox';
 
 interface RuntimeOptions {
   vaultDir?: string;
@@ -282,9 +286,11 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   const getActiveTurnMessageId = (sessionId: string) => activeTurnMessages.get(sessionId) ?? null;
 
   const botMetaProvider = createBotMetaToolProvider(db, broadcast);
+  const viewGitStore = new ViewGitStore(path.join(dataDir, 'views'));
   const workspaceFileService = new WorkspaceFileService({
     db,
     workspaceManager,
+    viewGitStore,
     getActiveTurnMessageId,
     broadcast,
   });
@@ -301,11 +307,37 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
       async getSkill(ctx, slug) {
         const skill = skillsService.getSkillForOwner('agent', ctx.profileId, slug, ctx.tier);
         if (!skill) return null;
-        return { slug: skill.slug, name: skill.name, content: skill.content };
+        const associatedTools =
+          skill.slug === 'views'
+            ? [VIEW_QUICKDRAFT_TOOL_SCHEMA, WORKSPACE_FILE_TOOL_SCHEMA]
+            : undefined;
+        return {
+          slug: skill.slug,
+          name: skill.name,
+          content: skill.content,
+          ...(associatedTools ? { associatedTools } : {}),
+        };
       },
     },
     browserManager.asToolProvider(),
   );
+  const viewsService = new ViewsService({
+    db,
+    viewGitStore,
+    gateway,
+    resolvePolicyForProfile: (profileId) => {
+      if (!profileId) return { rules: [], defaultDecision: 'deny' };
+      const rules = db
+        .select()
+        .from(schema.permissionRules)
+        .where(eq(schema.permissionRules.agentProfileId, profileId))
+        .all()
+        .map((r) => ({ pattern: r.toolPattern, decision: r.action as 'allow' | 'ask' | 'deny' }));
+      return { rules, defaultDecision: 'deny' };
+    },
+    broadcast,
+  });
+  gateway.setViewToolProvider(viewsService);
   const proxyRouter = new ProxyRouter();
 
   function toResolvedProxy(row: typeof schema.toolProxies.$inferSelect): ResolvedProxy {
@@ -937,6 +969,8 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     workspace: workspaceRoot,
     dataDir,
     workspaceManager,
+    viewGitStore,
+    viewsService,
     resolveSessionWorkspaceDir,
     workspaceFileService,
     setActiveTurnMessageId,

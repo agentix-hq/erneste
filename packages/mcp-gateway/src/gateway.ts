@@ -27,6 +27,10 @@ import {
   resolveSkillToolAuth,
   type SkillLookupProvider,
 } from './skill-tools';
+import {
+  resolveViewToolAuth,
+  type ViewToolProvider,
+} from './view-tools';
 export type ContextTier = 'compact' | 'standard' | 'full';
 export const OUTPUT_TIER_LIMITS: Record<ContextTier, number> = {
   compact: 4_096,
@@ -64,6 +68,7 @@ export class McpGateway {
     private workspaceFileProvider?: WorkspaceFileProvider,
     private skillLookupProvider?: SkillLookupProvider,
     private browserProvider?: BrowserToolProvider,
+    private viewToolProvider?: ViewToolProvider,
   ) {}
   setBotMetaProvider(provider: BotMetaToolProvider | undefined) {
     this.botMetaProvider = provider;
@@ -73,6 +78,9 @@ export class McpGateway {
   }
   setSkillLookupProvider(provider: SkillLookupProvider | undefined) {
     this.skillLookupProvider = provider;
+  }
+  setViewToolProvider(provider: ViewToolProvider | undefined) {
+    this.viewToolProvider = provider;
   }
   setBrowserProvider(provider: BrowserToolProvider | undefined) {
     this.browserProvider = provider;
@@ -320,5 +328,28 @@ export class McpGateway {
       throw new Error(`Skill not found or not available: ${normalizedSlug}`);
     }
     return this.capOutput(skill, ctx.tier);
+  }
+  async view_quickdraft(ctx: GatewayContext, args: Record<string, unknown>) {
+    if (!this.viewToolProvider) {
+      throw new Error('View tool provider is not configured');
+    }
+    const auth = resolveViewToolAuth(ctx.policy);
+    if (
+      !(await this.approvals.authorize(auth.policy, {
+        profileId: ctx.profileId,
+        sessionId: ctx.sessionId,
+        tool: auth.tool,
+        metadata: { title: args.title, viewId: args.viewId },
+      }))
+    ) {
+      throw new Error('Permission denied');
+    }
+    return this.capOutput(
+      await this.viewToolProvider.quickdraft(
+        { profileId: ctx.profileId, sessionId: ctx.sessionId, tier: ctx.tier },
+        args,
+      ),
+      ctx.tier,
+    );
   }
 }

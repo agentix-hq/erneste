@@ -1,6 +1,7 @@
 import type { GatewayContext, McpGateway } from './gateway';
 import { WORKSPACE_FILE_TOOL_SCHEMA } from './workspace-file-tools';
 import { GET_SKILL_TOOL_SCHEMA } from './skill-tools';
+import { VIEW_QUICKDRAFT_TOOL_SCHEMA } from './view-tools';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -132,6 +133,7 @@ export async function handleMcpHttpRequest(
             },
           },
           WORKSPACE_FILE_TOOL_SCHEMA,
+          VIEW_QUICKDRAFT_TOOL_SCHEMA,
           GET_SKILL_TOOL_SCHEMA,
         ],
       });
@@ -179,6 +181,9 @@ export async function handleMcpHttpRequest(
           break;
         case 'workspace_file':
           result = await gateway.workspace_file(ctx, args);
+          break;
+        case 'view_quickdraft':
+          result = await gateway.view_quickdraft(ctx, args);
           break;
         case 'get_skill':
           if (typeof args.slug !== 'string') {
