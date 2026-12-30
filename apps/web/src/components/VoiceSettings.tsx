@@ -49,8 +49,7 @@ function providerTypeLabel(kind: 'wyoming' | 'openai' | 'browser' | 'gemini') {
   return 'Browser';
 }
 
-export function VoiceSettings() {
-  const [activeTab, setActiveTab] = useState<'pipelines' | 'providers'>('pipelines');
+export function VoiceSettings({ mode = 'providers' }: { mode?: 'pipelines' | 'providers' | 'playground' } = {}) {
   const [status, setStatus] = useState<VoiceStatus>();
   const [inputProviders, setInputProviders] = useState<VoiceInputProvider[]>([]);
   const [outputProviders, setOutputProviders] = useState<VoiceOutputProvider[]>([]);
@@ -732,50 +731,36 @@ export function VoiceSettings() {
 
   const activeOutput = outputProviders.find((p) => p.active);
 
-  return (
-    <Tabs
-      value={activeTab}
-      onValueChange={(value) => setActiveTab(value as 'pipelines' | 'providers')}
-      className="space-y-5"
-    >
-      <div className="voice-settings-tabs border-b border-[var(--border)]">
-        <TabsList
-          aria-label="Voice settings tabs"
-          className="flex w-full items-center justify-center gap-1"
-        >
-          {(['pipelines', 'providers'] as const).map((tabKey) => {
-            const active = activeTab === tabKey;
-            return (
-              <TabsTrigger
-                key={tabKey}
-                value={tabKey}
-                className="cursor-pointer rounded-b-none rounded-t-md px-4 py-2 text-xs font-medium transition-colors"
-                style={{
-                  background: active ? 'var(--card)' : 'transparent',
-                  color: active ? 'var(--text)' : 'var(--muted)',
-                  borderTop: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
-                  borderLeft: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
-                  borderRight: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
-                  borderBottom: `2px solid ${active ? 'var(--accent)' : 'transparent'}`,
-                  marginBottom: -1,
-                }}
-              >
-                {tabKey === 'pipelines' ? 'Pipelines' : 'Providers'}
-              </TabsTrigger>
-            );
-          })}
-        </TabsList>
-      </div>
+  if (mode === 'pipelines') {
+    return (
+      <VoicePipelinesTab
+        canConfigure={Boolean(status?.canConfigure)}
+        inputProviders={inputProviders}
+        outputProviders={outputProviders}
+      />
+    );
+  }
 
-      <TabsContent value="pipelines" className="mt-0">
+  if (mode === 'playground') {
+    return (
+      <VoicePlayground
+        inputProviders={inputProviders}
+        outputProviders={outputProviders}
+        voices={voices}
+        canConfigureStt={Boolean(status?.canConfigure)}
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-6">
         <VoicePipelinesTab
+          section="wake_words"
           canConfigure={Boolean(status?.canConfigure)}
           inputProviders={inputProviders}
           outputProviders={outputProviders}
         />
-      </TabsContent>
 
-      <TabsContent value="providers" className="mt-0 space-y-6">
         <section className="space-y-2">
         <div className="tools-section-heading">
           <h3>Voice input</h3>
@@ -1045,96 +1030,12 @@ export function VoiceSettings() {
         {speech.error && <p role="status">{speech.error}</p>}
       </section>
 
-      <section className="space-y-2">
-        <div className="tools-section-heading">
-          <h3>Voice pipelines</h3>
-          {status?.canConfigure && (
-            <button
-              type="button"
-              aria-label="Add voice pipeline"
-              disabled={working || outputProviders.length === 0}
-              onClick={openAddPipeline}
-            >
-              <Plus size={18} />
-            </button>
-          )}
-        </div>
-        <p className="text-xs text-[var(--muted)]">
-          Chain an optional text-cleanup pass (Direct API or tool-free ACP) before sending text to a TTS output provider.
-        </p>
-        {status?.canConfigure && pipelines.length === 0 && (
-          <p>No voice pipelines configured.</p>
-        )}
-        {status?.canConfigure && pipelines.length > 0 && (
-          <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3">
-            {pipelines.map((p) => {
-              const targetOut = outputProviders.find((o) => o.id === p.outputProviderId);
-              const engineBadge = !p.cleanup.enabled
-                ? 'Cleanup off'
-                : p.cleanup.engineType === 'harness'
-                  ? `ACP · ${p.cleanup.harness || 'Harness'} (no tools)`
-                  : `Direct API · ${p.cleanup.model || 'default'}`;
-              return (
-                <div
-                  className="group col-span-full grid grid-cols-subgrid items-center border-b border-[var(--border)] py-2.5"
-                  key={p.id}
-                >
-                  <Switch
-                    aria-label={`Activate ${p.name}`}
-                    checked={p.active}
-                    disabled={working}
-                    onCheckedChange={(checked) => {
-                      const next = pipelines.map((item) => ({
-                        ...item,
-                        active: item.id === p.id ? checked : false,
-                      }));
-                      void persist(inputProviders, outputProviders, undefined, next);
-                    }}
-                  />
-                  <span className="min-w-0">
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span className="truncate font-medium">{p.name}</span>
-                      <Badge className="shrink-0 px-1.5 py-0 text-[10px]">{engineBadge}</Badge>
-                    </span>
-                    <small className="block truncate text-[var(--muted)]">
-                      Output → {targetOut?.name ?? p.outputProviderId}
-                      {p.voice ? ` (${p.voice})` : ''}
-                    </small>
-                  </span>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <button type="button" className="icon-btn" aria-label={`Actions for ${p.name}`}>
-                        <MoreHorizontal size={16} />
-                      </button>
-                    </PopoverTrigger>
-                    <PopoverPortal>
-                      <PopoverContent align="end" className="w-36 p-1">
-                        <button
-                          type="button"
-                          className="w-full rounded px-2 py-1.5 text-left text-xs hover:bg-[var(--card)]"
-                          onClick={() => openEditPipeline(p)}
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="w-full rounded px-2 py-1.5 text-left text-xs text-red-400 hover:bg-[var(--card)]"
-                          onClick={() => {
-                            const next = pipelines.filter((item) => item.id !== p.id);
-                            void persist(inputProviders, outputProviders, `Removed "${p.name}".`, next);
-                          }}
-                        >
-                          Delete
-                        </button>
-                      </PopoverContent>
-                    </PopoverPortal>
-                  </Popover>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+      <VoicePipelinesTab
+        section="satellites"
+        canConfigure={Boolean(status?.canConfigure)}
+        inputProviders={inputProviders}
+        outputProviders={outputProviders}
+      />
 
       <section className="space-y-2">
         <div className="tools-section-heading">
@@ -1240,13 +1141,6 @@ export function VoiceSettings() {
           </div>
         </div>
       </section>
-
-      <VoicePlayground
-        inputProviders={inputProviders}
-        outputProviders={outputProviders}
-        voices={voices}
-        canConfigureStt={Boolean(status?.canConfigure)}
-      />
 
       <Dialog open={inputDialogOpen} onOpenChange={setInputDialogOpen}>
         <DialogPortal>
@@ -1939,7 +1833,6 @@ export function VoiceSettings() {
           </DialogContent>
         </DialogPortal>
       </Dialog>
-      </TabsContent>
-    </Tabs>
+    </div>
   );
 }

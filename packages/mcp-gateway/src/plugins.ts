@@ -9,6 +9,7 @@ import { createHttpHomeAssistantAdapter, homeAssistantPlugin } from './starter-p
 import { imapPlugin } from './starter-plugins/imap';
 import { caldavPlugin } from './starter-plugins/caldav';
 import { opencodeBrowsePlugin } from './starter-plugins/opencode-browse';
+import { weatherPlugin } from './starter-plugins/weather';
 import type { ConnectorToolTransport } from './remote-mcp';
 
 export interface ToolAnnotations {
@@ -35,6 +36,7 @@ export function deriveToolAccessKind(
 }
 export interface PluginFieldSpec {
   name: string;
+  type?: 'string' | 'boolean';
   required?: boolean;
   default?: string;
   description?: string;
@@ -100,9 +102,15 @@ export interface SubpolarRegistryDocument {
   version?: string | number;
   plugins: PluginManifest[];
 }
+export interface PluginConnectionTestResult {
+  ok: boolean;
+  message?: string;
+  latencyMs?: number;
+}
 export interface Plugin {
   manifest: PluginManifest;
   execute(name: string, args: Record<string, unknown>): Promise<unknown>;
+  testConnection?: () => Promise<PluginConnectionTestResult>;
   executeStaticPipeline?(
     id: string,
     slots: Record<string, string>,
@@ -365,11 +373,16 @@ export class PluginHost implements ConnectorToolTransport {
     let plugin: Plugin;
     if (id === 'obsidian' && !resolvedEntrypoint) plugin = obsidianPlugin(config.vaultPath!);
     else if (id === 'home-assistant' && !resolvedEntrypoint) {
+      const allowInsecureSsl = String(config.allowInsecureSsl ?? '').toLowerCase() === 'true';
+      const haFetcher: typeof fetch = allowInsecureSsl
+        ? (((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+            fetcher(input, { ...init, tls: { rejectUnauthorized: false } } as unknown as RequestInit)) as unknown as typeof fetch)
+        : fetcher;
       plugin = homeAssistantPlugin(
         createHttpHomeAssistantAdapter(
           config.endpoint!,
           decryptSecret(secrets.token!, key),
-          fetcher,
+          haFetcher,
         ),
       );
     } else if (id === 'imap' && !resolvedEntrypoint) {
@@ -398,6 +411,8 @@ export class PluginHost implements ConnectorToolTransport {
         },
         { apiKey: secrets.apiKey ? decryptSecret(secrets.apiKey, key) : undefined },
       );
+    } else if (id === 'weather' && !resolvedEntrypoint) {
+      plugin = weatherPlugin({ defaultCity: config.defaultCity }, fetcher);
     } else if (resolvedEntrypoint) {
       if (expectedSha256) {
         const normalizedExpected = expectedSha256.trim().toLowerCase().replace(/^sha256:/, '');
@@ -436,6 +451,7 @@ export class PluginHost implements ConnectorToolTransport {
             }
           >;
           initialize?: (ctx: Record<string, unknown>) => Promise<unknown> | unknown;
+          testConnection?: (ctx: Record<string, unknown>) => Promise<PluginConnectionTestResult> | PluginConnectionTestResult;
         };
         const buildContext = (timeoutMs = 30_000) => ({
           config,
@@ -505,6 +521,10 @@ export class PluginHost implements ConnectorToolTransport {
                 }
               : {}),
           },
+          testConnection:
+            typeof sdkPlugin.testConnection === 'function'
+              ? async () => sdkPlugin.testConnection!(buildContext())
+              : undefined,
           async execute(toolName: string, args: Record<string, unknown>) {
             const tool = sdkPlugin.tools.find((t) => t.name === toolName);
             if (!tool) throw new Error(`Unknown plugin tool: ${toolName}`);
@@ -574,6 +594,32 @@ export class PluginHost implements ConnectorToolTransport {
         name: `${p.manifest.id}.${t.name}`,
       })),
     );
+  }
+  supportsConnectionTest(id: string): boolean {
+    const plugin = this.plugins.get(id);
+    if (typeof plugin?.testConnection === 'function') return true;
+    return id === 'smart-home' || id === 'weather';
+  }
+  async testConnection(id: string): Promise<PluginConnectionTestResult> {
+    const plugin = this.plugins.get(id);
+    if (!plugin) throw new Error(`Plugin not loaded: ${id}`);
+    if (typeof plugin.testConnection !== 'function') {
+      throw new Error(`Plugin "${id}" does not support connection testing`);
+    }
+    const started = Date.now();
+    try {
+      const result = await plugin.testConnection();
+      return {
+        ...result,
+        latencyMs: result.latencyMs ?? Date.now() - started,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+        latencyMs: Date.now() - started,
+      };
+    }
   }
   async execute(name: string, args: Record<string, unknown>) {
     const dot = name.indexOf('.');

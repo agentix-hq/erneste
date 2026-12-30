@@ -55,6 +55,7 @@ export interface StaticCommandRule {
   description: string;
   pattern: string;
   displayPattern: string;
+  examples?: string[];
   slots: string[];
   tool: string;
   argsTemplate: Record<string, string>;
@@ -64,11 +65,18 @@ export interface StaticCommandRule {
   pipelineId?: string;
 }
 
+export interface StaticCommandSetProperty {
+  name: string;
+  label: string;
+  placeholder?: string;
+}
+
 export interface StaticCommandSet {
   id: string;
   label: string;
   file: string;
   source: 'builtin' | 'file' | 'plugin';
+  defaultProperties?: StaticCommandSetProperty[];
   rules: StaticCommandRule[];
 }
 
@@ -242,6 +250,9 @@ const pipelineCreateSchema = z.object({
   ttsProviderId: z.string().trim().min(1).max(256).nullable().optional(),
   ttsVoice: z.string().trim().max(256).nullable().optional(),
   staticCommandSetIds: z.array(z.string().trim().min(1).max(128)).max(64).optional().default([]),
+  staticCommandSetProps: z
+    .record(z.string(), z.record(z.string(), z.string()))
+    .optional(),
   useDecisionClassifier: z.boolean().optional().default(false),
   target: voicePipelineTargetSchema,
   permissionScope: voicePermissionScopeSchema.optional().default('read_only_ask'),
@@ -279,13 +290,22 @@ const BUILTIN_COMMAND_SETS: StaticCommandSet[] = [
     label: 'Weather',
     file: 'weather.yaml',
     source: 'builtin',
+    defaultProperties: [
+      { name: 'city', label: 'Default city', placeholder: 'e.g. Berlin' },
+    ],
     rules: [
       {
         id: 'weather-current',
         setId: 'weather',
         description: 'Check current or tomorrow weather for a city',
-        pattern: "^what(?:'s| is) the weather(?: like)? in (?<city>.+?)(?: (?<day>today|tomorrow|this weekend))?$",
-        displayPattern: "What's the weather in {city} [{day}]?",
+        pattern: "^(?:what(?:'s| is) the weather(?: like)?(?: in (?<city>.+?))?(?: (?<day>today|tomorrow|this weekend))?|wie ist das wetter(?: in (?<city>.+?))?(?: (?<day>heute|morgen))?)$",
+        displayPattern: "What's the weather in [{city}] [{day}]?",
+        examples: [
+          "What's the weather in {city}?",
+          "What's the weather in {city} {day}?",
+          'Wie ist das Wetter in {city}?',
+          'Wie ist das Wetter {day}?',
+        ],
         slots: ['city', 'day'],
         tool: 'weather.get_forecast',
         argsTemplate: { location: '{{city}}', when: '{{day || "today"}}' },
@@ -296,8 +316,14 @@ const BUILTIN_COMMAND_SETS: StaticCommandSet[] = [
         id: 'weather-short',
         setId: 'weather',
         description: 'Short weather lookup',
-        pattern: '^weather (?:in|for) (?<city>.+?)(?: (?<day>today|tomorrow))?$',
-        displayPattern: 'Weather in {city} [{day}]',
+        pattern: '^(?:weather|wetter)(?: (?:in|for|für) (?<city>.+?))?(?: (?<day>today|tomorrow|heute|morgen))?$',
+        displayPattern: 'Weather in [{city}] [{day}]',
+        examples: [
+          'Weather in {city}',
+          'Weather in {city} {day}',
+          'Wetter in {city}',
+          'Wetter {day}',
+        ],
         slots: ['city', 'day'],
         tool: 'weather.get_forecast',
         argsTemplate: { location: '{{city}}', when: '{{day || "today"}}' },
@@ -481,6 +507,7 @@ export function matchStaticCommand(
   transcript: string,
   sets: StaticCommandSet[],
   enabledSetIds?: string[],
+  setProps?: Record<string, Record<string, string>>,
 ): StaticCommandMatchResult | null {
   const normalized = transcript
     .trim()
@@ -493,6 +520,7 @@ export function matchStaticCommand(
 
   for (const set of sets) {
     if (allowed && !allowed.has(set.id)) continue;
+    const defaultsForSet = setProps?.[set.id] ?? {};
     for (const rule of set.rules) {
       let match: RegExpExecArray | null = null;
       try {
@@ -503,7 +531,12 @@ export function matchStaticCommand(
       if (!match) continue;
       const slots: Record<string, string> = {};
       for (const key of rule.slots) {
-        if (match.groups?.[key]) slots[key] = match.groups[key].trim();
+        const captured = match.groups?.[key]?.trim();
+        if (captured) {
+          slots[key] = captured;
+        } else if (defaultsForSet[key]?.trim()) {
+          slots[key] = defaultsForSet[key].trim();
+        }
       }
       const interpolate = (tpl: string) =>
         tpl.replace(
@@ -537,8 +570,16 @@ function serializeJsonArray(raw: string | null | undefined): string[] {
 
 export function serializePipeline(row: typeof voicePipelines.$inferSelect) {
   let target: VoicePipelineTarget;
+  let staticCommandSetProps: Record<string, Record<string, string>> = {};
   try {
-    target = JSON.parse(row.targetJson) as VoicePipelineTarget;
+    const rawTarget = JSON.parse(row.targetJson) as VoicePipelineTarget & {
+      _staticCommandSetProps?: Record<string, Record<string, string>>;
+    };
+    if (rawTarget._staticCommandSetProps && typeof rawTarget._staticCommandSetProps === 'object') {
+      staticCommandSetProps = rawTarget._staticCommandSetProps;
+    }
+    const { _staticCommandSetProps: _ignored, ...cleanTarget } = rawTarget;
+    target = cleanTarget as VoicePipelineTarget;
   } catch {
     target = { kind: 'agent', agentProfileId: '' };
   }
@@ -553,6 +594,7 @@ export function serializePipeline(row: typeof voicePipelines.$inferSelect) {
     ttsProviderId: row.ttsProviderId ?? null,
     ttsVoice: row.ttsVoice ?? null,
     staticCommandSetIds: serializeJsonArray(row.staticCommandSetIdsJson),
+    staticCommandSetProps,
     useDecisionClassifier: row.useDecisionClassifier,
     targetKind: row.targetKind as 'agent' | 'router',
     target,
@@ -1075,8 +1117,16 @@ export function voicePipelineRoutes(
         ...(parsed.useDecisionClassifier !== undefined
           ? { useDecisionClassifier: parsed.useDecisionClassifier }
           : {}),
-        ...(parsed.target !== undefined
-          ? { targetKind: parsed.target.kind, targetJson: JSON.stringify(parsed.target) }
+        ...(parsed.target !== undefined || parsed.staticCommandSetProps !== undefined
+          ? (() => {
+              const prev = serializePipeline(existing);
+              const nextTarget = parsed.target ?? prev.target;
+              const nextProps = parsed.staticCommandSetProps ?? prev.staticCommandSetProps;
+              return {
+                targetKind: nextTarget.kind,
+                targetJson: JSON.stringify({ ...nextTarget, _staticCommandSetProps: nextProps }),
+              };
+            })()
           : {}),
         ...(parsed.permissionScope !== undefined ? { permissionScope: parsed.permissionScope } : {}),
         ...(parsed.sensitiveTools !== undefined
@@ -1138,7 +1188,12 @@ export function voicePipelineRoutes(
     }
 
     const pipeline = serializePipeline(existing);
-    const matched = matchStaticCommand(transcript, getAllCommandSets().sets, pipeline.staticCommandSetIds);
+    const matched = matchStaticCommand(
+      transcript,
+      getAllCommandSets().sets,
+      pipeline.staticCommandSetIds,
+      pipeline.staticCommandSetProps,
+    );
     const resolution = resolveVoicePipelineExecution(db, existing);
 
     let stage: 'static_command' | 'static_pipeline' | 'target' = matched ? 'static_command' : 'target';

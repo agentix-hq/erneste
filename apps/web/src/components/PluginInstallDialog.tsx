@@ -359,21 +359,48 @@ export function PluginInstallDialog({
                   <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">
                     Configuration
                   </h4>
-                  {configFields.map((field) => (
-                    <label key={field.name} className="flex flex-col gap-1 text-sm">
-                      <span>
-                        {field.name}
-                        {field.required && <span className="ml-1 text-red-400">*</span>}
-                      </span>
-                      <Input
-                        value={configValues[field.name] ?? ''}
-                        placeholder={field.description || field.default || field.name}
-                        onChange={(e) =>
-                          setConfigValues((cur) => ({ ...cur, [field.name]: e.target.value }))
-                        }
-                      />
-                    </label>
-                  ))}
+                  {configFields.map((field) => {
+                    const isBool = (field as { type?: string }).type === 'boolean' || field.name === 'allowInsecureSsl';
+                    if (isBool) {
+                      const checked = (configValues[field.name] ?? field.default ?? 'false').toLowerCase() === 'true';
+                      return (
+                        <label
+                          key={field.name}
+                          className="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-[var(--border)] bg-[var(--bg)]/50 px-3 py-2 text-sm"
+                        >
+                          <span className="min-w-0">
+                            <span className="block font-medium text-[var(--text)]">{field.name}</span>
+                            {field.description && (
+                              <span className="block text-xs text-[var(--muted-foreground)]">{field.description}</span>
+                            )}
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setConfigValues((cur) => ({ ...cur, [field.name]: e.target.checked ? 'true' : 'false' }))
+                            }
+                            className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                          />
+                        </label>
+                      );
+                    }
+                    return (
+                      <label key={field.name} className="flex flex-col gap-1 text-sm">
+                        <span>
+                          {field.name}
+                          {field.required && <span className="ml-1 text-red-400">*</span>}
+                        </span>
+                        <Input
+                          value={configValues[field.name] ?? ''}
+                          placeholder={field.description || field.default || field.name}
+                          onChange={(e) =>
+                            setConfigValues((cur) => ({ ...cur, [field.name]: e.target.value }))
+                          }
+                        />
+                      </label>
+                    );
+                  })}
                 </div>
               )}
 

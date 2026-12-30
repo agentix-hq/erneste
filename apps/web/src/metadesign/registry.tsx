@@ -22,6 +22,8 @@ import { SidebarGeneratingSpinnerProposalPage } from './proposals/sidebar-genera
 import { ErnesteMetaToolProviderProposalPage } from './proposals/erneste-meta-tool-provider/page';
 import { SidebarRevampProposalPage } from './proposals/sidebar-revamp/page';
 import { VoicePipelinesProposalPage } from './proposals/voice-pipelines/page';
+import VoiceResourcesUnslopProposalPage from './proposals/voice-resources-unslop/page';
+import DispatchPipelinesUnslopProposalPage from './proposals/dispatch-pipelines-unslop/page';
 import { BuiltinServerBrowserProposalPage } from './proposals/builtin-server-browser/page';
 import { DirectIntegrationsProposalPage } from './proposals/direct-integrations-and-draft-proposals/page';
 import { GenerativeUiAndViewsProposalPage } from './proposals/generative-ui-and-views/page';
@@ -170,6 +172,24 @@ export const activeProposals: MetadesignProposalEntry[] = [
     targetComponent: 'TerminalPanel.tsx · TerminalSandboxesSettings.tsx',
     variantCount: 2,
     component: IntegratedTerminalsProposalPage,
+  },
+  {
+    slug: 'dispatch-pipelines-unslop',
+    title: 'Dispatch → Pipelines Unslop',
+    description:
+      'Replace the heavy 2-column card and zoomable node graph in Settings → Dispatch → Pipelines with a flat, native Settings layout.',
+    targetComponent: 'VoicePipelinesTab · SettingsModal',
+    variantCount: 3,
+    component: DispatchPipelinesUnslopProposalPage,
+  },
+  {
+    slug: 'voice-resources-unslop',
+    title: 'Voice Resources Unslop (Wake Words & Satellites)',
+    description:
+      'Before/After unslop of Wake words and Satellites sections inside Settings → Sessions → Voice: removes duplicate headings, stacked pills, and nested cards.',
+    targetComponent: 'VoiceSettings · VoicePipelinesTab',
+    variantCount: 3,
+    component: VoiceResourcesUnslopProposalPage,
   },
   {
     slug: 'voice-pipelines',
