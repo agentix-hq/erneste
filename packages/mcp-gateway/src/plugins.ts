@@ -9,6 +9,7 @@ import { smartHomePlugin } from './starter-plugins/smart-home';
 import { imapPlugin } from './starter-plugins/imap';
 import { caldavPlugin } from './starter-plugins/caldav';
 import { opencodeBrowsePlugin } from './starter-plugins/opencode-browse';
+import { weatherPlugin } from './starter-plugins/weather';
 import type { ConnectorToolTransport } from './remote-mcp';
 
 export interface ToolAnnotations {
@@ -402,6 +403,8 @@ export class PluginHost implements ConnectorToolTransport {
         },
         { apiKey: secrets.apiKey ? decryptSecret(secrets.apiKey, key) : undefined },
       );
+    } else if (id === 'weather' && !resolvedEntrypoint) {
+      plugin = weatherPlugin({ defaultCity: config.defaultCity }, fetcher);
     } else if (resolvedEntrypoint) {
       if (expectedSha256) {
         const normalizedExpected = expectedSha256.trim().toLowerCase().replace(/^sha256:/, '');
@@ -532,7 +535,7 @@ export class PluginHost implements ConnectorToolTransport {
   supportsConnectionTest(id: string): boolean {
     const plugin = this.plugins.get(id);
     if (typeof plugin?.testConnection === 'function') return true;
-    return id === 'smart-home';
+    return id === 'smart-home' || id === 'weather';
   }
   async testConnection(id: string): Promise<PluginConnectionTestResult> {
     const plugin = this.plugins.get(id);

@@ -148,5 +148,23 @@
         "description": "Optional API key for remote browser service"
       }
     ]
+  },
+  {
+    "id": "weather",
+    "name": "Weather",
+    "description": "Get current weather and forecasts via Open-Meteo (no API key required).",
+    "version": "1.0.0",
+    "requestedAccess": ["network:http"],
+    "config": [],
+    "secrets": [],
+    "configFields": [
+      {
+        "name": "defaultCity",
+        "required": false,
+        "default": "Berlin",
+        "description": "Fallback city when no location is specified"
+      }
+    ],
+    "secretFields": []
   }
 ]
