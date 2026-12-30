@@ -14,6 +14,11 @@ import {
   type BotMetaToolProvider,
 } from './bot-meta-tools';
 import {
+  BROWSER_TOOL_DEFINITIONS,
+  isBrowserTool,
+  type BrowserToolProvider,
+} from './browser-tools';
+import {
   isWorkspaceFileOperation,
   resolveWorkspaceToolAuth,
   type WorkspaceFileProvider,
@@ -62,6 +67,7 @@ export class McpGateway {
     private botMetaProvider?: BotMetaToolProvider,
     private workspaceFileProvider?: WorkspaceFileProvider,
     private skillLookupProvider?: SkillLookupProvider,
+    private browserProvider?: BrowserToolProvider,
     private viewToolProvider?: ViewToolProvider,
   ) {}
   setBotMetaProvider(provider: BotMetaToolProvider | undefined) {
@@ -75,6 +81,9 @@ export class McpGateway {
   }
   setViewToolProvider(provider: ViewToolProvider | undefined) {
     this.viewToolProvider = provider;
+  }
+  setBrowserProvider(provider: BrowserToolProvider | undefined) {
+    this.browserProvider = provider;
   }
   private capOutput(value: unknown, tier: ContextTier): unknown {
     const limit = OUTPUT_TIER_LIMITS[tier];
@@ -134,6 +143,9 @@ export class McpGateway {
       if (botId) {
         tools.push(...BOT_META_TOOL_DEFINITIONS);
       }
+    }
+    if (this.browserProvider) {
+      tools.push(...BROWSER_TOOL_DEFINITIONS);
     }
     const allowed = tools.filter((t) => evaluatePolicy(ctx.policy, t.name) !== 'deny');
     const normalizedNames = (names ?? [])
@@ -222,6 +234,19 @@ export class McpGateway {
       }
       return this.capOutput(
         await dispatchBotMetaTool(this.botMetaProvider, botId, name, args),
+        ctx.tier,
+      );
+    }
+    if (isBrowserTool(name)) {
+      if (!this.browserProvider) {
+        throw new Error('Built-in browser provider is not configured');
+      }
+      return this.capOutput(
+        await this.browserProvider.execute(
+          { sessionId: ctx.sessionId, profileId: ctx.profileId },
+          name,
+          args,
+        ),
         ctx.tier,
       );
     }

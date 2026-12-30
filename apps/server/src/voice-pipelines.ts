@@ -7,6 +7,8 @@ import { z } from 'zod';
 import {
   applyVoicePermissionScope,
   resolveToolPolicy,
+  type PluginHost,
+  type ProfilePolicy,
   type ToolAccessKind,
   type ToolPolicyInput,
   type VoicePermissionScope,
@@ -53,18 +55,28 @@ export interface StaticCommandRule {
   description: string;
   pattern: string;
   displayPattern: string;
+  examples?: string[];
   slots: string[];
   tool: string;
   argsTemplate: Record<string, string>;
   responseTemplate: string;
-  access: 'read' | 'write';
+  access: 'read' | 'write' | 'destructive';
+  pluginId?: string;
+  pipelineId?: string;
+}
+
+export interface StaticCommandSetProperty {
+  name: string;
+  label: string;
+  placeholder?: string;
 }
 
 export interface StaticCommandSet {
   id: string;
   label: string;
   file: string;
-  source: 'builtin' | 'file';
+  source: 'builtin' | 'file' | 'plugin';
+  defaultProperties?: StaticCommandSetProperty[];
   rules: StaticCommandRule[];
 }
 
@@ -238,6 +250,9 @@ const pipelineCreateSchema = z.object({
   ttsProviderId: z.string().trim().min(1).max(256).nullable().optional(),
   ttsVoice: z.string().trim().max(256).nullable().optional(),
   staticCommandSetIds: z.array(z.string().trim().min(1).max(128)).max(64).optional().default([]),
+  staticCommandSetProps: z
+    .record(z.string(), z.record(z.string(), z.string()))
+    .optional(),
   useDecisionClassifier: z.boolean().optional().default(false),
   target: voicePipelineTargetSchema,
   permissionScope: voicePermissionScopeSchema.optional().default('read_only_ask'),
@@ -275,13 +290,22 @@ const BUILTIN_COMMAND_SETS: StaticCommandSet[] = [
     label: 'Weather',
     file: 'weather.yaml',
     source: 'builtin',
+    defaultProperties: [
+      { name: 'city', label: 'Default city', placeholder: 'e.g. Berlin' },
+    ],
     rules: [
       {
         id: 'weather-current',
         setId: 'weather',
         description: 'Check current or tomorrow weather for a city',
-        pattern: "^what(?:'s| is) the weather(?: like)? in (?<city>.+?)(?: (?<day>today|tomorrow|this weekend))?$",
-        displayPattern: "What's the weather in {city} [{day}]?",
+        pattern: "^(?:what(?:'s| is) the weather(?: like)?(?: in (?<city>.+?))?(?: (?<day>today|tomorrow|this weekend))?|wie ist das wetter(?: in (?<city>.+?))?(?: (?<day>heute|morgen))?)$",
+        displayPattern: "What's the weather in [{city}] [{day}]?",
+        examples: [
+          "What's the weather in {city}?",
+          "What's the weather in {city} {day}?",
+          'Wie ist das Wetter in {city}?',
+          'Wie ist das Wetter {day}?',
+        ],
         slots: ['city', 'day'],
         tool: 'weather.get_forecast',
         argsTemplate: { location: '{{city}}', when: '{{day || "today"}}' },
@@ -292,44 +316,18 @@ const BUILTIN_COMMAND_SETS: StaticCommandSet[] = [
         id: 'weather-short',
         setId: 'weather',
         description: 'Short weather lookup',
-        pattern: '^weather (?:in|for) (?<city>.+?)(?: (?<day>today|tomorrow))?$',
-        displayPattern: 'Weather in {city} [{day}]',
+        pattern: '^(?:weather|wetter)(?: (?:in|for|für) (?<city>.+?))?(?: (?<day>today|tomorrow|heute|morgen))?$',
+        displayPattern: 'Weather in [{city}] [{day}]',
+        examples: [
+          'Weather in {city}',
+          'Weather in {city} {day}',
+          'Wetter in {city}',
+          'Wetter {day}',
+        ],
         slots: ['city', 'day'],
         tool: 'weather.get_forecast',
         argsTemplate: { location: '{{city}}', when: '{{day || "today"}}' },
         responseTemplate: "{{city}} ({{day || 'today'}}): 14°C, light breeze.",
-        access: 'read',
-      },
-    ],
-  },
-  {
-    id: 'smart-home',
-    label: 'Smart Home',
-    file: 'smart-home.yaml',
-    source: 'builtin',
-    rules: [
-      {
-        id: 'lights-set',
-        setId: 'smart-home',
-        description: 'Turn lights on or off in a room',
-        pattern: '^turn (?<state>on|off) the (?<room>.+?) lights?$',
-        displayPattern: 'Turn {state} the {room} lights',
-        slots: ['state', 'room'],
-        tool: 'smart_home.set_light',
-        argsTemplate: { room: '{{room}}', power: '{{state}}' },
-        responseTemplate: 'Turned {{state}} the {{room}} lights.',
-        access: 'write',
-      },
-      {
-        id: 'temp-read',
-        setId: 'smart-home',
-        description: 'Read room temperature',
-        pattern: "^what(?:'s| is) the temperature in the (?<room>.+)$",
-        displayPattern: "What's the temperature in the {room}?",
-        slots: ['room'],
-        tool: 'smart_home.get_sensor',
-        argsTemplate: { room: '{{room}}', metric: 'temperature' },
-        responseTemplate: 'The {{room}} is 21.4°C.',
         access: 'read',
       },
     ],
@@ -509,6 +507,7 @@ export function matchStaticCommand(
   transcript: string,
   sets: StaticCommandSet[],
   enabledSetIds?: string[],
+  setProps?: Record<string, Record<string, string>>,
 ): StaticCommandMatchResult | null {
   const normalized = transcript
     .trim()
@@ -521,6 +520,7 @@ export function matchStaticCommand(
 
   for (const set of sets) {
     if (allowed && !allowed.has(set.id)) continue;
+    const defaultsForSet = setProps?.[set.id] ?? {};
     for (const rule of set.rules) {
       let match: RegExpExecArray | null = null;
       try {
@@ -531,7 +531,12 @@ export function matchStaticCommand(
       if (!match) continue;
       const slots: Record<string, string> = {};
       for (const key of rule.slots) {
-        if (match.groups?.[key]) slots[key] = match.groups[key].trim();
+        const captured = match.groups?.[key]?.trim();
+        if (captured) {
+          slots[key] = captured;
+        } else if (defaultsForSet[key]?.trim()) {
+          slots[key] = defaultsForSet[key].trim();
+        }
       }
       const interpolate = (tpl: string) =>
         tpl.replace(
@@ -565,8 +570,16 @@ function serializeJsonArray(raw: string | null | undefined): string[] {
 
 export function serializePipeline(row: typeof voicePipelines.$inferSelect) {
   let target: VoicePipelineTarget;
+  let staticCommandSetProps: Record<string, Record<string, string>> = {};
   try {
-    target = JSON.parse(row.targetJson) as VoicePipelineTarget;
+    const rawTarget = JSON.parse(row.targetJson) as VoicePipelineTarget & {
+      _staticCommandSetProps?: Record<string, Record<string, string>>;
+    };
+    if (rawTarget._staticCommandSetProps && typeof rawTarget._staticCommandSetProps === 'object') {
+      staticCommandSetProps = rawTarget._staticCommandSetProps;
+    }
+    const { _staticCommandSetProps: _ignored, ...cleanTarget } = rawTarget;
+    target = cleanTarget as VoicePipelineTarget;
   } catch {
     target = { kind: 'agent', agentProfileId: '' };
   }
@@ -581,6 +594,7 @@ export function serializePipeline(row: typeof voicePipelines.$inferSelect) {
     ttsProviderId: row.ttsProviderId ?? null,
     ttsVoice: row.ttsVoice ?? null,
     staticCommandSetIds: serializeJsonArray(row.staticCommandSetIdsJson),
+    staticCommandSetProps,
     useDecisionClassifier: row.useDecisionClassifier,
     targetKind: row.targetKind as 'agent' | 'router',
     target,
@@ -910,14 +924,70 @@ export function buildSatelliteManifest(
   };
 }
 
+export function buildPluginStaticCommandSets(pluginHost?: PluginHost): StaticCommandSet[] {
+  if (!pluginHost) return [];
+  const byPlugin = new Map<string, { label: string; rules: StaticCommandRule[] }>();
+  for (const entry of pluginHost.listStaticPipelines()) {
+    const setId = `plugin:${entry.pluginId}`;
+    let bucket = byPlugin.get(setId);
+    if (!bucket) {
+      bucket = { label: `${entry.pluginName} (Plugin)`, rules: [] };
+      byPlugin.set(setId, bucket);
+    }
+    entry.pipeline.patterns.forEach((rawPattern, idx) => {
+      try {
+        const compiled = compileCommandPattern(rawPattern);
+        bucket!.rules.push({
+          id: `${entry.pipeline.id}${idx > 0 ? `#${idx + 1}` : ''}`,
+          setId,
+          description: entry.pipeline.description ?? entry.pipeline.id,
+          pattern: compiled.regexSource,
+          displayPattern: rawPattern,
+          slots: compiled.slots,
+          tool: entry.pipeline.tools?.[0] ? `${entry.pluginId}.${entry.pipeline.tools[0]}` : '',
+          argsTemplate: {},
+          responseTemplate: '',
+          access: entry.pipeline.access ?? 'write',
+          pluginId: entry.pluginId,
+          pipelineId: entry.pipeline.id,
+        });
+      } catch {
+        // Skip invalid pattern
+      }
+    });
+  }
+  return Array.from(byPlugin.entries()).map(([id, bucket]) => ({
+    id,
+    label: bucket.label,
+    file: id,
+    source: 'plugin' as const,
+    rules: bucket.rules,
+  }));
+}
+
 export function voicePipelineRoutes(
   db: ErnesteDb,
   authenticate: VoiceAuthenticateFn,
   options?: {
     onCatalogChange?: () => void;
     isSatelliteOnline?: (satelliteId: string) => boolean;
+    pluginHost?: PluginHost;
+    callTool?: (
+      ctx: {
+        profileId: string;
+        sessionId: string;
+        policy: ProfilePolicy;
+        tier: 'compact' | 'standard' | 'full';
+      },
+      toolName: string,
+      args: Record<string, unknown>,
+    ) => Promise<unknown>;
   },
 ) {
+  const getAllCommandSets = () => ({
+    sets: [...commandCache.sets, ...buildPluginStaticCommandSets(options?.pluginHost)],
+    diagnostics: commandCache.diagnostics,
+  });
   const notifyCatalogChange = () => {
     try {
       options?.onCatalogChange?.();
@@ -1047,8 +1117,16 @@ export function voicePipelineRoutes(
         ...(parsed.useDecisionClassifier !== undefined
           ? { useDecisionClassifier: parsed.useDecisionClassifier }
           : {}),
-        ...(parsed.target !== undefined
-          ? { targetKind: parsed.target.kind, targetJson: JSON.stringify(parsed.target) }
+        ...(parsed.target !== undefined || parsed.staticCommandSetProps !== undefined
+          ? (() => {
+              const prev = serializePipeline(existing);
+              const nextTarget = parsed.target ?? prev.target;
+              const nextProps = parsed.staticCommandSetProps ?? prev.staticCommandSetProps;
+              return {
+                targetKind: nextTarget.kind,
+                targetJson: JSON.stringify({ ...nextTarget, _staticCommandSetProps: nextProps }),
+              };
+            })()
           : {}),
         ...(parsed.permissionScope !== undefined ? { permissionScope: parsed.permissionScope } : {}),
         ...(parsed.sensitiveTools !== undefined
@@ -1110,13 +1188,59 @@ export function voicePipelineRoutes(
     }
 
     const pipeline = serializePipeline(existing);
-    const matched = matchStaticCommand(transcript, commandCache.sets, pipeline.staticCommandSetIds);
+    const matched = matchStaticCommand(
+      transcript,
+      getAllCommandSets().sets,
+      pipeline.staticCommandSetIds,
+      pipeline.staticCommandSetProps,
+    );
     const resolution = resolveVoicePipelineExecution(db, existing);
+
+    let stage: 'static_command' | 'static_pipeline' | 'target' = matched ? 'static_command' : 'target';
+    let replyText: string | null = matched ? matched.renderedReply : null;
+    let data: unknown = undefined;
+
+    if (matched?.rule.pluginId && matched.rule.pipelineId) {
+      stage = 'static_pipeline';
+      const plugin = options?.pluginHost?.get(matched.rule.pluginId);
+      if (plugin?.executeStaticPipeline && options?.callTool) {
+        try {
+          const pluginResult = await plugin.executeStaticPipeline(
+            matched.rule.pipelineId,
+            matched.slots,
+            {
+              transcript,
+              pipelineId: pipeline.id,
+              signal: c.req.raw.signal,
+              callTool: (toolName, args) => {
+                const qualified = toolName.includes('.')
+                  ? toolName
+                  : `${matched.rule.pluginId}.${toolName}`;
+                return options.callTool!(
+                  {
+                    profileId: resolution.resolvedAgentId || 'voice-pipeline',
+                    sessionId: `voice-test-${pipeline.id}-${randomUUID().slice(0, 8)}`,
+                    policy: resolution.effectivePolicy,
+                    tier: resolution.effectiveContextTier,
+                  },
+                  qualified,
+                  args,
+                );
+              },
+            },
+          );
+          replyText = pluginResult.reply;
+          data = pluginResult.data;
+        } catch (err) {
+          replyText = err instanceof Error ? err.message : 'Plugin static pipeline execution failed.';
+        }
+      }
+    }
 
     return c.json({
       pipelineId: pipeline.id,
       transcript,
-      stage: matched ? 'static_command' : 'target',
+      stage,
       matchedCommand: matched,
       resolvedAgentId: resolution.resolvedAgentId,
       agentName: resolution.agentName,
@@ -1125,7 +1249,8 @@ export function voicePipelineRoutes(
       effectiveScope: resolution.effectiveScope,
       effectiveContextTier: resolution.effectiveContextTier,
       presetPolicy: resolution.presetPolicy,
-      replyText: matched ? matched.renderedReply : null,
+      replyText,
+      ...(data !== undefined ? { data } : {}),
     });
   });
 
@@ -1427,7 +1552,7 @@ export function voicePipelineRoutes(
   app.get('/api/voice/commands', async (c) => {
     const authResult = await authenticate(c);
     if ('error' in authResult) return authResult.error;
-    return c.json(commandCache);
+    return c.json(getAllCommandSets());
   });
 
   app.post('/api/voice/commands/reload', async (c) => {
@@ -1435,7 +1560,7 @@ export function voicePipelineRoutes(
     if ('error' in authResult) return authResult.error;
     if (!authResult.canConfigure) return c.json({ error: 'Forbidden' }, 403);
     commandCache = loadStaticCommandSets();
-    return c.json(commandCache);
+    return c.json(getAllCommandSets());
   });
 
   app.post('/api/voice/commands/match', async (c) => {
@@ -1452,7 +1577,7 @@ export function voicePipelineRoutes(
     } catch {
       return c.json({ error: 'Invalid match request' }, 400);
     }
-    const result = matchStaticCommand(body.transcript, commandCache.sets, body.setIds);
+    const result = matchStaticCommand(body.transcript, getAllCommandSets().sets, body.setIds);
     return c.json({ matched: Boolean(result), result });
   });
 

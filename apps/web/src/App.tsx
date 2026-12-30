@@ -43,7 +43,8 @@ import {
 } from './components/Sidebar';
 import { HatIcon } from './components/HatIcon';
 import { applyTheme, saveThemes, selectTheme, selectedTheme, type AppTheme } from './lib/themes';
-import { Pin, Route } from 'lucide-react';
+import { Pin, Radio, Route } from 'lucide-react';
+import { listPipelines, type VoicePipeline } from './lib/voice-pipelines';
 import { ChatWorkspace, type RoutingStatus } from './components/ChatWorkspace';
 import {
   SettingsModal,
@@ -114,6 +115,7 @@ export default function App() {
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
   const [sandboxes, setSandboxes] = useState<Sandbox[]>([]);
   const [routers, setRouters] = useState<RouterConfig[]>([]);
+  const [pipelines, setPipelines] = useState<VoicePipeline[]>([]);
   const [directProviders, setDirectProviders] = useState<DirectApiProvider[]>([]);
   const [routerModal, setRouterModal] = useState<null | { router?: RouterConfig }>(null);
   const [routingStates, setRoutingStates] = useState<Record<string, RoutingStatus>>({});
@@ -284,6 +286,7 @@ export default function App() {
       setProjects(projectsRes.projects ?? []);
       setSandboxes(instances.sandboxes);
       setRouters(rts.routers as RouterConfig[]);
+      void listPipelines().then((p) => setPipelines(p.pipelines ?? [])).catch(() => {});
       setDirectProviders(dapi.providers as DirectApiProvider[]);
       setBots((botsRes.bots ?? []) as Bot[]);
       setNotifications((notifRes.notifications ?? []) as ErnesteNotification[]);
@@ -1285,6 +1288,58 @@ export default function App() {
               ))
             )}
           </div>
+          <div className="mt-8">
+            <header className="agent-directory-header">
+              <h1>Pipelines</h1>
+              <button type="button" onClick={() => { setSettingsTab('Dispatch'); setModal('settings'); }}>+ Manage pipelines</button>
+            </header>
+            {pipelines.length === 0 ? (
+              <p className="agent-directory-empty">No pipelines configured yet.</p>
+            ) : (
+              pipelines.map((pl) => (
+                <div className="agent-directory-row" key={pl.id}>
+                  <button
+                    type="button"
+                    className="agent-directory-profile"
+                    onClick={() => {
+                      setShowAgents(false);
+                      const target = pl.target;
+                      if (target.kind === 'router') {
+                        const routerId = target.routerId;
+                        createSession(undefined, false);
+                        setDraftSession((d) => (d ? { ...d, routerId } : d));
+                      } else if (target.agentProfileId) {
+                        const targetAgentId = target.agentProfileId;
+                        const targetAgent = agents.find((a) => a.id === targetAgentId);
+                        if (targetAgent) {
+                          selectAgent(targetAgent.id);
+                          createSession(targetAgent);
+                        } else {
+                          createSession(undefined, false);
+                        }
+                      } else {
+                        createSession(undefined, false);
+                      }
+                    }}
+                  >
+                    <span className="agent-directory-icon flex items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)]">
+                      <Radio size={18} className="text-[#ed9871]" />
+                    </span>
+                    <span>
+                      <strong>{pl.name}</strong>
+                      <small>{pl.target.kind === 'router' ? 'Router pipeline' : 'Agent pipeline'}{pl.enabled ? '' : ' · Disabled'}</small>
+                    </span>
+                  </button>
+                  <span className="agent-directory-date">
+                    {pl.isDefault ? 'Default' : pl.enabled ? 'Enabled' : 'Disabled'}
+                  </span>
+                  <div className="agent-directory-actions">
+                    <button type="button" onClick={() => { setSettingsTab('Dispatch'); setModal('settings'); }}>Edit</button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </main>
       ) : showNotifications ? (
         <main className="main overflow-y-auto">
@@ -1461,6 +1516,7 @@ export default function App() {
         sessions={sessions}
         onSelectSession={selectSession}
         routers={routers}
+        pipelines={pipelines}
         routingState={routingStates[sessionId]}
         editedFilesByMessage={currentDetail?.editedFilesByMessage}
         workspaceRefreshKey={workspaceRefreshKey}

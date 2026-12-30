@@ -4,8 +4,9 @@ import { VoiceComposerStrip } from './VoiceComposerStrip';
 import { AssistantMessage, WaitingMarker, type RoutingStatus } from './AssistantMessage';
 import { EditedFilesGrid } from './EditedFilesGrid';
 import { WorkspaceFilePanel } from './WorkspaceFilePanel';
+import { BrowserPanel } from './BrowserPanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUp, Check, ChevronDown, Copy, GitFork, Loader2, Paperclip, Play, Route, Square, Zap } from 'lucide-react';
+import { AlertTriangle, ArrowUp, Check, ChevronDown, Copy, GitFork, Globe, Loader2, Paperclip, Play, Radio, Route, Square, Zap } from 'lucide-react';
 import { ernesteApi, type Agent, type Approval, type EditedFileSummary, type Message, type RouterConfig, type RouterPresetConfig, type RunUsageRecord, type Sandbox, type Session, type SessionUsageResponse, type Skill } from '../lib/api';
 import {
   UnifiedCommandPopover,
@@ -22,6 +23,7 @@ import { ApprovalCard } from './ApprovalCard';
 import { ComposerPicker } from './ComposerPicker';
 import { ToolPolicySwitcher } from './ToolPolicySwitcher';
 import type { ToolPolicyDraft } from './ToolPolicyEditor';
+import type { VoicePipeline } from '../lib/voice-pipelines';
 import { HatIcon } from './HatIcon';
 import { RecentSessionsGrid } from './RecentSessionsGrid';
 import { FollowUpSuggestions, useFollowUpSuggestions } from './FollowUpSuggestions';
@@ -38,6 +40,7 @@ export function ChatWorkspace({
   approvals,
   sandboxes,
   routers,
+  pipelines,
   routingState,
   editedFilesByMessage,
   workspaceRefreshKey = 0,
@@ -66,6 +69,7 @@ export function ChatWorkspace({
   approvals: Approval[];
   sandboxes: Sandbox[];
   routers?: RouterConfig[];
+  pipelines?: VoicePipeline[];
   routingState?: RoutingStatus;
   editedFilesByMessage?: Record<string, EditedFileSummary[]>;
   workspaceRefreshKey?: number;
@@ -92,6 +96,7 @@ export function ChatWorkspace({
   const [compactNotice, setCompactNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
+  const [selectedPipelineId, setSelectedPipelineId] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<Array<{ id: string; name: string; relativePath?: string }>>([]);
   const [agentToolPolicies, setAgentToolPolicies] = useState<ToolPolicyDraft[]>([]);
   const [activePolicyValue, setActivePolicyValue] = useState<string | null>(null);
@@ -142,6 +147,7 @@ export function ChatWorkspace({
   const [sessionUsage, setSessionUsage] = useState<SessionUsageResponse | null>(null);
   const [openFileTabs, setOpenFileTabs] = useState<string[]>([]);
   const [activeFilePath, setActiveFilePath] = useState<string | null>(null);
+  const [browserPanelOpen, setBrowserPanelOpen] = useState(false);
 
   useEffect(() => {
     setOpenFileTabs([]);
@@ -793,7 +799,22 @@ export function ChatWorkspace({
           <strong className="min-w-0 truncate" title={session?.title || 'Select a session'}>{session?.title || 'Select a session'}</strong>
         </div>
         {session && (
-          <SessionActions session={session} header onRename={onRenameSession} onFork={onForkSession} onDelete={onDeleteSession} />
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setBrowserPanelOpen((open) => !open)}
+              title="Toggle Built-in Browser"
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors ${
+                browserPanelOpen
+                  ? 'border-primary/40 bg-primary/15 text-primary'
+                  : 'border-[var(--border)] text-muted-foreground hover:bg-[var(--card)] hover:text-foreground'
+              }`}
+            >
+              <Globe size={13} />
+              Browser
+            </button>
+            <SessionActions session={session} header onRename={onRenameSession} onFork={onForkSession} onDelete={onDeleteSession} />
+          </div>
         )}
       </header>}
       {isNewChat ? (
@@ -801,9 +822,13 @@ export function ChatWorkspace({
           <div className="new-chat-content">
             {(() => {
               const routerList = routers ?? [];
-              const activeRouter = session?.routerId ? routerList.find((r) => r.id === session.routerId) : undefined;
+              const pipelineList = (pipelines ?? []).filter((p) => p.enabled);
+              const activePipeline = selectedPipelineId
+                ? pipelineList.find((p) => p.id === selectedPipelineId)
+                : undefined;
+              const activeRouter = !activePipeline && session?.routerId ? routerList.find((r) => r.id === session.routerId) : undefined;
               const enabledRouters = routerList.filter((r) => r.enabled);
-              const totalChoices = agents.length + enabledRouters.length;
+              const totalChoices = agents.length + enabledRouters.length + pipelineList.length;
               return (
                 <>
                   <Popover open={agentPickerOpen} onOpenChange={setAgentPickerOpen}>
@@ -811,9 +836,13 @@ export function ChatWorkspace({
                       <button
                         type="button"
                         className="new-chat-agent group relative mx-auto cursor-pointer rounded-lg px-2 py-1 transition-colors hover:bg-[var(--card)]"
-                        title="Switch agent or router"
+                        title="Switch agent, router, or pipeline"
                       >
-                        {activeRouter ? (
+                        {activePipeline ? (
+                          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--card)] text-[var(--accent)]">
+                            <Radio size={20} />
+                          </span>
+                        ) : activeRouter ? (
                           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--card)] text-[var(--accent)]">
                             <Route size={20} />
                           </span>
@@ -824,7 +853,7 @@ export function ChatWorkspace({
                             glyph={agent?.hatGlyph}
                           />
                         )}
-                        <h1>{activeRouter ? activeRouter.name : (agent?.name || 'Erneste')}</h1>
+                        <h1>{activePipeline ? activePipeline.name : activeRouter ? activeRouter.name : (agent?.name || 'Erneste')}</h1>
                         {totalChoices > 1 && (
                           <ChevronDown
                             size={18}
@@ -843,6 +872,50 @@ export function ChatWorkspace({
                           sideOffset={8}
                           className="w-72 max-h-80 overflow-y-auto p-1.5"
                         >
+                          {pipelineList.length > 0 && (
+                            <>
+                              <div className="px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground)]">
+                                Pipelines
+                              </div>
+                              {pipelineList.map((pl) => {
+                                const active = activePipeline?.id === pl.id;
+                                return (
+                                  <button
+                                    key={pl.id}
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedPipelineId(pl.id);
+                                      const target = pl.target;
+                                      if (target.kind === 'router') {
+                                        onChange({ routerId: target.routerId });
+                                      } else if (target.agentProfileId) {
+                                        const targetAgentId = target.agentProfileId;
+                                        const targetAgent = agents.find((a) => a.id === targetAgentId);
+                                        if (targetAgent && onSelectAgent) onSelectAgent(targetAgent);
+                                        onChange({ routerId: null, agentProfileId: targetAgentId });
+                                      }
+                                      setAgentPickerOpen(false);
+                                    }}
+                                    className={
+                                      'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-[var(--card)] ' +
+                                      (active ? 'bg-[var(--card)] text-[var(--text)]' : 'text-[var(--muted-foreground)] hover:text-[var(--text)]')
+                                    }
+                                  >
+                                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[var(--card)] text-[var(--accent)]">
+                                      <Radio size={13} />
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                      <div className="truncate font-medium text-[var(--text)]">{pl.name}</div>
+                                      <div className="truncate text-xs text-[var(--muted-foreground)]">
+                                        {pl.target.kind === 'router' ? 'Router pipeline' : 'Agent pipeline'}
+                                      </div>
+                                    </div>
+                                    {active && <Check size={14} className="shrink-0 text-[var(--accent)]" />}
+                                  </button>
+                                );
+                              })}
+                            </>
+                          )}
                           {enabledRouters.length > 0 && (
                             <>
                               <div className="px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground)]">
@@ -1073,6 +1146,12 @@ export function ChatWorkspace({
             setOpenFileTabs([]);
             setActiveFilePath(null);
           }}
+        />
+      )}
+      {session?.id && browserPanelOpen && (
+        <BrowserPanel
+          sessionId={session.id}
+          onClose={() => setBrowserPanelOpen(false)}
         />
       )}
     </main>

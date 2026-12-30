@@ -36,6 +36,7 @@ export interface VoicePipeline {
   ttsProviderId: string | null;
   ttsVoice: string | null;
   staticCommandSetIds: string[];
+  staticCommandSetProps?: Record<string, Record<string, string>>;
   useDecisionClassifier: boolean;
   targetKind: 'agent' | 'router';
   target: VoicePipelineTarget;
@@ -78,18 +79,28 @@ export interface StaticCommandRule {
   description: string;
   pattern: string;
   displayPattern: string;
+  examples?: string[];
   slots: string[];
   tool: string;
   argsTemplate: Record<string, string>;
   responseTemplate: string;
-  access: 'read' | 'write';
+  access: 'read' | 'write' | 'destructive';
+  pluginId?: string;
+  pipelineId?: string;
+}
+
+export interface StaticCommandSetProperty {
+  name: string;
+  label: string;
+  placeholder?: string;
 }
 
 export interface StaticCommandSet {
   id: string;
   label: string;
   file: string;
-  source: 'builtin' | 'file';
+  source: 'builtin' | 'file' | 'plugin';
+  defaultProperties?: StaticCommandSetProperty[];
   rules: StaticCommandRule[];
 }
 
@@ -321,4 +332,33 @@ export async function fetchAgentToolPolicies(agentId: string): Promise<ToolPolic
   } catch {
     return [];
   }
+}
+
+export interface PipelineTestResult {
+  pipelineId: string;
+  transcript: string;
+  stage: 'static_command' | 'target';
+  matchedCommand: StaticCommandMatchResult | null;
+  resolvedAgentId: string | null;
+  agentName: string | null;
+  effectiveHarness: string | null;
+  effectiveModel: string | null;
+  effectiveScope: VoicePermissionScope | null;
+  effectiveContextTier: string | null;
+  presetPolicy: string | null;
+  replyText: string | null;
+}
+
+export async function testPipelineApi(id: string, transcript: string): Promise<PipelineTestResult> {
+  const res = await fetch(`/api/voice/pipelines/${encodeURIComponent(id)}/test`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ transcript }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(typeof data?.error === 'string' ? data.error : `Test failed (${res.status})`);
+  }
+  return data as PipelineTestResult;
 }

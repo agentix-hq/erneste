@@ -1,5 +1,6 @@
 import { voiceRoutes } from './voice';
 import { createScheduledTasksRoutes } from './routes/scheduled-tasks';
+import { createBrowserRoutes } from './routes/browser';
 import { createBotsRoutes } from './routes/bots';
 import { createBotHooksRoutes } from './bot-triggers';
 import { createNotificationsRoutes, emitNotification } from './routes/notifications';
@@ -237,6 +238,18 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     workspaceDir: runtime.workspace,
     onCatalogChange: () => runtime.voiceSatelliteHub.broadcastManifest(),
     isSatelliteOnline: (satelliteId) => runtime.voiceSatelliteHub.isOnline(satelliteId),
+    pluginHost: runtime.pluginHost,
+    callTool: (ctx, toolName, args) =>
+      runtime.gateway.execute(
+        {
+          profileId: ctx.profileId,
+          sessionId: ctx.sessionId,
+          policy: ctx.policy,
+          tier: ctx.tier,
+        },
+        toolName,
+        args,
+      ),
   });
   app.use('/api/voice/*', async (c) => voice.fetch(c.req.raw));
   const { broadcast } = runtime;
@@ -2982,9 +2995,44 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     })
 
     .get('/api/tools/plugins', (c) => {
-      const plugins = db.select().from(schema.plugins).all();
+      const plugins = db.select().from(schema.plugins).all().map((p) => ({
+        ...p,
+        supportsConnectionTest: runtime.pluginHost.supportsConnectionTest(p.name),
+      }));
       const available = runtime.pluginHost.listRegistry();
       return c.json({ plugins, available });
+    })
+    .post('/api/tools/plugins/:id/test-connection', async (c) => {
+      const id = c.req.param('id');
+      const existing = db.select().from(schema.plugins).where(eq(schema.plugins.id, id)).get();
+      if (!existing) return c.json({ ok: false, message: 'Plugin not found' }, 404);
+      try {
+        const parsed = JSON.parse(existing.configJson || '{}') as Record<string, string>;
+        const secretKey = getOAuthSecretKey();
+        const values: Record<string, string> = {};
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v !== 'string') continue;
+          if (k === 'token' || k === 'password' || k === 'apiKey') {
+            try {
+              values[k] = decryptSecret(v, secretKey);
+            } catch {
+              values[k] = v;
+            }
+          } else {
+            values[k] = v;
+          }
+        }
+        if (Object.keys(values).length > 0) {
+          await runtime.pluginHost.configure(existing.name, values, secretKey);
+        }
+        const result = await runtime.pluginHost.testConnection(existing.name);
+        return c.json(result);
+      } catch (err) {
+        return c.json({
+          ok: false,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
     })
     .post('/api/tools/plugins', rpcInput<{ json: { name: string; configJson?: string; enabled?: boolean; proxyRef?: string | null } }>(), async (c) => {
       const body = await c.req.json();
@@ -5742,6 +5790,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
 
   // Mount Scheduled Tasks (#15), Bots & Notifications (#18) sub-routers after /api/* auth middleware
   app.route('/api/scheduled-tasks', createScheduledTasksRoutes({ db, scheduler: runtime.scheduler, broadcast }));
+  app.route('/api/browser', createBrowserRoutes({ browserManager: runtime.browserManager }));
   app.route(
     '/api/bots',
     createBotsRoutes({

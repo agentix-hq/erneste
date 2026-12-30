@@ -38,7 +38,7 @@ import {
   type ResolvedProxy,
   RemoteMcpRegistry,
   SearxngProvider,
-  smartHomePlugin,
+  homeAssistantPlugin,
   VIEW_QUICKDRAFT_TOOL_SCHEMA,
   WORKSPACE_FILE_TOOL_SCHEMA,
   WebSearchRouter,
@@ -60,6 +60,7 @@ import * as schema from './db/schema';
 import { TaskScheduler } from './scheduler';
 import { createSkillsService } from './skills';
 import { createBotMetaToolProvider } from './bot-orchestration';
+import { BrowserManager } from './browser-manager';
 import { WorkspaceFileService } from './workspace-file-service';
 import { ViewsService } from './views-service';
 import { ViewGitStore } from '@erneste/sandbox';
@@ -100,12 +101,15 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
   const skillsService = createSkillsService(db, getOAuthSecretKey());
   const pluginHost = new PluginHost();
   pluginHost.register(obsidianPlugin(options.vaultDir ?? workspaceRoot));
-  pluginHost.register(smartHomePlugin({
-    async listDevices() {
-      throw new Error('Smart home adapter not configured');
+  pluginHost.register(homeAssistantPlugin({
+    async listEntities() {
+      throw new Error('Home Assistant plugin not configured');
     },
-    async setDeviceState() {
-      throw new Error('Smart home adapter not configured');
+    async getEntityState() {
+      throw new Error('Home Assistant plugin not configured');
+    },
+    async callService() {
+      throw new Error('Home Assistant plugin not configured');
     },
   }));
 
@@ -290,6 +294,9 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     getActiveTurnMessageId,
     broadcast,
   });
+  const browserManager = new BrowserManager({
+    onBroadcast: broadcast,
+  });
   const gateway = new McpGateway(
     sources,
     approvalManager,
@@ -312,6 +319,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
         };
       },
     },
+    browserManager.asToolProvider(),
   );
   const viewsService = new ViewsService({
     db,
@@ -425,7 +433,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
     }
 
     for (const pl of enabledPlugins) {
-      if (['obsidian', 'smart-home', 'erneste-meta'].includes(pl.name)) continue;
+      if (['obsidian', 'erneste-meta'].includes(pl.name)) continue;
       let cfg: Record<string, string> = {};
       try {
         const parsed = JSON.parse(pl.configJson || '{}');
@@ -824,6 +832,7 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
 
   const voiceSatelliteHub = new VoiceSatelliteHub({
     db,
+    pluginHost,
     transcribeAudio: (providerId, audio, signal) => transcribeAudioBuffer(db, providerId, audio, signal),
     synthesizeSpeech: (opts, signal) => synthesizeSpeechStream(db, opts, signal),
     streamTurn: (opts) => streamSessionTurn(opts),
@@ -948,12 +957,15 @@ export function createRuntime(db: ErnesteDb, options: RuntimeOptions = {}) {
       }
       await scheduler.recoverOnBoot();
       scheduler.start();
+      browserManager.start();
     },
     stop: async () => {
       scheduler.stop();
       voiceSatelliteHub.dispose();
+      await browserManager.stop();
       await egressProxy.stop();
     },
+    browserManager,
     workspace: workspaceRoot,
     dataDir,
     workspaceManager,
