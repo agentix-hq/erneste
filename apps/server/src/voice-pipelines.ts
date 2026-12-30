@@ -472,26 +472,6 @@ const BUILTIN_COMMAND_SETS: StaticCommandSet[] = [
       },
     ],
   },
-  {
-    id: 'timers',
-    label: 'Timers',
-    file: 'timers.yaml',
-    source: 'builtin',
-    rules: [
-      {
-        id: 'timer-set',
-        setId: 'timers',
-        description: 'Start a quick countdown timer',
-        pattern: '^set a timer for (?<duration>\\d+ (?:seconds?|minutes?|hours?))$',
-        displayPattern: 'Set a timer for {duration}',
-        slots: ['duration'],
-        tool: 'timers.create',
-        argsTemplate: { duration: '{{duration}}' },
-        responseTemplate: 'Timer set for {{duration}}.',
-        access: 'write',
-      },
-    ],
-  },
 ];
 
 function getVoiceDataDir(): string {
