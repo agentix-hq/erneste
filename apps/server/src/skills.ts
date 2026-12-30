@@ -23,6 +23,7 @@ const execFileAsync = promisify(execFile);
 const MANUAL_SOURCE_ID = 'source-manual';
 export const BUILTIN_SOURCE_ID = 'source-builtin';
 export const BUILTIN_CREATE_DOCUMENT_SKILL_ID = 'builtin:create_document';
+export const BUILTIN_BROWSER_SKILL_ID = 'builtin:browser';
 const VALID_TIERS = new Set<ContextTier>(['compact', 'standard', 'full']);
 const BUILTIN_TIMESTAMP = '2026-01-01T00:00:00.000Z';
 
@@ -43,6 +44,24 @@ When creating a standalone document, report, note, spec, or draft for the user:
 4. In your chat response, briefly summarize what you created or updated and cite the workspace file path(s).
 `;
 
+const BROWSER_SKILL_CONTENT = `---
+name: Built-in Browser
+slug: browser
+description: Browse web pages using Erneste's built-in server browser with accessibility-tree-first perception and human handoff.
+minContextTier: compact
+---
+
+# Built-in Browser
+
+When using the built-in server browser (\`browser_*\` tools):
+
+1. Start with \`browser_open\` (or \`browser_status\` to check existing tabs).
+2. Prefer **accessibility-tree-first perception**: call \`browser_snapshot\` to inspect page content and get ephemeral \`aria-ref\` locators (e.g. \`e12\`) before calling \`browser_act\`. Only request screenshots when visual layout matters.
+3. Ephemeral \`aria-ref\` locators are invalidated on navigation, a new snapshot, or ownership handoff—always re-snapshot after navigation or handoff.
+4. **Human handoff**: If you encounter a login wall, 2FA prompt, or CAPTCHA, never attempt to bypass it. Call \`browser_request_handoff\` with a clear reason so the user can click **Take Over** in the right panel, complete the step, and click **Hand Back**.
+5. Close tabs you no longer need with \`browser_close\`.
+`;
+
 export const BUILTIN_SKILLS: readonly Skill[] = [
   {
     id: BUILTIN_CREATE_DOCUMENT_SKILL_ID,
@@ -51,6 +70,20 @@ export const BUILTIN_SKILLS: readonly Skill[] = [
     name: 'Create Document',
     description: 'Create and edit Markdown (.md) documents in the session workspace using workspace_file.',
     content: CREATE_DOCUMENT_CONTENT,
+    sourcePath: null,
+    minContextTier: 'compact',
+    pinnedCommit: null,
+    isBuiltin: true,
+    createdAt: BUILTIN_TIMESTAMP,
+    updatedAt: BUILTIN_TIMESTAMP,
+  },
+  {
+    id: BUILTIN_BROWSER_SKILL_ID,
+    sourceId: BUILTIN_SOURCE_ID,
+    slug: 'browser',
+    name: 'Built-in Browser',
+    description: 'Browse web pages using Erneste\'s built-in server browser with accessibility-tree-first perception and human handoff.',
+    content: BROWSER_SKILL_CONTENT,
     sourcePath: null,
     minContextTier: 'compact',
     pinnedCommit: null,

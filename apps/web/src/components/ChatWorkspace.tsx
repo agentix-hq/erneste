@@ -4,8 +4,9 @@ import { VoiceComposerStrip } from './VoiceComposerStrip';
 import { AssistantMessage, WaitingMarker, type RoutingStatus } from './AssistantMessage';
 import { EditedFilesGrid } from './EditedFilesGrid';
 import { WorkspaceFilePanel } from './WorkspaceFilePanel';
+import { BrowserPanel } from './BrowserPanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUp, Check, ChevronDown, Copy, GitFork, Loader2, Paperclip, Play, Route, Square, Zap } from 'lucide-react';
+import { AlertTriangle, ArrowUp, Check, ChevronDown, Copy, GitFork, Globe, Loader2, Paperclip, Play, Route, Square, Zap } from 'lucide-react';
 import { ernesteApi, type Agent, type Approval, type EditedFileSummary, type Message, type RouterConfig, type RouterPresetConfig, type RunUsageRecord, type Sandbox, type Session, type SessionUsageResponse, type Skill } from '../lib/api';
 import {
   UnifiedCommandPopover,
@@ -142,6 +143,7 @@ export function ChatWorkspace({
   const [sessionUsage, setSessionUsage] = useState<SessionUsageResponse | null>(null);
   const [openFileTabs, setOpenFileTabs] = useState<string[]>([]);
   const [activeFilePath, setActiveFilePath] = useState<string | null>(null);
+  const [browserPanelOpen, setBrowserPanelOpen] = useState(false);
 
   useEffect(() => {
     setOpenFileTabs([]);
@@ -793,7 +795,22 @@ export function ChatWorkspace({
           <strong className="min-w-0 truncate" title={session?.title || 'Select a session'}>{session?.title || 'Select a session'}</strong>
         </div>
         {session && (
-          <SessionActions session={session} header onRename={onRenameSession} onFork={onForkSession} onDelete={onDeleteSession} />
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setBrowserPanelOpen((open) => !open)}
+              title="Toggle Built-in Browser"
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors ${
+                browserPanelOpen
+                  ? 'border-primary/40 bg-primary/15 text-primary'
+                  : 'border-[var(--border)] text-muted-foreground hover:bg-[var(--card)] hover:text-foreground'
+              }`}
+            >
+              <Globe size={13} />
+              Browser
+            </button>
+            <SessionActions session={session} header onRename={onRenameSession} onFork={onForkSession} onDelete={onDeleteSession} />
+          </div>
         )}
       </header>}
       {isNewChat ? (
@@ -1073,6 +1090,12 @@ export function ChatWorkspace({
             setOpenFileTabs([]);
             setActiveFilePath(null);
           }}
+        />
+      )}
+      {session?.id && browserPanelOpen && (
+        <BrowserPanel
+          sessionId={session.id}
+          onClose={() => setBrowserPanelOpen(false)}
         />
       )}
     </main>
