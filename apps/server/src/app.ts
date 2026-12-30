@@ -42,6 +42,7 @@ import { createDb, type ErnesteDb } from './db';
 import * as schema from './db/schema';
 import { createProjectRoutes } from './routes/projects';
 import { createLibraryRoutes } from './routes/library';
+import { registerViewRoutes } from './routes/views';
 import { createSessionFilterRoutes } from './routes/session-filters';
 import { createLabelRoutes } from './routes/labels';
 import {
@@ -5771,6 +5772,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
   // Mount modular Projects, Library, and Session Filter routes
   app.route('/', createProjectRoutes(db, runtime));
   app.route('/', createLibraryRoutes(db, runtime));
+  registerViewRoutes(app, runtime.viewsService);
   app.route('/', createSessionFilterRoutes(db, auth));
   app.route('/', createLabelRoutes(db, auth));
 

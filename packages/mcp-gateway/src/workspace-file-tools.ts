@@ -5,6 +5,7 @@ export const WORKSPACE_FILE_OPERATIONS = [
   'edit',
   'new',
   'delete',
+  'batch',
   'searchFilename',
   'searchFileContents',
 ] as const;
@@ -32,7 +33,23 @@ export const WORKSPACE_FILE_TOOL_SCHEMA = {
         type: 'string',
         enum: [...WORKSPACE_FILE_OPERATIONS],
         description:
-          'Operation to perform: read, edit (search-and-replace), new (create file; fails if exists), delete, searchFilename, or searchFileContents.',
+          'Operation to perform: read, edit (search-and-replace), new (create file; fails if exists), delete, batch (atomic multi-file edit with commitMsg), searchFilename, or searchFileContents.',
+      },
+      workspaceId: {
+        type: 'string',
+        description:
+          'Optional View workspace ID (viewId). When provided, operates on the View bare Git-tree draft ref (refs/drafts/<sessionId>) and returns instant bundle feedback on mutations.',
+      },
+      operations: {
+        type: 'array',
+        description:
+          'Array of { operationType: "new"|"edit"|"delete", path, content?, oldText?, newText?, replaceAll? } for operationType="batch".',
+        items: { type: 'object' },
+      },
+      commitMsg: {
+        type: 'string',
+        description:
+          'Commit message for operationType="batch" (or optional commit message for single-file View mutations).',
       },
       path: {
         type: 'string',

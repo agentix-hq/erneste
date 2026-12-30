@@ -23,8 +23,46 @@ const execFileAsync = promisify(execFile);
 const MANUAL_SOURCE_ID = 'source-manual';
 export const BUILTIN_SOURCE_ID = 'source-builtin';
 export const BUILTIN_CREATE_DOCUMENT_SKILL_ID = 'builtin:create_document';
+export const BUILTIN_VIEWS_SKILL_ID = 'builtin:views';
 const VALID_TIERS = new Set<ContextTier>(['compact', 'standard', 'full']);
 const BUILTIN_TIMESTAMP = '2026-01-01T00:00:00.000Z';
+
+const VIEWS_SKILL_CONTENT = `---
+name: Generative UI Views
+slug: views
+description: Create and iterate on interactive React Views and live Code Mode mini-apps using view_quickdraft and workspace_file.
+minContextTier: compact
+associatedTools:
+  - view_quickdraft
+  - workspace_file
+---
+
+# Generative UI Views
+
+Use **Views** for interactive dashboards, charts, calculators, and live data-backed mini-apps rendered in Erneste's sandboxed React iframe.
+
+## 1. Creating a View (\`view_quickdraft\`)
+Call \`view_quickdraft\` with:
+- \`title\`: Short descriptive title
+- \`appTsx\`: Standard React/TSX component (\`export default function App({ data, inputs, setInput, refresh }) { ... }\`)
+- \`queryTs\` *(optional)*: Server-side Code Mode script that calls \`await mcp.call(toolName, args)\` (with \`inputs\` in scope) and returns JSON data.
+- \`inputs\` *(optional)*: Default input values object.
+
+## 2. Iterating on a View (\`workspace_file\` with \`workspaceId\`)
+Once created, edit the View's bare Git-tree workspace using \`workspace_file\` with \`workspaceId: "<viewId>"\`:
+- Use \`operationType: "batch"\` with \`operations: [{ operationType: "edit"|"new"|"delete", path, ... }]\` and \`commitMsg\` for atomic multi-file edits.
+- Edits commit to your thread's isolated draft ref (\`refs/drafts/<threadId>\`) and return instant bundle/compile feedback. The user approves changes non-blockingly via **Save Version** in the View top bar.
+
+## 3. Pre-Bundled \`@erneste/ui\` Components
+Import from \`@erneste/ui\` (styled with Erneste's \`DESIGN.md\` CSS variables):
+- \`Card({ title?, subtitle?, actions?, children })\`
+- \`Metric({ label, value, delta?, tone?: 'default'|'success'|'warning'|'danger' })\`
+- \`Badge({ children, tone?: 'default'|'accent'|'success'|'warning'|'danger' })\`
+- \`Table({ columns: [{ key, label, align? }], rows: Record<string, unknown>[] })\`
+- \`BarChart({ data: [{ label, value, color? }], max? })\`
+- \`Button({ children, onClick, variant?: 'primary'|'secondary'|'ghost' })\`
+- \`Tabs({ items: [{ id, label, content }], activeId?, onChange? })\`
+`;
 
 const CREATE_DOCUMENT_CONTENT = `---
 name: Create Document
@@ -51,6 +89,20 @@ export const BUILTIN_SKILLS: readonly Skill[] = [
     name: 'Create Document',
     description: 'Create and edit Markdown (.md) documents in the session workspace using workspace_file.',
     content: CREATE_DOCUMENT_CONTENT,
+    sourcePath: null,
+    minContextTier: 'compact',
+    pinnedCommit: null,
+    isBuiltin: true,
+    createdAt: BUILTIN_TIMESTAMP,
+    updatedAt: BUILTIN_TIMESTAMP,
+  },
+  {
+    id: BUILTIN_VIEWS_SKILL_ID,
+    sourceId: BUILTIN_SOURCE_ID,
+    slug: 'views',
+    name: 'Generative UI Views',
+    description: 'Create and iterate on interactive React Views and live Code Mode mini-apps using view_quickdraft and workspace_file.',
+    content: VIEWS_SKILL_CONTENT,
     sourcePath: null,
     minContextTier: 'compact',
     pinnedCommit: null,
