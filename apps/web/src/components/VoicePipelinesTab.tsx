@@ -9,6 +9,7 @@ import {
   Mic,
   Minus,
   MoreHorizontal,
+  Pencil,
   Play,
   Plus,
   Radio,
@@ -27,6 +28,7 @@ import {
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
+import { Dialog, DialogContent, DialogOverlay, DialogPortal, DialogTitle } from './ui/dialog';
 import { Popover, PopoverContent, PopoverPortal, PopoverTrigger } from './ui/popover';
 import { Switch } from './ui/switch';
 import type { VoiceInputProvider, VoiceOutputProvider } from '../lib/voice';
@@ -51,12 +53,14 @@ import {
   revokeSatelliteApi,
   scopeLabel,
   shortSha,
+  testPipelineApi,
   updatePipelineApi,
   uploadBaseModel,
   uploadWakeWord,
   type AgentSummary,
   type BaseModelStatus,
   type PipelineNodeKind,
+  type PipelineTestResult,
   type RouterPresetSummary,
   type RouterSummary,
   type StaticCommandMatchResult,
@@ -552,10 +556,12 @@ function PipelineFlowCanvas({
 }
 
 export function VoicePipelinesTab({
+  section = 'pipelines',
   canConfigure,
   inputProviders,
   outputProviders,
 }: {
+  section?: 'pipelines' | 'wake_words' | 'satellites';
   canConfigure: boolean;
   inputProviders: VoiceInputProvider[];
   outputProviders: VoiceOutputProvider[];
@@ -571,7 +577,13 @@ export function VoicePipelinesTab({
   const [routerPresets, setRouterPresets] = useState<Record<string, RouterPresetSummary[]>>({});
   const [agentPolicies, setAgentPolicies] = useState<Record<string, ToolPolicySummary[]>>({});
 
-  const [leftSel, setLeftSel] = useState<LeftPaneSelection | null>(null);
+  const [leftSel, setLeftSel] = useState<LeftPaneSelection | null>(
+    section === 'wake_words'
+      ? { kind: 'wake_words' }
+      : section === 'satellites'
+        ? { kind: 'satellites' }
+        : null,
+  );
   const [selectedNode, setSelectedNode] = useState<PipelineNodeKind>('static_commands');
   const [zoom, setZoom] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -587,12 +599,43 @@ export function VoicePipelinesTab({
   const [testPhrase, setTestPhrase] = useState("What's the weather in Berlin tomorrow?");
   const [matchResult, setMatchResult] = useState<StaticCommandMatchResult | null>(null);
 
+  // Full pipeline tester
+  const [pipelineTestOpen, setPipelineTestOpen] = useState(false);
+  const [pipelineTestInput, setPipelineTestInput] = useState('Turn on the living room lights');
+  const [pipelineTestBusy, setPipelineTestBusy] = useState(false);
+  const [pipelineTestResult, setPipelineTestResult] = useState<PipelineTestResult | null>(null);
+  const [pipelineTestError, setPipelineTestError] = useState('');
+
+  async function handleTestPipeline() {
+    if (!draft || !pipelineTestInput.trim()) return;
+    setPipelineTestBusy(true);
+    setPipelineTestError('');
+    try {
+      const res = await testPipelineApi(draft.id, pipelineTestInput.trim());
+      setPipelineTestResult(res);
+    } catch (err) {
+      setPipelineTestResult(null);
+      setPipelineTestError(err instanceof Error ? err.message : 'Pipeline test failed.');
+    } finally {
+      setPipelineTestBusy(false);
+    }
+  }
+
   // Target panel expanded router agent row
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
 
   // Satellite pairing state
   const [pairingName, setPairingName] = useState('');
   const [pairingInfo, setPairingInfo] = useState<{ code: string; expiresAt: string } | null>(null);
+  const [pairingFormOpen, setPairingFormOpen] = useState(false);
+  const [baseModelsOpen, setBaseModelsOpen] = useState(false);
+  const [commandSetSearch, setCommandSetSearch] = useState('');
+  const [commandSetPickerOpen, setCommandSetPickerOpen] = useState(false);
+  const [wakeWordSearch, setWakeWordSearch] = useState('');
+  const [wakeWordPickerOpen, setWakeWordPickerOpen] = useState(false);
+  const [expandedCommandSets, setExpandedCommandSets] = useState<Record<string, boolean>>({});
+  const [editingCommandSetPropsId, setEditingCommandSetPropsId] = useState<string | null>(null);
+  const [editingWakeWordThresholdId, setEditingWakeWordThresholdId] = useState<string | null>(null);
 
   const wakeUploadRef = useRef<HTMLInputElement | null>(null);
   const baseUploadRef = useRef<{ kind: 'melspectrogram' | 'embedding_model' } | null>(null);
@@ -742,10 +785,10 @@ export function VoicePipelinesTab({
         ? { kind: 'router' as const, routerId: defaultRouter.id, presetId: null, agentOverrides: {} }
         : { kind: 'agent' as const, agentProfileId: defaultAgentId };
       const res = await createPipeline({
-        name: pipelines.length === 0 ? 'Home Assistant' : `Pipeline ${pipelines.length + 1}`,
+        name: `Pipeline ${pipelines.length + 1}`,
         enabled: true,
         isDefault: pipelines.length === 0,
-        staticCommandSetIds: commandSets.map((s) => s.id),
+        staticCommandSetIds: [],
         target,
         permissionScope: 'read_only_ask',
       });
@@ -964,147 +1007,167 @@ export function VoicePipelinesTab({
         </div>
       )}
 
-      <div className="overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] shadow-lg">
-        <div className="grid min-h-[540px] grid-cols-1 lg:grid-cols-[minmax(210px,1fr)_minmax(0,2fr)]">
-          {/* LEFT COLUMN (1fr): pipeline list + resources */}
-          <aside className="flex flex-col justify-between border-b border-[var(--border)] bg-[var(--side)]/55 lg:border-b-0 lg:border-r">
-            <div className="p-3">
-              <div className="mb-2 flex items-center justify-between px-1.5">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                  Pipelines ({pipelines.length})
-                </span>
+      <div>
+        <div className="flex flex-col space-y-4">
+          {section === 'pipelines' && (
+            <section className="space-y-1">
+              <div className="tools-section-heading">
+                <h3>Pipelines</h3>
                 {canConfigure && (
                   <button
                     type="button"
                     aria-label="New pipeline"
+                    title="New pipeline"
                     disabled={saving}
                     onClick={() => void handleAddPipeline()}
-                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[var(--muted)] hover:text-[var(--text)]"
-                    style={{ background: 'transparent', border: 'none' }}
                   >
-                    <Plus size={14} />
+                    <Plus size={18} />
                   </button>
                 )}
               </div>
 
               {loading ? (
-                <p className="px-2 py-3 text-xs text-[var(--muted)]">Loading pipelines…</p>
+                <p className="py-2 text-xs text-[var(--muted)]">Loading pipelines…</p>
               ) : pipelines.length === 0 ? (
-                <div className="space-y-2 px-2 py-3 text-xs text-[var(--muted)]">
-                  <p>No voice pipelines yet.</p>
-                  {canConfigure && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-7 gap-1.5 text-[11px]"
-                      onClick={() => void handleAddPipeline()}
-                    >
-                      <Plus size={12} /> Create pipeline
-                    </Button>
-                  )}
-                </div>
+                <p className="py-2 text-xs text-[var(--muted)]">
+                  No pipelines configured. Click + to build one.
+                </p>
               ) : (
-                <div className="space-y-1">
+                <div className="divide-y divide-[var(--border)]">
                   {pipelines.map((p) => {
                     const active = leftSel?.kind === 'pipeline' && leftSel.id === p.id;
-                    const wake = wakeWords.find((w) => p.wakeWordIds.includes(w.id))?.name;
+                    const wake = wakeWords.find((w) => p.wakeWordIds.includes(w.id))?.name ?? 'Manual';
                     const target = nodeSubtitle(p, 'target', wakeWords, inputProviders, commandSets, agents, routers);
                     return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setLeftSel({ kind: 'pipeline', id: p.id })}
-                        className="vp-list-item flex w-full cursor-pointer items-start justify-between gap-2 rounded-lg text-left transition-colors"
-                        style={{
-                          background: active ? '#1d2130' : 'transparent',
-                          border: `1px solid ${active ? 'rgba(124, 156, 255, 0.45)' : 'transparent'}`,
-                        }}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
-                              style={{ background: p.enabled ? ACTIVE_EDGE : '#565a66' }}
-                            />
-                            <span className="truncate text-xs font-medium text-[var(--text)]">{p.name}</span>
-                          </div>
-                          <div className="mt-0.5 truncate pl-3 text-[10px] text-[var(--muted)]">
-                            {wake ?? 'Manual'} → {target}
-                          </div>
+                      <div key={p.id} className="group flex items-center justify-between gap-3 py-2.5">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <Switch
+                            aria-label={`Enable ${p.name}`}
+                            checked={active && draft ? draft.enabled : p.enabled}
+                            disabled={!canConfigure || saving}
+                            onCheckedChange={(checked) => {
+                              if (active && draft) {
+                                patchDraft({ enabled: checked });
+                              } else {
+                                void updatePipelineApi(p.id, { enabled: checked })
+                                  .then((res) =>
+                                    setPipelines((prev) => prev.map((x) => (x.id === p.id ? res.pipeline : x))),
+                                  )
+                                  .catch((e) => setNotice(e instanceof Error ? e.message : String(e)));
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setLeftSel(active ? null : { kind: 'pipeline', id: p.id })}
+                            className="min-w-0 cursor-pointer text-left"
+                            style={{ background: 'transparent', border: 'none' }}
+                          >
+                            <div className="flex items-center gap-2 text-sm">
+                              <span className="truncate font-medium text-[var(--text)]">{p.name}</span>
+                              {p.isDefault && (
+                                <span className="text-[11px] text-emerald-400">Default</span>
+                              )}
+                            </div>
+                            <div className="truncate text-xs text-[var(--muted)]">
+                              {wake} → {target}
+                            </div>
+                          </button>
                         </div>
-                        {p.isDefault && (
-                          <Badge className="shrink-0 border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0 text-[8px] text-emerald-400">
-                            Default
-                          </Badge>
-                        )}
-                      </button>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!active) setLeftSel({ kind: 'pipeline', id: p.id });
+                              setPipelineTestOpen((v) => (active ? !v : true));
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-[var(--muted)] hover:bg-white/5 hover:text-[var(--text)]"
+                            style={{ background: 'transparent', border: 'none' }}
+                          >
+                            <Play size={12} /> Test
+                          </button>
+                          {canConfigure && (
+                            <Popover>
+                              <PopoverTrigger asChild>
+                                <button
+                                  type="button"
+                                  aria-label={`Actions for ${p.name}`}
+                                  className="flex size-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted)] opacity-0 transition-opacity group-hover:opacity-100 data-[state=open]:opacity-100 hover:bg-white/5 hover:text-[var(--text)]"
+                                  style={{ background: 'transparent', border: 'none' }}
+                                >
+                                  <MoreHorizontal size={15} />
+                                </button>
+                              </PopoverTrigger>
+                              <PopoverPortal>
+                                <PopoverContent align="end" className="session-action-menu z-[200]">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextName = window.prompt('Rename pipeline', p.name)?.trim();
+                                      if (!nextName || nextName === p.name) return;
+                                      void updatePipelineApi(p.id, { name: nextName })
+                                        .then((res) => {
+                                          setPipelines((prev) =>
+                                            prev.map((x) => (x.id === p.id ? res.pipeline : x)),
+                                          );
+                                          if (active && draft) {
+                                            setDraft((d) => (d ? { ...d, name: res.pipeline.name } : d));
+                                          }
+                                        })
+                                        .catch((e) => setNotice(e instanceof Error ? e.message : String(e)));
+                                    }}
+                                  >
+                                    Rename
+                                  </button>
+                                  {!p.isDefault && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (active && draft) {
+                                          patchDraft({ isDefault: true });
+                                        } else {
+                                          void updatePipelineApi(p.id, { isDefault: true })
+                                            .then((res) =>
+                                              setPipelines((prev) =>
+                                                prev.map((x) => ({
+                                                  ...x,
+                                                  isDefault: x.id === res.pipeline.id,
+                                                })),
+                                              ),
+                                            )
+                                            .catch((e) => setNotice(e instanceof Error ? e.message : String(e)));
+                                        }
+                                      }}
+                                    >
+                                      Set default
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="session-action-delete"
+                                    onClick={() => void handleDeletePipeline(p.id)}
+                                  >
+                                    Delete
+                                  </button>
+                                </PopoverContent>
+                              </PopoverPortal>
+                            </Popover>
+                          )}
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
               )}
-            </div>
+            </section>
+          )}
 
-            <div className="space-y-1 border-t border-[var(--border)] p-3">
-              <div className="px-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-                Resources
-              </div>
-              <button
-                type="button"
-                onClick={() => setLeftSel({ kind: 'wake_words' })}
-                className="vp-res-item flex w-full cursor-pointer items-center justify-between rounded-lg text-xs"
-                style={{
-                  background: leftSel?.kind === 'wake_words' ? '#1d2130' : 'transparent',
-                  border: `1px solid ${leftSel?.kind === 'wake_words' ? 'rgba(124, 156, 255, 0.45)' : 'transparent'}`,
-                  color: leftSel?.kind === 'wake_words' ? 'var(--text)' : 'var(--muted)',
-                }}
-              >
-                <span className="flex items-center gap-2">
-                  <Ear size={13} /> Wake words
-                </span>
-                <span className="font-mono text-[10px]">{wakeWords.length}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setLeftSel({ kind: 'satellites' })}
-                className="vp-res-item flex w-full cursor-pointer items-center justify-between rounded-lg text-xs"
-                style={{
-                  background: leftSel?.kind === 'satellites' ? '#1d2130' : 'transparent',
-                  border: `1px solid ${leftSel?.kind === 'satellites' ? 'rgba(124, 156, 255, 0.45)' : 'transparent'}`,
-                  color: leftSel?.kind === 'satellites' ? 'var(--text)' : 'var(--muted)',
-                }}
-              >
-                <span className="flex items-center gap-2">
-                  <Radio size={13} /> Satellites
-                </span>
-                <span className="font-mono text-[10px] text-emerald-400">
-                  {satellites.filter((s) => s.online).length}/{satellites.length}
-                </span>
-              </button>
-            </div>
-          </aside>
-
-          {/* RIGHT COLUMN (2fr): single pipeline graph on top + selected node form below */}
+          {/* Selected pipeline canvas + node editor (or wake_words / satellites section) */}
           <div className="flex min-w-0 flex-col">
-            {(!leftSel || (leftSel.kind === 'pipeline' && !draft)) && (
-              <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-                <Radio size={24} className="text-[var(--muted)]" />
-                <div>
-                  <p className="text-sm font-medium text-[var(--text)]">No voice pipeline selected</p>
-                  <p className="mt-1 text-xs text-[var(--muted)]">
-                    Create a pipeline to connect a wake word, STT provider, static rules, Router/Agent, and TTS voice.
-                  </p>
-                </div>
-                {canConfigure && (
-                  <Button type="button" size="sm" onClick={() => void handleAddPipeline()} className="gap-1.5">
-                    <Plus size={14} /> Create pipeline
-                  </Button>
-                )}
-              </div>
-            )}
-
             {leftSel?.kind === 'pipeline' && draft && nodeHeader && (
               <>
+                <div className="overflow-hidden rounded-lg border border-[var(--border)]">
                 <PipelineFlowCanvas
                   pipeline={draft}
                   selectedNode={selectedNode}
@@ -1123,10 +1186,11 @@ export function VoicePipelinesTab({
                     if (firstSet) patchDraft({ staticCommandSetIds: [firstSet] });
                   }}
                 />
+                </div>
 
                 <div className="bg-[var(--bg)]">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-3.5">
-                    <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex flex-nowrap items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-3.5">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
                       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--text)]">
                         <nodeHeader.icon size={15} />
                       </span>
@@ -1135,34 +1199,23 @@ export function VoicePipelinesTab({
                           <strong className="truncate text-[13px] font-semibold text-[var(--text)]">
                             {nodeHeader.label}
                           </strong>
-                          {draft.isDefault && (
-                            <Badge className="border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[9px] text-emerald-400">
-                              Default
-                            </Badge>
-                          )}
-                          {dirty && (
-                            <Badge className="border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[9px] text-amber-300">
-                              Unsaved
-                            </Badge>
-                          )}
-                        </div>
-                        <div className="truncate text-[11px] text-[var(--muted)]">
-                          {draft.name} · {nodeHeader.meta}
                         </div>
                       </div>
                     </div>
 
                     {canConfigure && (
-                      <div className="flex items-center gap-2">
+                      <div className="flex shrink-0 items-center gap-2">
                         {dirty && (
                           <Button
                             type="button"
                             size="sm"
                             disabled={saving}
+                            aria-label="Save pipeline"
+                            title="Save"
                             onClick={() => void saveDraft()}
-                            className="h-7 gap-1.5 text-[11px]"
+                            className="h-7 w-7 p-0"
                           >
-                            <Save size={12} /> Save
+                            <Save size={13} />
                           </Button>
                         )}
                         {!draft.isDefault && (
@@ -1195,6 +1248,14 @@ export function VoicePipelinesTab({
                             <PopoverContent align="end" className="w-40 p-1">
                               <button
                                 type="button"
+                                onClick={() => setPipelineTestOpen((v) => !v)}
+                                className="flex w-full cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-[var(--text)] hover:bg-white/5"
+                                style={{ background: 'transparent', border: 'none' }}
+                              >
+                                <Play size={12} /> {pipelineTestOpen ? 'Hide test' : 'Test pipeline'}
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => void handleDeletePipeline(draft.id)}
                                 className="flex w-full cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs text-red-400 hover:bg-white/5"
                                 style={{ background: 'transparent', border: 'none' }}
@@ -1208,103 +1269,273 @@ export function VoicePipelinesTab({
                     )}
                   </div>
 
+                  {pipelineTestOpen && (
+                    <div className="border-b border-[var(--border)] bg-[var(--card)]/50 px-5 py-3.5 space-y-2.5">
+                      <div className="flex items-center gap-2">
+                        <Input
+                          value={pipelineTestInput}
+                          onChange={(e) => setPipelineTestInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void handleTestPipeline();
+                          }}
+                          placeholder="Type a test utterance (e.g. Turn on the living room lights)..."
+                          className="h-8 flex-1 text-xs"
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={pipelineTestBusy || !pipelineTestInput.trim()}
+                          onClick={() => void handleTestPipeline()}
+                          className="h-8 gap-1.5 text-xs"
+                        >
+                          <Play size={12} /> {pipelineTestBusy ? 'Testing…' : 'Run test'}
+                        </Button>
+                      </div>
+                      {pipelineTestError && (
+                        <div className="text-xs text-red-400">{pipelineTestError}</div>
+                      )}
+                      {pipelineTestResult && (
+                        <div className="rounded-md border border-[var(--border)] bg-[var(--bg)] p-3 text-xs space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge className="border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[10px] text-emerald-400">
+                              {pipelineTestResult.stage === 'static_command' ? 'Static Command Match' : 'Routed to Target'}
+                            </Badge>
+                            {pipelineTestResult.agentName && (
+                              <span className="text-[var(--text)] font-medium">
+                                Agent: {pipelineTestResult.agentName}
+                              </span>
+                            )}
+                            {pipelineTestResult.effectiveHarness && (
+                              <span className="text-[var(--muted)]">
+                                {pipelineTestResult.effectiveHarness}
+                                {pipelineTestResult.effectiveModel ? ` / ${pipelineTestResult.effectiveModel}` : ''}
+                              </span>
+                            )}
+                            {pipelineTestResult.effectiveScope && (
+                              <span className="text-[var(--muted)]">
+                                Scope: {scopeLabel(pipelineTestResult.effectiveScope)}
+                              </span>
+                            )}
+                          </div>
+                          {pipelineTestResult.matchedCommand && (
+                            <div className="text-[var(--muted)]">
+                              Rule: <span className="text-[var(--text)]">{pipelineTestResult.matchedCommand.rule.id}</span>
+                              {pipelineTestResult.replyText && (
+                                <> · Reply: <span className="text-[var(--text)]">"{pipelineTestResult.replyText}"</span></>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div className="space-y-4 px-5 py-4">
                     {/* WAKE WORD */}
                     {selectedNode === 'wake_word' && (
                       <div className="space-y-3">
-                        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                          <label className="block space-y-1">
-                            <span className="text-[11px] text-[var(--muted)]">Pipeline name</span>
-                            <Input
-                              value={draft.name}
-                              disabled={!canConfigure}
-                              onChange={(e) => patchDraft({ name: e.target.value })}
-                              className="h-8 text-xs"
-                            />
-                          </label>
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px]">
-                              <span className="text-[var(--muted)]">Activation threshold</span>
-                              <span className="font-mono text-[var(--text)]">
-                                {(draft.wakeThresholdOverride ?? 0.5).toFixed(2)}
-                              </span>
-                            </div>
-                            <input
-                              type="range"
-                              min={0.2}
-                              max={0.95}
-                              step={0.01}
-                              disabled={!canConfigure}
-                              value={draft.wakeThresholdOverride ?? 0.5}
-                              onChange={(e) => patchDraft({ wakeThresholdOverride: Number(e.target.value) })}
-                              className="w-full accent-[#7c9cff]"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
-                          {wakeWords.length === 0 ? (
-                            <p className="py-3 text-xs text-[var(--muted)]">
-                              No wake word models uploaded yet. Upload an openWakeWord <code>.onnx</code> file below or use this pipeline as the manual default.
-                            </p>
-                          ) : (
-                            wakeWords.map((ww) => {
-                              const checked = draft.wakeWordIds.includes(ww.id);
-                              return (
-                                <label
-                                  key={ww.id}
-                                  className="flex cursor-pointer items-center justify-between py-2.5 text-xs"
-                                >
-                                  <span className="flex items-center gap-3">
-                                    <input
-                                      type="checkbox"
-                                      disabled={!canConfigure}
-                                      checked={checked}
-                                      onChange={() =>
-                                        patchDraft({
-                                          wakeWordIds: checked
-                                            ? draft.wakeWordIds.filter((id) => id !== ww.id)
-                                            : [...draft.wakeWordIds, ww.id],
-                                        })
-                                      }
-                                      className="accent-[#7c9cff]"
-                                    />
-                                    <span>
-                                      <span className="flex items-center gap-2">
-                                        <span className="font-medium text-[var(--text)]">{ww.name}</span>
-                                        {checked && (
-                                          <Badge className="border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[9px] text-emerald-400">
-                                            In use
-                                          </Badge>
-                                        )}
-                                      </span>
-                                      <span className="block font-mono text-[10px] text-[var(--muted)]">
-                                        {ww.slug}.onnx · {formatBytes(ww.sizeBytes)} · sha256 {shortSha(ww.sha256)}
-                                      </span>
+                        <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2">
+                          {draft.wakeWordIds.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {wakeWords
+                                .filter((ww) => draft.wakeWordIds.includes(ww.id))
+                                .map((ww) => (
+                                  <span
+                                    key={ww.id}
+                                    className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 text-xs text-[var(--text)]"
+                                  >
+                                    <span className="rounded bg-white/10 px-1 py-0 font-mono text-[9px] uppercase text-[var(--muted)]">
+                                      {ww.name.slice(0, 2)}
                                     </span>
+                                    <span className="font-mono text-[11px]">{ww.name}</span>
+                                    {canConfigure && (
+                                      <button
+                                        type="button"
+                                        aria-label={`Remove ${ww.name}`}
+                                        onClick={() =>
+                                          patchDraft({
+                                            wakeWordIds: draft.wakeWordIds.filter((id) => id !== ww.id),
+                                          })
+                                        }
+                                        className="ml-0.5 inline-flex h-3.5 w-3.5 cursor-pointer items-center justify-center rounded-full border border-[var(--border)] text-[10px] leading-none text-[var(--muted)] hover:text-[var(--text)]"
+                                        style={{ background: 'transparent' }}
+                                      >
+                                        ×
+                                      </button>
+                                    )}
                                   </span>
-                                  <span className="font-mono text-[11px] text-[var(--muted)]">
-                                    ≥ {ww.defaultThreshold.toFixed(2)}
-                                  </span>
-                                </label>
-                              );
-                            })
+                                ))}
+                            </div>
+                          )}
+                          <Input
+                            disabled={!canConfigure}
+                            value={wakeWordSearch}
+                            onFocus={() => setWakeWordPickerOpen(true)}
+                            onChange={(e) => {
+                              setWakeWordSearch(e.target.value);
+                              setWakeWordPickerOpen(true);
+                            }}
+                            placeholder="Search wake words (e.g. Hey Jarvis)..."
+                            className="h-8 text-xs"
+                          />
+                          {canConfigure && wakeWordPickerOpen && (
+                            <div className="max-h-44 space-y-0.5 overflow-y-auto border-t border-[var(--border)] pt-1.5">
+                              {wakeWords
+                                .filter((ww) => {
+                                  if (draft.wakeWordIds.includes(ww.id)) return false;
+                                  const q = wakeWordSearch.trim().toLowerCase();
+                                  if (!q) return true;
+                                  return (
+                                    ww.name.toLowerCase().includes(q) ||
+                                    ww.slug.toLowerCase().includes(q)
+                                  );
+                                })
+                                .map((ww) => (
+                                  <button
+                                    key={ww.id}
+                                    type="button"
+                                    onClick={() => {
+                                      patchDraft({
+                                        wakeWordIds: [...draft.wakeWordIds, ww.id],
+                                      });
+                                      setWakeWordSearch('');
+                                      setWakeWordPickerOpen(false);
+                                    }}
+                                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-white/5"
+                                    style={{ background: 'transparent', border: 'none' }}
+                                  >
+                                    <span className="flex items-center gap-2">
+                                      <span className="rounded bg-white/10 px-1 py-0 font-mono text-[9px] uppercase text-[var(--muted)]">
+                                        {ww.name.slice(0, 2)}
+                                      </span>
+                                      <span className="font-medium text-[var(--text)]">{ww.name}</span>
+                                    </span>
+                                    <span className="font-mono text-[10px] text-[var(--muted)]">
+                                      {ww.slug}.onnx
+                                    </span>
+                                  </button>
+                                ))}
+                              {wakeWords.filter(
+                                (ww) =>
+                                  !draft.wakeWordIds.includes(ww.id) &&
+                                  (!wakeWordSearch.trim() ||
+                                    ww.name.toLowerCase().includes(wakeWordSearch.trim().toLowerCase()) ||
+                                    ww.slug.toLowerCase().includes(wakeWordSearch.trim().toLowerCase())),
+                              ).length === 0 && (
+                                <p className="px-2 py-1 text-[11px] text-[var(--muted)]">
+                                  {wakeWords.length === 0
+                                    ? 'No wake word models uploaded yet.'
+                                    : 'All matching wake words are selected.'}
+                                </p>
+                              )}
+                            </div>
                           )}
                         </div>
 
-                        {canConfigure && (
-                          <div className="flex justify-end">
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              className="vp-btn h-7 gap-1.5 text-[11px]"
-                              onClick={() => wakeUploadRef.current?.click()}
-                            >
-                              <Upload size={12} /> Upload .onnx
-                            </Button>
+                        {draft.wakeWordIds.length > 0 && (
+                          <div className="space-y-2">
+                            {wakeWords
+                              .filter((ww) => draft.wakeWordIds.includes(ww.id))
+                              .map((ww) => {
+                                const effectiveThreshold = draft.wakeThresholdOverride ?? ww.defaultThreshold;
+                                return (
+                                  <div
+                                    key={ww.id}
+                                    className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--card)]/50 px-5 py-4"
+                                  >
+                                    <div className="flex min-w-0 items-center gap-3">
+                                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--accent)]">
+                                        <Ear size={13} />
+                                      </span>
+                                      <span className="truncate text-sm font-medium text-[var(--text)]">
+                                        {ww.name}
+                                      </span>
+                                    </div>
+                                    <span className="flex shrink-0 items-center gap-1.5">
+                                      {canConfigure && (
+                                        <button
+                                          type="button"
+                                          aria-label={`Edit ${ww.name} threshold`}
+                                          title={`Edit ${ww.name} threshold`}
+                                          onClick={() => setEditingWakeWordThresholdId(ww.id)}
+                                          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[var(--muted)] hover:bg-white/10 hover:text-[var(--text)]"
+                                          style={{ background: 'transparent', border: 'none' }}
+                                        >
+                                          <Pencil size={12} />
+                                        </button>
+                                      )}
+                                      <Badge className="px-1.5 py-0 font-mono text-[10px]">
+                                        ≥ {effectiveThreshold.toFixed(2)}
+                                      </Badge>
+                                    </span>
+                                  </div>
+                                );
+                              })}
                           </div>
                         )}
+
+                        {(() => {
+                          const editingWw = editingWakeWordThresholdId
+                            ? wakeWords.find((w) => w.id === editingWakeWordThresholdId)
+                            : undefined;
+                          const val = draft.wakeThresholdOverride ?? editingWw?.defaultThreshold ?? 0.5;
+                          return (
+                            <Dialog
+                              open={Boolean(editingWw)}
+                              onOpenChange={(isOpen) => {
+                                if (!isOpen) setEditingWakeWordThresholdId(null);
+                              }}
+                            >
+                              <DialogPortal>
+                                <DialogOverlay className="overlay nested-overlay" />
+                                <DialogContent
+                                  className="modal nested-dialog space-y-4"
+                                  aria-describedby={undefined}
+                                >
+                                  <DialogTitle>
+                                    {editingWw ? `${editingWw.name} threshold` : 'Wake word threshold'}
+                                  </DialogTitle>
+                                  <div className="space-y-2">
+                                    <div className="flex items-center justify-between text-xs">
+                                      <span className="text-[var(--muted)]">Activation threshold</span>
+                                      <span className="font-mono text-[var(--text)]">{val.toFixed(2)}</span>
+                                    </div>
+                                    <input
+                                      type="range"
+                                      min={0.2}
+                                      max={0.95}
+                                      step={0.01}
+                                      value={val}
+                                      onChange={(e) =>
+                                        patchDraft({ wakeThresholdOverride: Number(e.target.value) })
+                                      }
+                                      className="w-full accent-[var(--accent)]"
+                                    />
+                                  </div>
+                                  <div className="flex justify-end gap-2">
+                                    {draft.wakeThresholdOverride !== null && (
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => patchDraft({ wakeThresholdOverride: null })}
+                                      >
+                                        Reset default
+                                      </Button>
+                                    )}
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      onClick={() => setEditingWakeWordThresholdId(null)}
+                                    >
+                                      Done
+                                    </Button>
+                                  </div>
+                                </DialogContent>
+                              </DialogPortal>
+                            </Dialog>
+                          );
+                        })()}
                       </div>
                     )}
 
@@ -1359,54 +1590,115 @@ export function VoicePipelinesTab({
 
                     {/* STATIC COMMANDS */}
                     {selectedNode === 'static_commands' && (
-                      <div className="space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {commandSets.map((cs) => {
-                              const active = draft.staticCommandSetIds.includes(cs.id);
-                              return (
-                                <button
-                                  key={cs.id}
-                                  type="button"
-                                  disabled={!canConfigure}
-                                  onClick={() =>
-                                    patchDraft({
-                                      staticCommandSetIds: active
-                                        ? draft.staticCommandSetIds.filter((id) => id !== cs.id)
-                                        : [...draft.staticCommandSetIds, cs.id],
-                                    })
-                                  }
-                                  className="vp-chip-btn inline-flex cursor-pointer items-center gap-1.5 rounded-full text-[11px] transition-colors"
-                                  style={{
-                                    border: `1px solid ${active ? 'rgba(52, 211, 153, 0.5)' : 'var(--border)'}`,
-                                    background: active ? 'rgba(52, 211, 153, 0.1)' : 'var(--card)',
-                                    color: active ? '#6ee7b7' : 'var(--muted)',
-                                  }}
-                                >
-                                  <span>{cs.label}</span>
-                                  <span className="font-mono text-[9px] opacity-75">{cs.file}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {canConfigure && (
-                            <div className="flex items-center gap-3">
-                              <label className="flex items-center gap-2 text-[11px] text-[var(--muted)]">
-                                <Switch
-                                  checked={draft.useDecisionClassifier}
-                                  onCheckedChange={(checked) => patchDraft({ useDecisionClassifier: checked })}
-                                />
-                                <span>AIR /v1/decision</span>
-                              </label>
+                      <div className="space-y-3">
+                        <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2">
+                          {draft.staticCommandSetIds.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {commandSets
+                                .filter((cs) => draft.staticCommandSetIds.includes(cs.id))
+                                .map((cs) => (
+                                  <span
+                                    key={cs.id}
+                                    className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 py-0.5 text-xs text-[var(--text)]"
+                                  >
+                                    <span className="rounded bg-white/10 px-1 py-0 font-mono text-[9px] uppercase text-[var(--muted)]">
+                                      {cs.label.slice(0, 2)}
+                                    </span>
+                                    <span className="font-mono text-[11px]">{cs.label}</span>
+                                    {canConfigure && (
+                                      <button
+                                        type="button"
+                                        aria-label={`Remove ${cs.label}`}
+                                        onClick={() =>
+                                          patchDraft({
+                                            staticCommandSetIds: draft.staticCommandSetIds.filter((id) => id !== cs.id),
+                                          })
+                                        }
+                                        className="ml-0.5 inline-flex h-3.5 w-3.5 cursor-pointer items-center justify-center rounded-full border border-[var(--border)] text-[10px] leading-none text-[var(--muted)] hover:text-[var(--text)]"
+                                        style={{ background: 'transparent' }}
+                                      >
+                                        ×
+                                      </button>
+                                    )}
+                                  </span>
+                                ))}
+                            </div>
+                          )}
+                          <div className="flex items-center gap-2">
+                            <Input
+                              disabled={!canConfigure}
+                              value={commandSetSearch}
+                              onFocus={() => setCommandSetPickerOpen(true)}
+                              onChange={(e) => {
+                                setCommandSetSearch(e.target.value);
+                                setCommandSetPickerOpen(true);
+                              }}
+                              placeholder="Search command sets (e.g. Home Assistant)..."
+                              className="h-8 flex-1 text-xs"
+                            />
+                            {canConfigure && (
                               <Button
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                className="vp-btn h-6 gap-1 text-[10px]"
+                                className="vp-btn h-8 shrink-0 gap-1.5 text-[11px]"
                                 onClick={() => void handleReloadCommands()}
                               >
-                                <RefreshCw size={10} /> Reload YAML
+                                <RefreshCw size={11} /> Reload YAML
                               </Button>
+                            )}
+                          </div>
+                          {canConfigure && commandSetPickerOpen && (
+                            <div className="max-h-44 space-y-0.5 overflow-y-auto border-t border-[var(--border)] pt-1.5">
+                              {commandSets
+                                .filter((cs) => {
+                                  if (draft.staticCommandSetIds.includes(cs.id)) return false;
+                                  const q = commandSetSearch.trim().toLowerCase();
+                                  if (!q) return true;
+                                  return (
+                                    cs.label.toLowerCase().includes(q) ||
+                                    cs.id.toLowerCase().includes(q) ||
+                                    cs.file.toLowerCase().includes(q)
+                                  );
+                                })
+                                .map((cs) => (
+                                  <button
+                                    key={cs.id}
+                                    type="button"
+                                    onClick={() => {
+                                      patchDraft({
+                                        staticCommandSetIds: [...draft.staticCommandSetIds, cs.id],
+                                      });
+                                      setCommandSetSearch('');
+                                      setCommandSetPickerOpen(false);
+                                    }}
+                                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-white/5"
+                                    style={{ background: 'transparent', border: 'none' }}
+                                  >
+                                    <span className="flex items-center gap-2">
+                                      <span className="rounded bg-white/10 px-1 py-0 font-mono text-[9px] uppercase text-[var(--muted)]">
+                                        {cs.label.slice(0, 2)}
+                                      </span>
+                                      <span className="font-medium text-[var(--text)]">{cs.label}</span>
+                                      <span className="text-[11px] text-[var(--muted)]">
+                                        ({cs.rules.length})
+                                      </span>
+                                    </span>
+                                    <span className="font-mono text-[10px] text-[var(--muted)]">{cs.file}</span>
+                                  </button>
+                                ))}
+                              {commandSets.filter(
+                                (cs) =>
+                                  !draft.staticCommandSetIds.includes(cs.id) &&
+                                  (!commandSetSearch.trim() ||
+                                    cs.label.toLowerCase().includes(commandSetSearch.trim().toLowerCase()) ||
+                                    cs.id.toLowerCase().includes(commandSetSearch.trim().toLowerCase()) ||
+                                    cs.file.toLowerCase().includes(commandSetSearch.trim().toLowerCase())),
+                              ).length === 0 && (
+                                <p className="px-2 py-1 text-[11px] text-[var(--muted)]">
+                                  All matching command sets are selected.
+                                </p>
+                              )}
                             </div>
                           )}
                         </div>
@@ -1421,41 +1713,117 @@ export function VoicePipelinesTab({
                           </div>
                         )}
 
-                        <div className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
+                        <div className="space-y-2">
                           {commandSets
                             .filter((cs) => draft.staticCommandSetIds.includes(cs.id))
-                            .flatMap((cs) => cs.rules)
-                            .map((rule) => {
-                              const matched = matchResult?.rule.id === rule.id;
+                            .map((cs) => {
+                              const open = Boolean(expandedCommandSets[cs.id]);
                               return (
                                 <div
-                                  key={rule.id}
-                                  className={`flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs ${
-                                    matched ? '-mx-5 bg-emerald-500/[0.06] px-5' : ''
-                                  }`}
+                                  key={cs.id}
+                                  className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--card)]/50"
                                 >
-                                  <div className="min-w-0">
-                                    <div className="flex items-center gap-2">
-                                      <span className="font-medium text-[var(--text)]">{rule.displayPattern}</span>
-                                      {matched && (
-                                        <Badge className="border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[9px] text-emerald-400">
-                                          Matched
-                                        </Badge>
-                                      )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedCommandSets((prev) => ({ ...prev, [cs.id]: !prev[cs.id] }))
+                                    }
+                                    className="flex w-full cursor-pointer items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-white/[0.03]"
+                                    style={{ background: 'transparent', border: 'none' }}
+                                  >
+                                    <div className="flex min-w-0 items-center gap-3">
+                                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--accent)]">
+                                        <Zap size={13} />
+                                      </span>
+                                      <span className="truncate text-sm font-medium text-[var(--text)]">
+                                        {cs.label}
+                                      </span>
                                     </div>
-                                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-[var(--muted)]">
-                                      <span>{rule.tool}</span>
-                                      {rule.slots.map((slot) => (
+                                    <span className="flex shrink-0 items-center gap-1.5">
+                                      {canConfigure && cs.defaultProperties && cs.defaultProperties.length > 0 && (
                                         <span
-                                          key={slot}
-                                          className="rounded bg-[var(--code-bg)] px-1 py-0 text-[9px] text-[var(--text)]"
+                                          role="button"
+                                          tabIndex={0}
+                                          aria-label={`Edit ${cs.label} properties`}
+                                          title={`Edit ${cs.label} properties`}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setEditingCommandSetPropsId(cs.id);
+                                          }}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter' || e.key === ' ') {
+                                              e.preventDefault();
+                                              e.stopPropagation();
+                                              setEditingCommandSetPropsId(cs.id);
+                                            }
+                                          }}
+                                          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded text-[var(--muted)] hover:bg-white/10 hover:text-[var(--text)]"
                                         >
-                                          ${slot}
+                                          <Pencil size={12} />
                                         </span>
-                                      ))}
+                                      )}
+                                      <Badge className="px-1.5 py-0 font-mono text-[10px]">
+                                        {cs.rules.length}
+                                      </Badge>
+                                      {open ? (
+                                        <ChevronDown size={15} className="text-[var(--muted)]" />
+                                      ) : (
+                                        <ChevronRight size={15} className="text-[var(--muted)]" />
+                                      )}
+                                    </span>
+                                  </button>
+                                  {open && (
+                                    <div className="divide-y divide-[var(--border)] border-t border-[var(--border)]/60 px-5 py-2.5">
+                                      {cs.rules.map((rule) => {
+                                        const matched = matchResult?.rule.id === rule.id;
+                                        return (
+                                          <div
+                                            key={rule.id}
+                                            className={`flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs ${
+                                              matched ? 'bg-emerald-500/[0.06]' : ''
+                                            }`}
+                                          >
+                                            <div className="min-w-0">
+                                              <div className="flex items-center gap-2">
+                                                <span className="font-medium text-[var(--text)]">
+                                                  {rule.displayPattern}
+                                                </span>
+                                                {matched && (
+                                                  <Badge className="border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[9px] text-emerald-400">
+                                                    Matched
+                                                  </Badge>
+                                                )}
+                                              </div>
+                                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-[var(--muted)]">
+                                                <span>{rule.tool}</span>
+                                                {rule.slots.map((slot) => (
+                                                  <span
+                                                    key={slot}
+                                                    className="rounded bg-[var(--code-bg)] px-1 py-0 text-[9px] text-[var(--text)]"
+                                                  >
+                                                    ${slot}
+                                                  </span>
+                                                ))}
+                                              </div>
+                                              {rule.examples && rule.examples.length > 0 && (
+                                                <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-[var(--muted)]">
+                                                  {rule.examples.map((ex) => (
+                                                    <span
+                                                      key={ex}
+                                                      className="rounded border border-[var(--border)] bg-[var(--card)]/60 px-1.5 py-0.5 text-[10px] text-[var(--muted)]"
+                                                    >
+                                                      &ldquo;{ex}&rdquo;
+                                                    </span>
+                                                  ))}
+                                                </div>
+                                              )}
+                                            </div>
+                                            <Badge className="px-1.5 py-0 text-[9px]">{rule.access}</Badge>
+                                          </div>
+                                        );
+                                      })}
                                     </div>
-                                  </div>
-                                  <Badge className="px-1.5 py-0 text-[9px]">{rule.access}</Badge>
+                                  )}
                                 </div>
                               );
                             })}
@@ -1466,64 +1834,69 @@ export function VoicePipelinesTab({
                           )}
                         </div>
 
-                        <div className="space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text)]">
-                              <Sparkles size={12} className="text-emerald-400" /> Test slot extraction
-                            </span>
-                            <div className="flex flex-wrap gap-1">
-                              {[
-                                "What's the weather in Berlin tomorrow?",
-                                'Turn on the kitchen lights',
-                                'Set a timer for 5 minutes',
-                              ].map((s) => (
-                                <button
-                                  key={s}
-                                  type="button"
-                                  onClick={() => setTestPhrase(s)}
-                                  className="vp-pill-btn cursor-pointer rounded text-[10px] text-[var(--muted)] hover:text-[var(--text)]"
-                                  style={{ border: '1px solid var(--border)', background: 'var(--card)' }}
+                        {(() => {
+                          const editingSet = editingCommandSetPropsId
+                            ? commandSets.find((cs) => cs.id === editingCommandSetPropsId)
+                            : undefined;
+                          return (
+                            <Dialog
+                              open={Boolean(editingSet)}
+                              onOpenChange={(isOpen) => {
+                                if (!isOpen) setEditingCommandSetPropsId(null);
+                              }}
+                            >
+                              <DialogPortal>
+                                <DialogOverlay className="overlay nested-overlay" />
+                                <DialogContent
+                                  className="modal nested-dialog space-y-4"
+                                  aria-describedby={undefined}
                                 >
-                                  {s}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                          <Input
-                            value={testPhrase}
-                            onChange={(e) => setTestPhrase(e.target.value)}
-                            placeholder="Type an utterance…"
-                            className="h-8 text-xs"
-                          />
-                          {matchResult ? (
-                            <div className="flex flex-wrap items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/[0.06] px-3 py-2 text-[11px]">
-                              {Object.entries(matchResult.slots).map(([k, v]) => (
-                                <span
-                                  key={k}
-                                  className="rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-200"
-                                >
-                                  {k} = &quot;{v}&quot;
-                                </span>
-                              ))}
-                              <span className="break-all font-mono text-[10px] text-[var(--muted)]">
-                                → {matchResult.rule.tool}({JSON.stringify(matchResult.renderedArgs)})
-                              </span>
-                              <span className="ml-auto text-[10px] text-[var(--text)]">
-                                &ldquo;{matchResult.renderedReply}&rdquo;
-                              </span>
-                            </div>
-                          ) : (
-                            <div className="text-[11px] text-[var(--muted)]">
-                              No static match → forwards to{' '}
-                              <strong className="text-[var(--text)]">
-                                {draft.target.kind === 'router'
-                                  ? activeRouter?.name ?? 'Router'
-                                  : activeAgent?.name ?? 'Agent Profile'}
-                              </strong>
-                              .
-                            </div>
-                          )}
-                        </div>
+                                  <DialogTitle>
+                                    {editingSet ? `${editingSet.label} properties` : 'Command set properties'}
+                                  </DialogTitle>
+                                  <div className="space-y-3">
+                                    {(editingSet?.defaultProperties ?? []).map((prop) => (
+                                      <label key={prop.name} className="block space-y-1">
+                                        <span className="text-xs text-[var(--muted)]">{prop.label}</span>
+                                        <Input
+                                          value={
+                                            (editingSet && draft.staticCommandSetProps?.[editingSet.id]?.[prop.name]) ??
+                                            ''
+                                          }
+                                          placeholder={prop.placeholder || prop.name}
+                                          onChange={(e) => {
+                                            if (!editingSet) return;
+                                            const curProps = draft.staticCommandSetProps ?? {};
+                                            const curSet = curProps[editingSet.id] ?? {};
+                                            patchDraft({
+                                              staticCommandSetProps: {
+                                                ...curProps,
+                                                [editingSet.id]: {
+                                                  ...curSet,
+                                                  [prop.name]: e.target.value,
+                                                },
+                                              },
+                                            });
+                                          }}
+                                          className="h-8 text-xs"
+                                        />
+                                      </label>
+                                    ))}
+                                  </div>
+                                  <div className="flex justify-end">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      onClick={() => setEditingCommandSetPropsId(null)}
+                                    >
+                                      Done
+                                    </Button>
+                                  </div>
+                                </DialogContent>
+                              </DialogPortal>
+                            </Dialog>
+                          );
+                        })()}
                       </div>
                     )}
 
@@ -1775,124 +2148,6 @@ export function VoicePipelinesTab({
                                 />
                               </label>
                             </div>
-
-                            {activeRouter && (
-                              <div className="divide-y divide-[var(--border)] border-y border-[var(--border)]">
-                                {activeRouter.whitelistAgentIds
-                                  .filter((id) => !activeRouter.blacklistAgentIds.includes(id))
-                                  .map((agentId) => {
-                                    const agent = agents.find((a) => a.id === agentId);
-                                    if (!agent) return null;
-                                    const ov =
-                                      draft.target.kind === 'router'
-                                        ? draft.target.agentOverrides?.[agentId]
-                                        : undefined;
-                                    const expanded = expandedAgentId === agentId;
-                                    const policies = agentPolicies[agentId] ?? [];
-                                    const ovPolicyName = ov?.toolPolicyId
-                                      ? policies.find((p) => p.id === ov.toolPolicyId)?.name ?? 'Custom'
-                                      : null;
-                                    return (
-                                      <div key={agentId}>
-                                        <button
-                                          type="button"
-                                          onClick={() => setExpandedAgentId(expanded ? null : agentId)}
-                                          className="vp-row-btn flex w-full cursor-pointer items-center justify-between gap-2 text-left text-xs"
-                                          style={{ background: 'transparent', border: 'none' }}
-                                        >
-                                          <span className="flex items-center gap-2">
-                                            {expanded ? (
-                                              <ChevronDown size={13} className="text-[var(--muted)]" />
-                                            ) : (
-                                              <ChevronRight size={13} className="text-[var(--muted)]" />
-                                            )}
-                                            <span className="font-medium text-[var(--text)]">{agent.name}</span>
-                                            <span className="font-mono text-[10px] text-[var(--muted)]">
-                                              {agent.defaultModel}
-                                            </span>
-                                          </span>
-                                          <span className="flex items-center gap-1.5">
-                                            {ov ? (
-                                              <>
-                                                <Badge className="border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0 text-[9px] text-emerald-400">
-                                                  {ovPolicyName ?? 'Override'}
-                                                </Badge>
-                                                {ov.contextTier && (
-                                                  <Badge className="px-1.5 py-0 text-[9px]">{ov.contextTier}</Badge>
-                                                )}
-                                              </>
-                                            ) : (
-                                              <span className="text-[10px] text-[var(--muted)]">Default</span>
-                                            )}
-                                          </span>
-                                        </button>
-                                        {expanded && (
-                                          <div className="grid grid-cols-2 gap-2.5 pb-3 pl-5 md:grid-cols-4">
-                                            <select
-                                              disabled={!canConfigure}
-                                              value={ov?.toolPolicyId ?? ''}
-                                              onChange={(e) =>
-                                                updateRouterAgentOverride(agentId, {
-                                                  toolPolicyId: e.target.value || null,
-                                                })
-                                              }
-                                              className="rounded border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[11px] text-[var(--text)]"
-                                            >
-                                              <option value="">Default policy</option>
-                                              {policies.map((pol) => (
-                                                <option key={pol.id} value={pol.id}>
-                                                  {pol.name}
-                                                </option>
-                                              ))}
-                                            </select>
-                                            <select
-                                              disabled={!canConfigure}
-                                              value={ov?.permissionScope ?? ''}
-                                              onChange={(e) =>
-                                                updateRouterAgentOverride(agentId, {
-                                                  permissionScope: (e.target.value || null) as VoiceAgentOverride['permissionScope'],
-                                                })
-                                              }
-                                              className="rounded border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[11px] text-[var(--text)]"
-                                            >
-                                              <option value="">Pipeline scope</option>
-                                              <option value="read_only_ask">Read-only + Ask</option>
-                                              <option value="read_only_deny">Strict read-only</option>
-                                              <option value="inherit">Inherit</option>
-                                            </select>
-                                            <select
-                                              disabled={!canConfigure}
-                                              value={ov?.contextTier ?? ''}
-                                              onChange={(e) =>
-                                                updateRouterAgentOverride(agentId, {
-                                                  contextTier: (e.target.value || null) as VoiceAgentOverride['contextTier'],
-                                                })
-                                              }
-                                              className="rounded border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-[11px] text-[var(--text)]"
-                                            >
-                                              <option value="">Default tier</option>
-                                              <option value="compact">Compact</option>
-                                              <option value="standard">Standard</option>
-                                              <option value="full">Full</option>
-                                            </select>
-                                            <Input
-                                              disabled={!canConfigure}
-                                              value={ov?.model ?? ''}
-                                              placeholder={agent.defaultModel}
-                                              onChange={(e) =>
-                                                updateRouterAgentOverride(agentId, {
-                                                  model: e.target.value || null,
-                                                })
-                                              }
-                                              className="h-7 text-[11px]"
-                                            />
-                                          </div>
-                                        )}
-                                      </div>
-                                    );
-                                  })}
-                              </div>
-                            )}
                           </div>
                         )}
                       </div>
@@ -1995,168 +2250,188 @@ export function VoicePipelinesTab({
             )}
 
             {leftSel?.kind === 'wake_words' && (
-              <div className="space-y-4 p-5">
-                <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
-                  <div>
-                    <h3 className="text-sm font-semibold text-[var(--text)]">Wake word models</h3>
-                    <p className="text-[11px] text-[var(--muted)]">
-                      Uploaded openWakeWord <code>.onnx</code> classifiers synced to paired satellites.
-                    </p>
-                  </div>
+              <section className="space-y-1">
+                <div className="tools-section-heading">
+                  <h3>Wake words</h3>
                   {canConfigure && (
                     <div className="flex items-center gap-2">
                       {(wakeWords.some((w) => w.isDefault && !w.downloaded) ||
                         baseModels.some((b) => b.status === 'missing')) && (
-                        <Button
+                        <button
                           type="button"
-                          size="sm"
                           disabled={downloadingDefaults}
-                          className="vp-btn h-7 gap-1.5 text-[11px]"
                           onClick={() => void handleDownloadDefaults()}
+                          className="cursor-pointer whitespace-nowrap text-xs text-[var(--muted)] hover:text-[var(--text)]"
+                          style={{
+                            background: 'transparent',
+                            border: 'none',
+                            width: 'auto',
+                            height: 'auto',
+                            padding: '2px 6px',
+                            fontSize: '12px',
+                            lineHeight: '1.2',
+                          }}
                         >
-                          <RefreshCw size={12} className={downloadingDefaults ? 'animate-spin' : ''} />
                           {downloadingDefaults ? 'Downloading…' : 'Download defaults'}
-                        </Button>
+                        </button>
                       )}
-                      <Button
+                      <button
                         type="button"
-                        size="sm"
-                        className="vp-btn vp-btn-primary h-7 gap-1.5 text-[11px]"
+                        aria-label="Upload wake word (.onnx)"
+                        title="Upload .onnx wake word"
                         onClick={() => wakeUploadRef.current?.click()}
                       >
-                        <Upload size={12} /> Upload .onnx
-                      </Button>
+                        <Plus size={18} />
+                      </button>
                     </div>
                   )}
                 </div>
+
                 <div className="divide-y divide-[var(--border)]">
                   {wakeWords.length === 0 ? (
-                    <p className="py-4 text-xs text-[var(--muted)]">No custom wake words uploaded yet.</p>
+                    <p className="py-2 text-xs text-[var(--muted)]">No wake words configured.</p>
                   ) : (
                     wakeWords.map((ww) => (
-                      <div key={ww.id} className="flex items-center justify-between py-2.5 text-xs">
-                        <div>
-                          <div className="flex items-center gap-1.5 font-medium text-[var(--text)]">
-                            <span>{ww.name}</span>
-                            {ww.isDefault && (
-                              <Badge className="px-1.5 py-0 text-[9px]">Default</Badge>
+                      <div key={ww.id} className="group flex items-center justify-between gap-3 py-2.5 text-sm">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate font-medium text-[var(--text)]">{ww.name}</span>
+                            {!ww.isDefault && (
+                              <span className="text-[11px] text-[var(--muted)]">Custom</span>
                             )}
-                            {ww.isDefault && (
-                              <Badge
-                                className={`px-1.5 py-0 text-[9px] ${
-                                  ww.downloaded
-                                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
-                                    : 'text-[var(--muted)]'
-                                }`}
+                          </div>
+                          <div className="truncate font-mono text-[11px] text-[var(--muted)]">
+                            {ww.slug}.onnx · {formatBytes(ww.sizeBytes)} · ≥ {ww.defaultThreshold.toFixed(2)}
+                          </div>
+                        </div>
+                        {canConfigure && (
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <button
+                                type="button"
+                                aria-label={`Actions for ${ww.name}`}
+                                className="flex size-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted)] opacity-0 transition-opacity group-hover:opacity-100 data-[state=open]:opacity-100 hover:bg-white/5 hover:text-[var(--text)]"
+                                style={{ background: 'transparent', border: 'none' }}
                               >
-                                {ww.downloaded ? 'Cached' : 'Auto-fetch'}
-                              </Badge>
-                            )}
-                          </div>
-                          <div className="font-mono text-[10px] text-[var(--muted)]">
-                            {ww.slug}.onnx · {formatBytes(ww.sizeBytes)}
-                            {ww.sha256 ? ` · sha256 ${shortSha(ww.sha256)}` : ''}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <span className="font-mono text-[10px] text-[var(--muted)]">
-                            default ≥ {ww.defaultThreshold.toFixed(2)}
-                          </span>
-                          {canConfigure && (
-                            <button
-                              type="button"
-                              aria-label={`Delete ${ww.name}`}
-                              onClick={() =>
-                                void deleteWakeWordApi(ww.id)
-                                  .then(() => {
-                                    setWakeWords((prev) => prev.filter((x) => x.id !== ww.id));
-                                    setNotice(`Deleted "${ww.name}".`);
-                                  })
-                                  .catch((e) => setNotice(e.message))
-                              }
-                              className="cursor-pointer rounded p-1 text-[var(--muted)] hover:text-red-400"
-                              style={{ background: 'transparent', border: 'none' }}
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          )}
-                        </div>
+                                <MoreHorizontal size={15} />
+                              </button>
+                            </PopoverTrigger>
+                            <PopoverPortal>
+                              <PopoverContent align="end" className="session-action-menu z-[200]">
+                                <button
+                                  type="button"
+                                  className="session-action-delete"
+                                  onClick={() =>
+                                    void deleteWakeWordApi(ww.id)
+                                      .then(() => {
+                                        setWakeWords((prev) => prev.filter((x) => x.id !== ww.id));
+                                        setNotice(`Deleted "${ww.name}".`);
+                                      })
+                                      .catch((e) => setNotice(e.message))
+                                  }
+                                >
+                                  Delete
+                                </button>
+                              </PopoverContent>
+                            </PopoverPortal>
+                          </Popover>
+                        )}
                       </div>
                     ))
                   )}
                 </div>
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-3 text-[11px]">
-                  <div className="mb-1.5 flex items-center gap-1.5 font-medium text-[var(--text)]">
-                    <Check size={12} className="text-emerald-400" /> Shared base models
-                  </div>
-                  {baseModels.map((bm) => (
-                    <div
-                      key={bm.kind}
-                      className="flex items-center justify-between py-1 text-[10px] text-[var(--muted)]"
-                    >
-                      <span className="font-mono">{bm.file}</span>
-                      <span className="flex items-center gap-2">
-                        <span>
-                          {bm.status === 'ready' ? `${formatBytes(bm.sizeBytes)} · ${shortSha(bm.sha256)}` : 'Missing'}
-                        </span>
-                        {canConfigure && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              baseUploadRef.current = { kind: bm.kind };
-                              baseFileInputRef.current?.click();
-                            }}
-                            className="vp-action-btn cursor-pointer rounded text-[10px] text-[var(--text)]"
-                            style={{ border: '1px solid var(--border)', background: 'var(--bg)' }}
-                          >
-                            Upload
-                          </button>
-                        )}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
 
-            {leftSel?.kind === 'satellites' && (
-              <div className="space-y-4 p-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
-                  <div>
-                    <h3 className="text-sm font-semibold text-[var(--text)]">Voice satellites</h3>
-                    <p className="text-[11px] text-[var(--muted)]">
-                      Paired room satellites connected to Erneste voice pipelines.
-                    </p>
-                  </div>
-                  {canConfigure && (
-                    <div className="flex items-center gap-2">
-                      <Input
-                        value={pairingName}
-                        onChange={(e) => setPairingName(e.target.value)}
-                        placeholder="Satellite name"
-                        className="h-7 w-36 text-xs"
-                      />
-                      <Button
-                        type="button"
-                        size="sm"
-                        className="vp-btn vp-btn-primary h-7 gap-1.5 text-[11px]"
-                        onClick={() => void handleCreatePairing()}
-                      >
-                        <Plus size={12} /> Pair satellite
-                      </Button>
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setBaseModelsOpen((v) => !v)}
+                    className="flex cursor-pointer items-center gap-1.5 text-xs text-[var(--muted)] hover:text-[var(--text)]"
+                    style={{ background: 'transparent', border: 'none' }}
+                  >
+                    {baseModelsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                    <span>
+                      Base models ({baseModels.filter((b) => b.status === 'ready').length}/{baseModels.length} ready)
+                    </span>
+                  </button>
+                  {baseModelsOpen && (
+                    <div className="mt-1.5 divide-y divide-[var(--border)] pl-5">
+                      {baseModels.map((bm) => (
+                        <div
+                          key={bm.kind}
+                          className="flex items-center justify-between py-1.5 text-xs text-[var(--muted)]"
+                        >
+                          <span className="font-mono">{bm.file}</span>
+                          <div className="flex items-center gap-3">
+                            <span>{bm.status === 'ready' ? formatBytes(bm.sizeBytes) : 'Missing'}</span>
+                            {canConfigure && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  baseUploadRef.current = { kind: bm.kind };
+                                  baseFileInputRef.current?.click();
+                                }}
+                                className="cursor-pointer text-[var(--text)] underline-offset-2 hover:underline"
+                                style={{ background: 'transparent', border: 'none' }}
+                              >
+                                {bm.status === 'ready' ? 'Replace' : 'Upload'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
+              </section>
+            )}
+
+            {leftSel?.kind === 'satellites' && (
+              <section className="space-y-1">
+                <div className="tools-section-heading">
+                  <h3>Satellites</h3>
+                  {canConfigure && (
+                    <button
+                      type="button"
+                      aria-label="Pair satellite"
+                      title="Pair satellite"
+                      onClick={() => setPairingFormOpen((v) => !v)}
+                    >
+                      <Plus size={18} />
+                    </button>
+                  )}
+                </div>
+
+                {canConfigure && pairingFormOpen && (
+                  <div className="flex items-center gap-2 py-2">
+                    <Input
+                      value={pairingName}
+                      onChange={(e) => setPairingName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void handleCreatePairing();
+                      }}
+                      placeholder="Room or device name"
+                      className="h-8 flex-1 text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="h-8 text-xs"
+                      onClick={() => void handleCreatePairing()}
+                    >
+                      Pair
+                    </Button>
+                  </div>
+                )}
 
                 {pairingInfo && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs">
                     <span>
-                      Enter pairing code on your satellite:{' '}
+                      Pairing code:{' '}
                       <strong className="ml-1 font-mono text-sm tracking-widest text-emerald-300">
                         {pairingInfo.code}
                       </strong>
                     </span>
-                    <span className="text-[10px] text-[var(--muted)]">
+                    <span className="text-[11px] text-[var(--muted)]">
                       Expires {new Date(pairingInfo.expiresAt).toLocaleTimeString()}
                     </span>
                   </div>
@@ -2164,73 +2439,74 @@ export function VoicePipelinesTab({
 
                 <div className="divide-y divide-[var(--border)]">
                   {satellites.length === 0 ? (
-                    <p className="py-4 text-xs text-[var(--muted)]">No satellites paired yet.</p>
+                    <p className="py-2 text-xs text-[var(--muted)]">No satellites paired yet.</p>
                   ) : (
                     satellites.map((sat) => (
-                      <div key={sat.id} className="flex items-center justify-between py-3 text-xs">
-                        <div className="flex items-center gap-2.5">
-                          {sat.online ? (
-                            <Wifi size={14} className="text-emerald-400" />
-                          ) : (
-                            <WifiOff size={14} className="text-[var(--muted)]" />
-                          )}
-                          <div>
-                            <div className="font-medium text-[var(--text)]">{sat.name}</div>
-                            <div className="text-[10px] text-[var(--muted)]">
-                              {sat.status} ·{' '}
-                              {sat.enabledPipelineIds ? `${sat.enabledPipelineIds.length} pipelines` : 'All enabled'}
-                            </div>
+                      <div key={sat.id} className="group flex items-center justify-between gap-3 py-2.5 text-sm">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`inline-block h-1.5 w-1.5 rounded-full ${
+                                sat.online ? 'bg-emerald-400' : 'bg-[var(--muted)]/50'
+                              }`}
+                            />
+                            <span className="truncate font-medium text-[var(--text)]">{sat.name}</span>
+                          </div>
+                          <div className="truncate text-[11px] text-[var(--muted)]">
+                            {sat.online ? 'Online' : sat.status === 'revoked' ? 'Revoked' : 'Offline'} ·{' '}
+                            {sat.enabledPipelineIds ? `${sat.enabledPipelineIds.length} pipelines` : 'All enabled'}
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <Badge
-                            className={`px-1.5 py-0 text-[9px] ${
-                              sat.online
-                                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
-                                : 'text-[var(--muted)]'
-                            }`}
-                          >
-                            {sat.online ? 'Online' : sat.status}
-                          </Badge>
-                          {canConfigure && sat.status === 'paired' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void revokeSatelliteApi(sat.id)
-                                  .then((res) =>
-                                    setSatellites((prev) =>
-                                      prev.map((x) => (x.id === res.satellite.id ? res.satellite : x)),
-                                    ),
-                                  )
-                                  .catch((e) => setNotice(e.message))
-                              }
-                              className="cursor-pointer rounded px-2 py-0.5 text-[10px] text-[var(--muted)] hover:text-[var(--text)]"
-                              style={{ border: '1px solid var(--border)', background: 'var(--card)' }}
-                            >
-                              Revoke
-                            </button>
-                          )}
-                          {canConfigure && (
-                            <button
-                              type="button"
-                              aria-label={`Delete ${sat.name}`}
-                              onClick={() =>
-                                void deleteSatelliteApi(sat.id)
-                                  .then(() => setSatellites((prev) => prev.filter((x) => x.id !== sat.id)))
-                                  .catch((e) => setNotice(e.message))
-                              }
-                              className="cursor-pointer rounded p-1 text-[var(--muted)] hover:text-red-400"
-                              style={{ background: 'transparent', border: 'none' }}
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          )}
-                        </div>
+                        {canConfigure && (
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <button
+                                type="button"
+                                aria-label={`Actions for ${sat.name}`}
+                                className="flex size-7 cursor-pointer items-center justify-center rounded-md text-[var(--muted)] opacity-0 transition-opacity group-hover:opacity-100 data-[state=open]:opacity-100 hover:bg-white/5 hover:text-[var(--text)]"
+                                style={{ background: 'transparent', border: 'none' }}
+                              >
+                                <MoreHorizontal size={15} />
+                              </button>
+                            </PopoverTrigger>
+                            <PopoverPortal>
+                              <PopoverContent align="end" className="session-action-menu z-[200]">
+                                {sat.status === 'paired' && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void revokeSatelliteApi(sat.id)
+                                        .then((res) =>
+                                          setSatellites((prev) =>
+                                            prev.map((x) => (x.id === res.satellite.id ? res.satellite : x)),
+                                          ),
+                                        )
+                                        .catch((e) => setNotice(e.message))
+                                    }
+                                  >
+                                    Revoke
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="session-action-delete"
+                                  onClick={() =>
+                                    void deleteSatelliteApi(sat.id)
+                                      .then(() => setSatellites((prev) => prev.filter((x) => x.id !== sat.id)))
+                                      .catch((e) => setNotice(e.message))
+                                  }
+                                >
+                                  Delete
+                                </button>
+                              </PopoverContent>
+                            </PopoverPortal>
+                          </Popover>
+                        )}
                       </div>
                     ))
                   )}
                 </div>
-              </div>
+              </section>
             )}
           </div>
         </div>

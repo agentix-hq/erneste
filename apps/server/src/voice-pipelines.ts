@@ -53,6 +53,7 @@ export interface StaticCommandRule {
   description: string;
   pattern: string;
   displayPattern: string;
+  examples?: string[];
   slots: string[];
   tool: string;
   argsTemplate: Record<string, string>;
@@ -60,11 +61,18 @@ export interface StaticCommandRule {
   access: 'read' | 'write';
 }
 
+export interface StaticCommandSetProperty {
+  name: string;
+  label: string;
+  placeholder?: string;
+}
+
 export interface StaticCommandSet {
   id: string;
   label: string;
   file: string;
   source: 'builtin' | 'file';
+  defaultProperties?: StaticCommandSetProperty[];
   rules: StaticCommandRule[];
 }
 
@@ -238,6 +246,9 @@ const pipelineCreateSchema = z.object({
   ttsProviderId: z.string().trim().min(1).max(256).nullable().optional(),
   ttsVoice: z.string().trim().max(256).nullable().optional(),
   staticCommandSetIds: z.array(z.string().trim().min(1).max(128)).max(64).optional().default([]),
+  staticCommandSetProps: z
+    .record(z.string(), z.record(z.string(), z.string()))
+    .optional(),
   useDecisionClassifier: z.boolean().optional().default(false),
   target: voicePipelineTargetSchema,
   permissionScope: voicePermissionScopeSchema.optional().default('read_only_ask'),
@@ -275,6 +286,9 @@ const BUILTIN_COMMAND_SETS: StaticCommandSet[] = [
     label: 'Weather',
     file: 'weather.yaml',
     source: 'builtin',
+    defaultProperties: [
+      { name: 'city', label: 'Default city', placeholder: 'e.g. Berlin' },
+    ],
     rules: [
       {
         id: 'weather-current',
@@ -304,33 +318,157 @@ const BUILTIN_COMMAND_SETS: StaticCommandSet[] = [
   },
   {
     id: 'smart-home',
-    label: 'Smart Home',
-    file: 'smart-home.yaml',
+    label: 'Home Assistant',
+    file: 'home-assistant.yaml',
     source: 'builtin',
+    defaultProperties: [
+      { name: 'room', label: 'Default room', placeholder: 'e.g. living room' },
+    ],
     rules: [
       {
         id: 'lights-set',
         setId: 'smart-home',
-        description: 'Turn lights on or off in a room',
-        pattern: '^turn (?<state>on|off) the (?<room>.+?) lights?$',
-        displayPattern: 'Turn {state} the {room} lights',
+        description: 'Turn lights on or off in a room (uses default room if omitted)',
+        pattern: '^(?:(?:turn|switch) (?<state>on|off) (?:the )?(?:(?<room>.+?) )?lights?|(?:turn|switch) (?:the )?(?:(?<room>.+?) )?lights? (?<state>on|off)|(?:schalte|mache|mach) (?:das |die )?(?:(?<room>.+?) )?licht(?:er)? (?<state>an|ein|aus)|(?:(?<room>.+?) )?licht(?:er)? (?<state>an|ein|aus))$',
+        displayPattern: 'Turn {state} the [{room}] lights',
+        examples: [
+          'Turn {state} the lights',
+          'Turn the lights {state}',
+          'Turn {state} the {room} lights',
+          'Schalte das Licht {state}',
+          'Schalte das {room} Licht {state}',
+        ],
         slots: ['state', 'room'],
-        tool: 'smart_home.set_light',
-        argsTemplate: { room: '{{room}}', power: '{{state}}' },
+        tool: 'smart-home.set_device_state',
+        argsTemplate: { id: 'light.{{room}}', state: '{{state}}' },
         responseTemplate: 'Turned {{state}} the {{room}} lights.',
+        access: 'write',
+      },
+      {
+        id: 'lights-brightness',
+        setId: 'smart-home',
+        description: 'Set light brightness percentage',
+        pattern: '^(?:(?:set|dim|brighten) (?:the )?(?<room>.+?)(?: lights?)?(?: brightness)? to (?<level>\\d+) ?(?:%|percent)|(?:dimme|stelle|stell) (?:das |die )?(?<room>.+?)(?: licht(?:er)?)? auf (?<level>\\d+) ?(?:%|prozent))$',
+        displayPattern: 'Set {room} to {level}%',
+        examples: [
+          'Set {room} to {level}%',
+          'Dim the {room} lights to {level}%',
+          'Dimme {room} auf {level}%',
+          'Stelle {room} Licht auf {level} Prozent',
+        ],
+        slots: ['room', 'level'],
+        tool: 'smart-home.set_device_state',
+        argsTemplate: { id: 'light.{{room}}', state: 'on', brightness_pct: '{{level}}' },
+        responseTemplate: 'Set {{room}} lights to {{level}}%.',
+        access: 'write',
+      },
+      {
+        id: 'climate-set',
+        setId: 'smart-home',
+        description: 'Set room thermostat temperature',
+        pattern: '^(?:set (?:the )?(?<room>.+?) (?:thermostat|heating|temperature|climate) to (?<temp>\\d+(?:\\.\\d+)?) ?(?:degrees?|°c|c)?|(?:stelle|stell) (?:die |das )?(?<room>.+?) (?:heizung|temperatur|thermostat) auf (?<temp>\\d+(?:[.,]\\d+)?) ?(?:grad|°c|c)?)$',
+        displayPattern: 'Set {room} thermostat to {temp}°C',
+        examples: [
+          'Set the {room} thermostat to {temp} degrees',
+          'Set {room} heating to {temp}',
+          'Stelle die {room} Heizung auf {temp} Grad',
+          'Stelle {room} Temperatur auf {temp}°C',
+        ],
+        slots: ['room', 'temp'],
+        tool: 'smart-home.set_device_state',
+        argsTemplate: { id: 'climate.{{room}}', temperature: '{{temp}}' },
+        responseTemplate: 'Set {{room}} thermostat to {{temp}}°C.',
         access: 'write',
       },
       {
         id: 'temp-read',
         setId: 'smart-home',
         description: 'Read room temperature',
-        pattern: "^what(?:'s| is) the temperature in the (?<room>.+)$",
+        pattern: "^(?:what(?:'s| is) the temperature in (?:the )?(?<room>.+)|wie warm ist es (?:im |in der |in )(?<room>.+)|welche temperatur hat (?:das |die |der )?(?<room>.+))$",
         displayPattern: "What's the temperature in the {room}?",
+        examples: [
+          "What's the temperature in the {room}?",
+          'Wie warm ist es im {room}?',
+          'Welche Temperatur hat {room}?',
+        ],
         slots: ['room'],
-        tool: 'smart_home.get_sensor',
+        tool: 'smart-home.list_devices',
         argsTemplate: { room: '{{room}}', metric: 'temperature' },
-        responseTemplate: 'The {{room}} is 21.4°C.',
+        responseTemplate: 'Checking the temperature in {{room}}.',
         access: 'read',
+      },
+      {
+        id: 'cover-set',
+        setId: 'smart-home',
+        description: 'Open or close blinds, shades, or curtains',
+        pattern: '^(?:(?<action>open|close) (?:the )?(?<room>.+?) (?:blinds|shades|curtains|shutters)|(?<action>öffne|schließe|schliesse) (?:die )?(?<room>.+?) (?:rollläden|rolllaeden|jalousien|vorhänge|vorhaenge))$',
+        displayPattern: '{action} the {room} blinds',
+        examples: [
+          '{action} the {room} blinds',
+          '{action} the {room} shades',
+          'Öffne die {room} Rollläden',
+          'Schließe die {room} Jalousien',
+        ],
+        slots: ['action', 'room'],
+        tool: 'smart-home.set_device_state',
+        argsTemplate: { id: 'cover.{{room}}', state: '{{action}}' },
+        responseTemplate: '{{action}}ing the {{room}} blinds.',
+        access: 'write',
+      },
+      {
+        id: 'scene-activate',
+        setId: 'smart-home',
+        description: 'Activate a Home Assistant scene',
+        pattern: '^(?:(?:activate|run|turn on|set) (?:the )?(?<scene>.+?) scene|(?:aktiviere|starte) (?:die )?(?:szene (?<scene>.+)|(?<scene>.+?) szene))$',
+        displayPattern: 'Activate {scene} scene',
+        examples: [
+          'Activate {scene} scene',
+          'Run {scene} scene',
+          'Aktiviere die Szene {scene}',
+          'Starte {scene} Szene',
+        ],
+        slots: ['scene'],
+        tool: 'smart-home.set_device_state',
+        argsTemplate: { id: 'scene.{{scene}}', state: 'on' },
+        responseTemplate: 'Activated the {{scene}} scene.',
+        access: 'write',
+      },
+      {
+        id: 'media-control',
+        setId: 'smart-home',
+        description: 'Play, pause, stop, or skip media playback',
+        pattern: '^(?:(?<action>play|pause|stop|resume|skip|next) (?:the )?(?<device>.+?)(?: media| music| tv| speaker)?|(?<action>spiele|pausiere|stoppe|weiter) (?:musik auf |die |den |das )?(?<device>.+?))$',
+        displayPattern: '{action} {device}',
+        examples: [
+          '{action} the {device} TV',
+          '{action} {device} speaker',
+          'Pausiere {device}',
+          'Spiele Musik auf {device}',
+        ],
+        slots: ['action', 'device'],
+        tool: 'smart-home.set_device_state',
+        argsTemplate: { id: 'media_player.{{device}}', state: '{{action}}' },
+        responseTemplate: 'Sent {{action}} to {{device}}.',
+        access: 'write',
+      },
+      {
+        id: 'switch-set',
+        setId: 'smart-home',
+        description: 'Toggle a smart plug, switch, or fan',
+        pattern: '^(?:(?:turn|switch) (?<state>on|off) (?:the )?(?<device>.+?)|(?:turn|switch) (?:the )?(?<device>.+?) (?<state>on|off)|(?:schalte|mache|mach) (?:den |die |das )?(?<device>.+?) (?<state>an|ein|aus))$',
+        displayPattern: 'Turn {device} {state}',
+        examples: [
+          'Turn {device} {state}',
+          'Turn {state} the {device}',
+          'Switch {device} {state}',
+          'Schalte {device} {state}',
+          'Mach {device} {state}',
+        ],
+        slots: ['state', 'device'],
+        tool: 'smart-home.set_device_state',
+        argsTemplate: { id: 'switch.{{device}}', state: '{{state}}' },
+        responseTemplate: 'Turned {{state}} the {{device}}.',
+        access: 'write',
       },
     ],
   },
@@ -509,6 +647,7 @@ export function matchStaticCommand(
   transcript: string,
   sets: StaticCommandSet[],
   enabledSetIds?: string[],
+  setProps?: Record<string, Record<string, string>>,
 ): StaticCommandMatchResult | null {
   const normalized = transcript
     .trim()
@@ -521,6 +660,7 @@ export function matchStaticCommand(
 
   for (const set of sets) {
     if (allowed && !allowed.has(set.id)) continue;
+    const defaultsForSet = setProps?.[set.id] ?? {};
     for (const rule of set.rules) {
       let match: RegExpExecArray | null = null;
       try {
@@ -531,7 +671,12 @@ export function matchStaticCommand(
       if (!match) continue;
       const slots: Record<string, string> = {};
       for (const key of rule.slots) {
-        if (match.groups?.[key]) slots[key] = match.groups[key].trim();
+        const captured = match.groups?.[key]?.trim();
+        if (captured) {
+          slots[key] = captured;
+        } else if (defaultsForSet[key]?.trim()) {
+          slots[key] = defaultsForSet[key].trim();
+        }
       }
       const interpolate = (tpl: string) =>
         tpl.replace(
@@ -565,8 +710,16 @@ function serializeJsonArray(raw: string | null | undefined): string[] {
 
 export function serializePipeline(row: typeof voicePipelines.$inferSelect) {
   let target: VoicePipelineTarget;
+  let staticCommandSetProps: Record<string, Record<string, string>> = {};
   try {
-    target = JSON.parse(row.targetJson) as VoicePipelineTarget;
+    const rawTarget = JSON.parse(row.targetJson) as VoicePipelineTarget & {
+      _staticCommandSetProps?: Record<string, Record<string, string>>;
+    };
+    if (rawTarget._staticCommandSetProps && typeof rawTarget._staticCommandSetProps === 'object') {
+      staticCommandSetProps = rawTarget._staticCommandSetProps;
+    }
+    const { _staticCommandSetProps: _ignored, ...cleanTarget } = rawTarget;
+    target = cleanTarget as VoicePipelineTarget;
   } catch {
     target = { kind: 'agent', agentProfileId: '' };
   }
@@ -581,6 +734,7 @@ export function serializePipeline(row: typeof voicePipelines.$inferSelect) {
     ttsProviderId: row.ttsProviderId ?? null,
     ttsVoice: row.ttsVoice ?? null,
     staticCommandSetIds: serializeJsonArray(row.staticCommandSetIdsJson),
+    staticCommandSetProps,
     useDecisionClassifier: row.useDecisionClassifier,
     targetKind: row.targetKind as 'agent' | 'router',
     target,
@@ -1047,8 +1201,16 @@ export function voicePipelineRoutes(
         ...(parsed.useDecisionClassifier !== undefined
           ? { useDecisionClassifier: parsed.useDecisionClassifier }
           : {}),
-        ...(parsed.target !== undefined
-          ? { targetKind: parsed.target.kind, targetJson: JSON.stringify(parsed.target) }
+        ...(parsed.target !== undefined || parsed.staticCommandSetProps !== undefined
+          ? (() => {
+              const prev = serializePipeline(existing);
+              const nextTarget = parsed.target ?? prev.target;
+              const nextProps = parsed.staticCommandSetProps ?? prev.staticCommandSetProps;
+              return {
+                targetKind: nextTarget.kind,
+                targetJson: JSON.stringify({ ...nextTarget, _staticCommandSetProps: nextProps }),
+              };
+            })()
           : {}),
         ...(parsed.permissionScope !== undefined ? { permissionScope: parsed.permissionScope } : {}),
         ...(parsed.sensitiveTools !== undefined
@@ -1110,7 +1272,12 @@ export function voicePipelineRoutes(
     }
 
     const pipeline = serializePipeline(existing);
-    const matched = matchStaticCommand(transcript, commandCache.sets, pipeline.staticCommandSetIds);
+    const matched = matchStaticCommand(
+      transcript,
+      commandCache.sets,
+      pipeline.staticCommandSetIds,
+      pipeline.staticCommandSetProps,
+    );
     const resolution = resolveVoicePipelineExecution(db, existing);
 
     return c.json({

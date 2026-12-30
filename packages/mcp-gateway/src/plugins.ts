@@ -35,6 +35,7 @@ export function deriveToolAccessKind(
 }
 export interface PluginFieldSpec {
   name: string;
+  type?: 'string' | 'boolean';
   required?: boolean;
   default?: string;
   description?: string;
@@ -75,9 +76,15 @@ export interface SubpolarRegistryDocument {
   version?: string | number;
   plugins: PluginManifest[];
 }
+export interface PluginConnectionTestResult {
+  ok: boolean;
+  message?: string;
+  latencyMs?: number;
+}
 export interface Plugin {
   manifest: PluginManifest;
   execute(name: string, args: Record<string, unknown>): Promise<unknown>;
+  testConnection?: () => Promise<PluginConnectionTestResult>;
 }
 
 let sdkShimRegistered = false;
@@ -338,14 +345,17 @@ export class PluginHost implements ConnectorToolTransport {
       const endpoint = new URL(config.endpoint!);
       if (!['http:', 'https:'].includes(endpoint.protocol))
         throw new Error('Invalid endpoint');
+      const allowInsecureSsl = String(config.allowInsecureSsl ?? '').toLowerCase() === 'true';
       const request = async (path: string, init?: RequestInit) => {
-        const response = await fetcher(new URL(path, endpoint), {
+        const fetchInit: RequestInit & { tls?: { rejectUnauthorized: boolean } } = {
           ...init,
           headers: {
             authorization: `Bearer ${decryptSecret(secrets.token!, key)}`,
             'content-type': 'application/json',
           },
-        });
+          ...(allowInsecureSsl ? { tls: { rejectUnauthorized: false } } : {}),
+        };
+        const response = await fetcher(new URL(path, endpoint), fetchInit);
         if (!response.ok) throw new Error(`Smart home HTTP ${response.status}`);
         return response.json();
       };
@@ -356,6 +366,15 @@ export class PluginHost implements ConnectorToolTransport {
             method: 'POST',
             body: JSON.stringify({ state }),
           }),
+        testConnection: async () => {
+          const started = Date.now();
+          await request('/api/');
+          return {
+            ok: true,
+            message: 'Connected to Home Assistant',
+            latencyMs: Date.now() - started,
+          };
+        },
       });
     } else if (id === 'imap' && !resolvedEntrypoint) {
       plugin = imapPlugin(
@@ -413,6 +432,7 @@ export class PluginHost implements ConnectorToolTransport {
             execute: (args: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<unknown> | unknown;
           }>;
           initialize?: (ctx: Record<string, unknown>) => Promise<unknown> | unknown;
+          testConnection?: (ctx: Record<string, unknown>) => Promise<PluginConnectionTestResult> | PluginConnectionTestResult;
         };
         const buildContext = (timeoutMs = 30_000) => ({
           config,
@@ -474,6 +494,10 @@ export class PluginHost implements ConnectorToolTransport {
               inputSchema: t.inputSchema,
             })),
           },
+          testConnection:
+            typeof sdkPlugin.testConnection === 'function'
+              ? async () => sdkPlugin.testConnection!(buildContext())
+              : undefined,
           async execute(toolName: string, args: Record<string, unknown>) {
             const tool = sdkPlugin.tools.find((t) => t.name === toolName);
             if (!tool) throw new Error(`Unknown plugin tool: ${toolName}`);
@@ -504,6 +528,32 @@ export class PluginHost implements ConnectorToolTransport {
         name: `${p.manifest.id}.${t.name}`,
       })),
     );
+  }
+  supportsConnectionTest(id: string): boolean {
+    const plugin = this.plugins.get(id);
+    if (typeof plugin?.testConnection === 'function') return true;
+    return id === 'smart-home';
+  }
+  async testConnection(id: string): Promise<PluginConnectionTestResult> {
+    const plugin = this.plugins.get(id);
+    if (!plugin) throw new Error(`Plugin not loaded: ${id}`);
+    if (typeof plugin.testConnection !== 'function') {
+      throw new Error(`Plugin "${id}" does not support connection testing`);
+    }
+    const started = Date.now();
+    try {
+      const result = await plugin.testConnection();
+      return {
+        ...result,
+        latencyMs: result.latencyMs ?? Date.now() - started,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+        latencyMs: Date.now() - started,
+      };
+    }
   }
   async execute(name: string, args: Record<string, unknown>) {
     const dot = name.indexOf('.');

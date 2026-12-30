@@ -19,7 +19,7 @@
   },
   {
     "id": "smart-home",
-    "name": "Smart Home",
+    "name": "Home Assistant",
     "description": "List and control smart-home devices via Home Assistant HTTP API.",
     "version": "1.0.0",
     "sha256": "77bed7d90e739a050f60d5de1576ce9aff05e13bff6090f3afd25f23533e70d3",
@@ -30,7 +30,14 @@
       {
         "name": "endpoint",
         "required": true,
-        "description": "Base URL of the smart-home API endpoint"
+        "description": "Base URL of the Home Assistant HTTP API"
+      },
+      {
+        "name": "allowInsecureSsl",
+        "type": "boolean",
+        "required": false,
+        "default": "false",
+        "description": "Allow self-signed or untrusted SSL/TLS certificates"
       }
     ],
     "secretFields": [

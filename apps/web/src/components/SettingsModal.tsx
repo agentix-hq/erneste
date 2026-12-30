@@ -10,7 +10,7 @@ import { TestPipelinesSettings } from './TestPipelinesSettings';
 import { SkillsSettings } from './SkillsSettings';
 import { StatisticsSettings } from './StatisticsSettings';
 import { SandboxProxyProfileSection } from './SandboxProxyProfileSection';
-import { Mic, FlaskConical, Sparkles, BarChart3, DollarSign, PanelLeft } from 'lucide-react';
+import { Mic, Radio, FlaskConical, Sparkles, BarChart3, DollarSign, PanelLeft } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { UserRound, Palette, MessageSquare, Route, Cpu, Boxes, Wrench, Cable, Ellipsis, Plus, MoreHorizontal, GripVertical, Star, Eye, EyeOff, Braces, Check, X } from 'lucide-react';
 import { isModelFavorite, isModelHidden, sortModelsForHarness, useModelPrefs } from '../lib/model-prefs';
@@ -73,6 +73,7 @@ type Item = {
   status?: string;
   version?: string | null;
   trustState?: string | null;
+  supportsConnectionTest?: boolean;
   exposedToolsJson?: string;
   tokenType?: string;
   scope?: string;
@@ -102,16 +103,13 @@ const tools = (json?: string): string[] => {
 export const SETTINGS_TABS = [
   'Account',
   'Appearance',
-  'Sidebar',
-  'Voice',
   'Sessions',
-  'Routers',
+  'Dispatch',
   'Direct API',
   'Harnesses',
   'Tools',
   'Skills',
   'Statistics',
-  'Connectors',
   'Developer',
   'More',
 ] as const;
@@ -172,6 +170,12 @@ export function SettingsModal({
     timeoutMs: 8000,
   });
   const [directProviders, setDirectProviders] = useState<DirectApiProvider[]>([]);
+  const [sessionsTab, setSessionsTab] = useState<'defaults' | 'voice'>('defaults');
+  const [dispatchTab, setDispatchTab] = useState<'routers' | 'pipelines'>('routers');
+  const [toolsTab, setToolsTab] = useState<'server' | 'remote'>('server');
+  const [pluginTestResults, setPluginTestResults] = useState<
+    Record<string, { loading?: boolean; ok?: boolean; message?: string; latencyMs?: number }>
+  >({});
   const [routersList, setRoutersList] = useState<RouterConfig[]>([]);
   const [routerModal, setRouterModal] = useState<null | { router?: RouterConfig }>(null);
   const [directModal, setDirectModal] = useState<null | { kind: 'openai' | 'jev'; provider?: DirectApiProvider }>(null);
@@ -877,9 +881,9 @@ export function SettingsModal({
               <DialogTitle>Settings</DialogTitle>
               <TabsList aria-label="Settings sections">
                 {([
-                  ['Account', UserRound], ['Appearance', Palette], ['Sidebar', PanelLeft], ['Voice', Mic], ['Sessions', MessageSquare],
-                  ['Routers', Route], ['Direct API', Cpu],
-                  ['Harnesses', Boxes], ['Tools', Wrench], ['Skills', Sparkles], ['Statistics', BarChart3], ['Connectors', Cable], ['Developer', FlaskConical], ['More', Ellipsis],
+                  ['Account', UserRound], ['Appearance', Palette], ['Sessions', MessageSquare],
+                  ['Dispatch', Route], ['Direct API', Cpu],
+                  ['Harnesses', Boxes], ['Tools', Wrench], ['Skills', Sparkles], ['Statistics', BarChart3], ['Developer', FlaskConical], ['More', Ellipsis],
                 ] as const).map(([label, Icon]) => (
                   <TabsTrigger key={label} value={label} className="settings-tab">
                     <Icon size={16} aria-hidden="true" />{label}
@@ -1116,6 +1120,38 @@ export function SettingsModal({
                 <SkillsSettings onError={onError} />
               </TabsContent>
               <TabsContent value="Sessions" className="space-y-4">
+                <div className="border-b border-[var(--border)]">
+                  <div className="flex w-full items-center justify-center gap-1" role="tablist" aria-label="Sessions sections">
+                    {(['defaults', 'voice'] as const).map((tabKey) => {
+                      const active = sessionsTab === tabKey;
+                      return (
+                        <button
+                          key={tabKey}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setSessionsTab(tabKey)}
+                          className="cursor-pointer rounded-b-none rounded-t-md px-4 py-2 text-xs font-medium transition-colors"
+                          style={{
+                            background: active ? 'var(--card)' : 'transparent',
+                            color: active ? 'var(--text)' : 'var(--muted)',
+                            borderTop: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
+                            borderLeft: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
+                            borderRight: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
+                            borderBottom: `2px solid ${active ? 'var(--accent)' : 'transparent'}`,
+                            marginBottom: -1,
+                          }}
+                        >
+                          {tabKey === 'defaults' ? 'Defaults' : 'Voice'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                {sessionsTab === 'voice' ? (
+                  <VoiceSettings mode="providers" />
+                ) : (
+                  <div className="space-y-4">
                 <div>
                   <h3>Sessions</h3>
                   <p className="text-sm text-[var(--muted-foreground)]">
@@ -1312,8 +1348,42 @@ export function SettingsModal({
                     })()}
                   </select>
                 </div>
+                  </div>
+                )}
               </TabsContent>
-              <TabsContent value="Routers" className="space-y-2">
+              <TabsContent value="Dispatch" className="space-y-4">
+                <div className="border-b border-[var(--border)]">
+                  <div className="flex w-full items-center justify-center gap-1" role="tablist" aria-label="Dispatch sections">
+                    {(['routers', 'pipelines'] as const).map((tabKey) => {
+                      const active = dispatchTab === tabKey;
+                      return (
+                        <button
+                          key={tabKey}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setDispatchTab(tabKey)}
+                          className="cursor-pointer rounded-b-none rounded-t-md px-4 py-2 text-xs font-medium transition-colors"
+                          style={{
+                            background: active ? 'var(--card)' : 'transparent',
+                            color: active ? 'var(--text)' : 'var(--muted)',
+                            borderTop: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
+                            borderLeft: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
+                            borderRight: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
+                            borderBottom: `2px solid ${active ? 'var(--accent)' : 'transparent'}`,
+                            marginBottom: -1,
+                          }}
+                        >
+                          {tabKey === 'routers' ? 'Routers' : 'Pipelines'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                {dispatchTab === 'pipelines' ? (
+                  <VoiceSettings mode="pipelines" />
+                ) : (
+                  <div className="space-y-2">
                 <div className="tools-section-heading">
                   <h3>Routers</h3>
                   <button
@@ -1403,6 +1473,8 @@ export function SettingsModal({
                         </Popover>
                       </div>
                     ))}
+                  </div>
+                )}
                   </div>
                 )}
               </TabsContent>
@@ -2607,34 +2679,6 @@ export function SettingsModal({
                   })()}
                 </div>
               </TabsContent>
-              <TabsContent value="Voice"><VoiceSettings /></TabsContent>
-              <TabsContent value="Sidebar">
-                <div className="space-y-4">
-                  <div>
-                    <h3 className="text-base font-semibold">Sidebar</h3>
-                    <p className="text-xs text-[var(--muted)]">
-                      Configure section controls and quick-create buttons in the workspace sidebar.
-                    </p>
-                  </div>
-                  <div className="flex items-center justify-between gap-4 rounded-lg border border-[var(--border)] bg-[var(--card)]/50 p-4">
-                    <div>
-                      <div className="text-sm font-medium text-[var(--text)]">
-                        Show + create buttons in sidebar headers
-                      </div>
-                      <div className="text-xs text-[var(--muted)]">
-                        When off, use Ctrl+K (Command Palette) for New Project, New Bot, and New Agent.
-                      </div>
-                    </div>
-                    <Switch
-                      checked={showSidebarCreateButtons}
-                      onCheckedChange={(checked) => {
-                        setShowSidebarCreateButtonsState(checked);
-                        setShowSidebarCreateButtons(checked);
-                      }}
-                    />
-                  </div>
-                </div>
-              </TabsContent>
               <TabsContent value="Appearance">
                 <h3>Color scheme</h3>
                 <div className="scheme-grid">
@@ -2678,8 +2722,63 @@ export function SettingsModal({
                     </div>
                   ))}
                 </div>
+                <div className="mt-6 space-y-3 border-t border-[var(--border)] pt-5">
+                  <div>
+                    <h3 className="text-base font-semibold">Sidebar</h3>
+                    <p className="text-xs text-[var(--muted)]">
+                      Configure section controls and quick-create buttons in the workspace sidebar.
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-between gap-4 rounded-lg border border-[var(--border)] bg-[var(--card)]/50 p-4">
+                    <div>
+                      <div className="text-sm font-medium text-[var(--text)]">
+                        Show + create buttons in sidebar headers
+                      </div>
+                      <div className="text-xs text-[var(--muted)]">
+                        When off, use Ctrl+K (Command Palette) for New Project, New Bot, and New Agent.
+                      </div>
+                    </div>
+                    <Switch
+                      checked={showSidebarCreateButtons}
+                      onCheckedChange={(checked) => {
+                        setShowSidebarCreateButtonsState(checked);
+                        setShowSidebarCreateButtons(checked);
+                      }}
+                    />
+                  </div>
+                </div>
               </TabsContent>
-              <TabsContent value="Tools" className="space-y-2">
+              <TabsContent value="Tools" className="space-y-4">
+                <div className="border-b border-[var(--border)]">
+                  <div className="flex w-full items-center justify-center gap-1" role="tablist" aria-label="Tools sections">
+                    {(['server', 'remote'] as const).map((tabKey) => {
+                      const active = toolsTab === tabKey;
+                      return (
+                        <button
+                          key={tabKey}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setToolsTab(tabKey)}
+                          className="cursor-pointer rounded-b-none rounded-t-md px-4 py-2 text-xs font-medium transition-colors"
+                          style={{
+                            background: active ? 'var(--card)' : 'transparent',
+                            color: active ? 'var(--text)' : 'var(--muted)',
+                            borderTop: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
+                            borderLeft: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
+                            borderRight: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
+                            borderBottom: `2px solid ${active ? 'var(--accent)' : 'transparent'}`,
+                            marginBottom: -1,
+                          }}
+                        >
+                          {tabKey === 'server' ? 'From this server' : 'Remote tools (Connectors)'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                {toolsTab === 'server' ? (
+                  <div className="space-y-2">
                 <div className="tools-section-heading"><h3>MCP servers</h3><button type="button" aria-label="Add MCP server" onClick={() => setAddingMcp(true)}><Plus size={18} /></button></div>
                 {mcps.length === 0 && <p>No MCP servers added.</p>}
                 {mcps.length > 0 && (
@@ -2961,6 +3060,27 @@ export function SettingsModal({
                           <small className="block truncate font-mono text-[var(--muted-foreground)]">
                             {pl.configJson && pl.configJson !== '{}' ? pl.configJson : 'Default config'}
                           </small>
+                          {pluginTestResults[pl.id] && (
+                            <small
+                              className={`block truncate text-[11px] ${
+                                pluginTestResults[pl.id].loading
+                                  ? 'text-[var(--muted-foreground)]'
+                                  : pluginTestResults[pl.id].ok
+                                    ? 'text-emerald-400'
+                                    : 'text-red-400'
+                              }`}
+                            >
+                              {pluginTestResults[pl.id].loading
+                                ? 'Testing connection…'
+                                : pluginTestResults[pl.id].ok
+                                  ? `✓ ${pluginTestResults[pl.id].message || 'Connected'}${
+                                      pluginTestResults[pl.id].latencyMs != null
+                                        ? ` (${pluginTestResults[pl.id].latencyMs} ms)`
+                                        : ''
+                                    }`
+                                  : `✕ ${pluginTestResults[pl.id].message || 'Connection failed'}`}
+                            </small>
+                          )}
                         </span>
                         <Popover>
                           <PopoverTrigger asChild>
@@ -2979,6 +3099,45 @@ export function SettingsModal({
                               align="end"
                               sideOffset={4}
                             >
+                              {pl.supportsConnectionTest && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPluginTestResults((prev) => ({
+                                      ...prev,
+                                      [pl.id]: { loading: true },
+                                    }));
+                                    void fetch(`/api/tools/plugins/${encodeURIComponent(pl.id)}/test-connection`, {
+                                      method: 'POST',
+                                      credentials: 'same-origin',
+                                    })
+                                      .then((r) => r.json())
+                                      .then((res) => {
+                                        setPluginTestResults((prev) => ({
+                                          ...prev,
+                                          [pl.id]: {
+                                            loading: false,
+                                            ok: Boolean(res?.ok),
+                                            message: typeof res?.message === 'string' ? res.message : undefined,
+                                            latencyMs: typeof res?.latencyMs === 'number' ? res.latencyMs : undefined,
+                                          },
+                                        }));
+                                      })
+                                      .catch((err) => {
+                                        setPluginTestResults((prev) => ({
+                                          ...prev,
+                                          [pl.id]: {
+                                            loading: false,
+                                            ok: false,
+                                            message: err instanceof Error ? err.message : String(err),
+                                          },
+                                        }));
+                                      });
+                                  }}
+                                >
+                                  Test connection
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => {
@@ -3618,8 +3777,9 @@ export function SettingsModal({
                     })}
                   </div>
                 )}
-              </TabsContent>
-              <TabsContent value="Connectors" className="space-y-2">
+                  </div>
+                ) : (
+                  <div className="space-y-2">
                 <h3>Connectors</h3>
                 {connectors.map((c) => (
                   <div className="settingrow" key={c.id}>
@@ -3686,6 +3846,8 @@ export function SettingsModal({
                     </Button>
                   </div>
                 )}
+                  </div>
+                )}
               </TabsContent>
               <TabsContent value="Statistics">
                 <StatisticsSettings
@@ -3697,6 +3859,7 @@ export function SettingsModal({
                 />
               </TabsContent>
               <TabsContent value="Developer" className="space-y-4">
+                <VoiceSettings mode="playground" />
                 {import.meta.env.DEV && (
                   <section className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">

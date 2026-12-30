@@ -41,3 +41,5 @@ Canonical domain terminology for **Erneste**. Use these terms consistently acros
 - **Tool Facade**: The minimal 3-tool MCP surface (`search_tools`, `execute`, `web_search`) exposed by default to keep tool definitions from bloating agent context.
 - **Plugin**: A trusted MCP server running directly inside the Erneste host process (Bun/TS) for low-overhead, zero-container integrations.
 - **MCP Connector**: A lightweight outbound proxy daemon running on a personal computer (e.g., macOS laptop) that tunnels locally running MCP servers to the Erneste **MCP Gateway** without requiring inbound firewall ports.
+- **Erneste Bridge**: A manually launched companion app/daemon on a personal machine (e.g., native macOS menu-bar app) that connects outbound to Erneste over WebSocket to execute allowlisted **Plugin** commands remotely, enforcing its own local per-plugin command grants.
+- **Skill-Only Tool**: A tool or **Plugin** configured in an **Agent Profile**'s permissions to remain hidden from default context and unavailable to autonomous agent turns, activated only when the user manually invokes a skill that declares it.

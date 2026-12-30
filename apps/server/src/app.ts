@@ -2981,9 +2981,44 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     })
 
     .get('/api/tools/plugins', (c) => {
-      const plugins = db.select().from(schema.plugins).all();
+      const plugins = db.select().from(schema.plugins).all().map((p) => ({
+        ...p,
+        supportsConnectionTest: runtime.pluginHost.supportsConnectionTest(p.name),
+      }));
       const available = runtime.pluginHost.listRegistry();
       return c.json({ plugins, available });
+    })
+    .post('/api/tools/plugins/:id/test-connection', async (c) => {
+      const id = c.req.param('id');
+      const existing = db.select().from(schema.plugins).where(eq(schema.plugins.id, id)).get();
+      if (!existing) return c.json({ ok: false, message: 'Plugin not found' }, 404);
+      try {
+        const parsed = JSON.parse(existing.configJson || '{}') as Record<string, string>;
+        const secretKey = getOAuthSecretKey();
+        const values: Record<string, string> = {};
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v !== 'string') continue;
+          if (k === 'token' || k === 'password' || k === 'apiKey') {
+            try {
+              values[k] = decryptSecret(v, secretKey);
+            } catch {
+              values[k] = v;
+            }
+          } else {
+            values[k] = v;
+          }
+        }
+        if (Object.keys(values).length > 0) {
+          await runtime.pluginHost.configure(existing.name, values, secretKey);
+        }
+        const result = await runtime.pluginHost.testConnection(existing.name);
+        return c.json(result);
+      } catch (err) {
+        return c.json({
+          ok: false,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
     })
     .post('/api/tools/plugins', rpcInput<{ json: { name: string; configJson?: string; enabled?: boolean; proxyRef?: string | null } }>(), async (c) => {
       const body = await c.req.json();
