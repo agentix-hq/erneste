@@ -121,7 +121,7 @@ test('voice pipelines CRUD enforces single isDefault invariant and dry-run test 
     JSON.stringify({
       name: 'Home Assistant',
       isDefault: true,
-      staticCommandSetIds: ['weather', 'smart-home'],
+      staticCommandSetIds: ['weather', 'plugin:home-assistant'],
       target: { kind: 'agent', agentProfileId: 'agent-research' },
       permissionScope: 'read_only_ask',
     }),

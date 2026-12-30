@@ -6,7 +6,7 @@ import {
   decryptSecret,
   McpGateway,
   PluginHost,
-  smartHomePlugin,
+  homeAssistantPlugin,
   trimSchema,
 } from '../src';
 test('policy and approval', async () => {
@@ -53,9 +53,12 @@ test('secrets and trimming', () => {
 test('gateway dispatches plugin', async () => {
   const host = new PluginHost();
   host.register(
-    smartHomePlugin({
-      listDevices: async () => ['lamp'],
-      setDeviceState: async () => true,
+    homeAssistantPlugin({
+      listEntities: async () => [
+        { entity_id: 'light.lamp', domain: 'light', state: 'off', friendly_name: 'Lamp' },
+      ],
+      getEntityState: async (entityId) => ({ entity_id: entityId, state: 'off' }),
+      callService: async (domain, service, data) => ({ domain, service, data }),
     }),
   );
   const gateway = new McpGateway([host], new ApprovalManager(), {
@@ -67,10 +70,10 @@ test('gateway dispatches plugin', async () => {
     tier: 'full' as const,
     policy: { rules: [{ pattern: '*', decision: 'allow' as const }] },
   };
-  expect(await gateway.execute(ctx, 'smart-home.list_devices', {})).toEqual([
-    'lamp',
+  expect(await gateway.execute(ctx, 'home-assistant.list_entities', {})).toEqual([
+    { entity_id: 'light.lamp', domain: 'light', state: 'off', friendly_name: 'Lamp' },
   ]);
-  expect((await gateway.search_tools(ctx)).length).toBe(2);
+  expect((await gateway.search_tools(ctx)).length).toBe(6);
 });
 test('gateway get_skill returns assigned skill, rejects unknown, and honors deny policy', async () => {
   const gateway = new McpGateway(

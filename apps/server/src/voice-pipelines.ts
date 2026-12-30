@@ -7,6 +7,8 @@ import { z } from 'zod';
 import {
   applyVoicePermissionScope,
   resolveToolPolicy,
+  type PluginHost,
+  type ProfilePolicy,
   type ToolAccessKind,
   type ToolPolicyInput,
   type VoicePermissionScope,
@@ -58,7 +60,9 @@ export interface StaticCommandRule {
   tool: string;
   argsTemplate: Record<string, string>;
   responseTemplate: string;
-  access: 'read' | 'write';
+  access: 'read' | 'write' | 'destructive';
+  pluginId?: string;
+  pipelineId?: string;
 }
 
 export interface StaticCommandSetProperty {
@@ -71,7 +75,7 @@ export interface StaticCommandSet {
   id: string;
   label: string;
   file: string;
-  source: 'builtin' | 'file';
+  source: 'builtin' | 'file' | 'plugin';
   defaultProperties?: StaticCommandSetProperty[];
   rules: StaticCommandRule[];
 }
@@ -329,157 +333,21 @@ const BUILTIN_COMMAND_SETS: StaticCommandSet[] = [
     ],
   },
   {
-    id: 'smart-home',
-    label: 'Home Assistant',
-    file: 'home-assistant.yaml',
+    id: 'timers',
+    label: 'Timers',
+    file: 'timers.yaml',
     source: 'builtin',
-    defaultProperties: [
-      { name: 'room', label: 'Default room', placeholder: 'e.g. living room' },
-    ],
     rules: [
       {
-        id: 'lights-set',
-        setId: 'smart-home',
-        description: 'Turn lights on or off in a room (uses default room if omitted)',
-        pattern: '^(?:(?:turn|switch) (?<state>on|off) (?:the )?(?:(?<room>.+?) )?lights?|(?:turn|switch) (?:the )?(?:(?<room>.+?) )?lights? (?<state>on|off)|(?:schalte|mache|mach) (?:das |die )?(?:(?<room>.+?) )?licht(?:er)? (?<state>an|ein|aus)|(?:(?<room>.+?) )?licht(?:er)? (?<state>an|ein|aus))$',
-        displayPattern: 'Turn {state} the [{room}] lights',
-        examples: [
-          'Turn {state} the lights',
-          'Turn the lights {state}',
-          'Turn {state} the {room} lights',
-          'Schalte das Licht {state}',
-          'Schalte das {room} Licht {state}',
-        ],
-        slots: ['state', 'room'],
-        tool: 'smart-home.set_device_state',
-        argsTemplate: { id: 'light.{{room}}', state: '{{state}}' },
-        responseTemplate: 'Turned {{state}} the {{room}} lights.',
-        access: 'write',
-      },
-      {
-        id: 'lights-brightness',
-        setId: 'smart-home',
-        description: 'Set light brightness percentage',
-        pattern: '^(?:(?:set|dim|brighten) (?:the )?(?<room>.+?)(?: lights?)?(?: brightness)? to (?<level>\\d+) ?(?:%|percent)|(?:dimme|stelle|stell) (?:das |die )?(?<room>.+?)(?: licht(?:er)?)? auf (?<level>\\d+) ?(?:%|prozent))$',
-        displayPattern: 'Set {room} to {level}%',
-        examples: [
-          'Set {room} to {level}%',
-          'Dim the {room} lights to {level}%',
-          'Dimme {room} auf {level}%',
-          'Stelle {room} Licht auf {level} Prozent',
-        ],
-        slots: ['room', 'level'],
-        tool: 'smart-home.set_device_state',
-        argsTemplate: { id: 'light.{{room}}', state: 'on', brightness_pct: '{{level}}' },
-        responseTemplate: 'Set {{room}} lights to {{level}}%.',
-        access: 'write',
-      },
-      {
-        id: 'climate-set',
-        setId: 'smart-home',
-        description: 'Set room thermostat temperature',
-        pattern: '^(?:set (?:the )?(?<room>.+?) (?:thermostat|heating|temperature|climate) to (?<temp>\\d+(?:\\.\\d+)?) ?(?:degrees?|°c|c)?|(?:stelle|stell) (?:die |das )?(?<room>.+?) (?:heizung|temperatur|thermostat) auf (?<temp>\\d+(?:[.,]\\d+)?) ?(?:grad|°c|c)?)$',
-        displayPattern: 'Set {room} thermostat to {temp}°C',
-        examples: [
-          'Set the {room} thermostat to {temp} degrees',
-          'Set {room} heating to {temp}',
-          'Stelle die {room} Heizung auf {temp} Grad',
-          'Stelle {room} Temperatur auf {temp}°C',
-        ],
-        slots: ['room', 'temp'],
-        tool: 'smart-home.set_device_state',
-        argsTemplate: { id: 'climate.{{room}}', temperature: '{{temp}}' },
-        responseTemplate: 'Set {{room}} thermostat to {{temp}}°C.',
-        access: 'write',
-      },
-      {
-        id: 'temp-read',
-        setId: 'smart-home',
-        description: 'Read room temperature',
-        pattern: "^(?:what(?:'s| is) the temperature in (?:the )?(?<room>.+)|wie warm ist es (?:im |in der |in )(?<room>.+)|welche temperatur hat (?:das |die |der )?(?<room>.+))$",
-        displayPattern: "What's the temperature in the {room}?",
-        examples: [
-          "What's the temperature in the {room}?",
-          'Wie warm ist es im {room}?',
-          'Welche Temperatur hat {room}?',
-        ],
-        slots: ['room'],
-        tool: 'smart-home.list_devices',
-        argsTemplate: { room: '{{room}}', metric: 'temperature' },
-        responseTemplate: 'Checking the temperature in {{room}}.',
-        access: 'read',
-      },
-      {
-        id: 'cover-set',
-        setId: 'smart-home',
-        description: 'Open or close blinds, shades, or curtains',
-        pattern: '^(?:(?<action>open|close) (?:the )?(?<room>.+?) (?:blinds|shades|curtains|shutters)|(?<action>öffne|schließe|schliesse) (?:die )?(?<room>.+?) (?:rollläden|rolllaeden|jalousien|vorhänge|vorhaenge))$',
-        displayPattern: '{action} the {room} blinds',
-        examples: [
-          '{action} the {room} blinds',
-          '{action} the {room} shades',
-          'Öffne die {room} Rollläden',
-          'Schließe die {room} Jalousien',
-        ],
-        slots: ['action', 'room'],
-        tool: 'smart-home.set_device_state',
-        argsTemplate: { id: 'cover.{{room}}', state: '{{action}}' },
-        responseTemplate: '{{action}}ing the {{room}} blinds.',
-        access: 'write',
-      },
-      {
-        id: 'scene-activate',
-        setId: 'smart-home',
-        description: 'Activate a Home Assistant scene',
-        pattern: '^(?:(?:activate|run|turn on|set) (?:the )?(?<scene>.+?) scene|(?:aktiviere|starte) (?:die )?(?:szene (?<scene>.+)|(?<scene>.+?) szene))$',
-        displayPattern: 'Activate {scene} scene',
-        examples: [
-          'Activate {scene} scene',
-          'Run {scene} scene',
-          'Aktiviere die Szene {scene}',
-          'Starte {scene} Szene',
-        ],
-        slots: ['scene'],
-        tool: 'smart-home.set_device_state',
-        argsTemplate: { id: 'scene.{{scene}}', state: 'on' },
-        responseTemplate: 'Activated the {{scene}} scene.',
-        access: 'write',
-      },
-      {
-        id: 'media-control',
-        setId: 'smart-home',
-        description: 'Play, pause, stop, or skip media playback',
-        pattern: '^(?:(?<action>play|pause|stop|resume|skip|next) (?:the )?(?<device>.+?)(?: media| music| tv| speaker)?|(?<action>spiele|pausiere|stoppe|weiter) (?:musik auf |die |den |das )?(?<device>.+?))$',
-        displayPattern: '{action} {device}',
-        examples: [
-          '{action} the {device} TV',
-          '{action} {device} speaker',
-          'Pausiere {device}',
-          'Spiele Musik auf {device}',
-        ],
-        slots: ['action', 'device'],
-        tool: 'smart-home.set_device_state',
-        argsTemplate: { id: 'media_player.{{device}}', state: '{{action}}' },
-        responseTemplate: 'Sent {{action}} to {{device}}.',
-        access: 'write',
-      },
-      {
-        id: 'switch-set',
-        setId: 'smart-home',
-        description: 'Toggle a smart plug, switch, or fan',
-        pattern: '^(?:(?:turn|switch) (?<state>on|off) (?:the )?(?<device>.+?)|(?:turn|switch) (?:the )?(?<device>.+?) (?<state>on|off)|(?:schalte|mache|mach) (?:den |die |das )?(?<device>.+?) (?<state>an|ein|aus))$',
-        displayPattern: 'Turn {device} {state}',
-        examples: [
-          'Turn {device} {state}',
-          'Turn {state} the {device}',
-          'Switch {device} {state}',
-          'Schalte {device} {state}',
-          'Mach {device} {state}',
-        ],
-        slots: ['state', 'device'],
-        tool: 'smart-home.set_device_state',
-        argsTemplate: { id: 'switch.{{device}}', state: '{{state}}' },
-        responseTemplate: 'Turned {{state}} the {{device}}.',
+        id: 'timer-set',
+        setId: 'timers',
+        description: 'Start a quick countdown timer',
+        pattern: '^set a timer for (?<duration>\\d+ (?:seconds?|minutes?|hours?))$',
+        displayPattern: 'Set a timer for {duration}',
+        slots: ['duration'],
+        tool: 'timers.create',
+        argsTemplate: { duration: '{{duration}}' },
+        responseTemplate: 'Timer set for {{duration}}.',
         access: 'write',
       },
     ],
@@ -1056,14 +924,70 @@ export function buildSatelliteManifest(
   };
 }
 
+export function buildPluginStaticCommandSets(pluginHost?: PluginHost): StaticCommandSet[] {
+  if (!pluginHost) return [];
+  const byPlugin = new Map<string, { label: string; rules: StaticCommandRule[] }>();
+  for (const entry of pluginHost.listStaticPipelines()) {
+    const setId = `plugin:${entry.pluginId}`;
+    let bucket = byPlugin.get(setId);
+    if (!bucket) {
+      bucket = { label: `${entry.pluginName} (Plugin)`, rules: [] };
+      byPlugin.set(setId, bucket);
+    }
+    entry.pipeline.patterns.forEach((rawPattern, idx) => {
+      try {
+        const compiled = compileCommandPattern(rawPattern);
+        bucket!.rules.push({
+          id: `${entry.pipeline.id}${idx > 0 ? `#${idx + 1}` : ''}`,
+          setId,
+          description: entry.pipeline.description ?? entry.pipeline.id,
+          pattern: compiled.regexSource,
+          displayPattern: rawPattern,
+          slots: compiled.slots,
+          tool: entry.pipeline.tools?.[0] ? `${entry.pluginId}.${entry.pipeline.tools[0]}` : '',
+          argsTemplate: {},
+          responseTemplate: '',
+          access: entry.pipeline.access ?? 'write',
+          pluginId: entry.pluginId,
+          pipelineId: entry.pipeline.id,
+        });
+      } catch {
+        // Skip invalid pattern
+      }
+    });
+  }
+  return Array.from(byPlugin.entries()).map(([id, bucket]) => ({
+    id,
+    label: bucket.label,
+    file: id,
+    source: 'plugin' as const,
+    rules: bucket.rules,
+  }));
+}
+
 export function voicePipelineRoutes(
   db: ErnesteDb,
   authenticate: VoiceAuthenticateFn,
   options?: {
     onCatalogChange?: () => void;
     isSatelliteOnline?: (satelliteId: string) => boolean;
+    pluginHost?: PluginHost;
+    callTool?: (
+      ctx: {
+        profileId: string;
+        sessionId: string;
+        policy: ProfilePolicy;
+        tier: 'compact' | 'standard' | 'full';
+      },
+      toolName: string,
+      args: Record<string, unknown>,
+    ) => Promise<unknown>;
   },
 ) {
+  const getAllCommandSets = () => ({
+    sets: [...commandCache.sets, ...buildPluginStaticCommandSets(options?.pluginHost)],
+    diagnostics: commandCache.diagnostics,
+  });
   const notifyCatalogChange = () => {
     try {
       options?.onCatalogChange?.();
@@ -1266,16 +1190,57 @@ export function voicePipelineRoutes(
     const pipeline = serializePipeline(existing);
     const matched = matchStaticCommand(
       transcript,
-      commandCache.sets,
+      getAllCommandSets().sets,
       pipeline.staticCommandSetIds,
       pipeline.staticCommandSetProps,
     );
     const resolution = resolveVoicePipelineExecution(db, existing);
 
+    let stage: 'static_command' | 'static_pipeline' | 'target' = matched ? 'static_command' : 'target';
+    let replyText: string | null = matched ? matched.renderedReply : null;
+    let data: unknown = undefined;
+
+    if (matched?.rule.pluginId && matched.rule.pipelineId) {
+      stage = 'static_pipeline';
+      const plugin = options?.pluginHost?.get(matched.rule.pluginId);
+      if (plugin?.executeStaticPipeline && options?.callTool) {
+        try {
+          const pluginResult = await plugin.executeStaticPipeline(
+            matched.rule.pipelineId,
+            matched.slots,
+            {
+              transcript,
+              pipelineId: pipeline.id,
+              signal: c.req.raw.signal,
+              callTool: (toolName, args) => {
+                const qualified = toolName.includes('.')
+                  ? toolName
+                  : `${matched.rule.pluginId}.${toolName}`;
+                return options.callTool!(
+                  {
+                    profileId: resolution.resolvedAgentId || 'voice-pipeline',
+                    sessionId: `voice-test-${pipeline.id}-${randomUUID().slice(0, 8)}`,
+                    policy: resolution.effectivePolicy,
+                    tier: resolution.effectiveContextTier,
+                  },
+                  qualified,
+                  args,
+                );
+              },
+            },
+          );
+          replyText = pluginResult.reply;
+          data = pluginResult.data;
+        } catch (err) {
+          replyText = err instanceof Error ? err.message : 'Plugin static pipeline execution failed.';
+        }
+      }
+    }
+
     return c.json({
       pipelineId: pipeline.id,
       transcript,
-      stage: matched ? 'static_command' : 'target',
+      stage,
       matchedCommand: matched,
       resolvedAgentId: resolution.resolvedAgentId,
       agentName: resolution.agentName,
@@ -1284,7 +1249,8 @@ export function voicePipelineRoutes(
       effectiveScope: resolution.effectiveScope,
       effectiveContextTier: resolution.effectiveContextTier,
       presetPolicy: resolution.presetPolicy,
-      replyText: matched ? matched.renderedReply : null,
+      replyText,
+      ...(data !== undefined ? { data } : {}),
     });
   });
 
@@ -1586,7 +1552,7 @@ export function voicePipelineRoutes(
   app.get('/api/voice/commands', async (c) => {
     const authResult = await authenticate(c);
     if ('error' in authResult) return authResult.error;
-    return c.json(commandCache);
+    return c.json(getAllCommandSets());
   });
 
   app.post('/api/voice/commands/reload', async (c) => {
@@ -1594,7 +1560,7 @@ export function voicePipelineRoutes(
     if ('error' in authResult) return authResult.error;
     if (!authResult.canConfigure) return c.json({ error: 'Forbidden' }, 403);
     commandCache = loadStaticCommandSets();
-    return c.json(commandCache);
+    return c.json(getAllCommandSets());
   });
 
   app.post('/api/voice/commands/match', async (c) => {
@@ -1611,7 +1577,7 @@ export function voicePipelineRoutes(
     } catch {
       return c.json({ error: 'Invalid match request' }, 400);
     }
-    const result = matchStaticCommand(body.transcript, commandCache.sets, body.setIds);
+    const result = matchStaticCommand(body.transcript, getAllCommandSets().sets, body.setIds);
     return c.json({ matched: Boolean(result), result });
   });
 

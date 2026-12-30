@@ -84,7 +84,9 @@ export interface StaticCommandRule {
   tool: string;
   argsTemplate: Record<string, string>;
   responseTemplate: string;
-  access: 'read' | 'write';
+  access: 'read' | 'write' | 'destructive';
+  pluginId?: string;
+  pipelineId?: string;
 }
 
 export interface StaticCommandSetProperty {
@@ -97,7 +99,7 @@ export interface StaticCommandSet {
   id: string;
   label: string;
   file: string;
-  source: 'builtin' | 'file';
+  source: 'builtin' | 'file' | 'plugin';
   defaultProperties?: StaticCommandSetProperty[];
   rules: StaticCommandRule[];
 }

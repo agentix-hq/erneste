@@ -1,5 +1,6 @@
 import { voiceRoutes } from './voice';
 import { createScheduledTasksRoutes } from './routes/scheduled-tasks';
+import { createBrowserRoutes } from './routes/browser';
 import { createBotsRoutes } from './routes/bots';
 import { createBotHooksRoutes } from './bot-triggers';
 import { createNotificationsRoutes, emitNotification } from './routes/notifications';
@@ -236,6 +237,18 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
     workspaceDir: runtime.workspace,
     onCatalogChange: () => runtime.voiceSatelliteHub.broadcastManifest(),
     isSatelliteOnline: (satelliteId) => runtime.voiceSatelliteHub.isOnline(satelliteId),
+    pluginHost: runtime.pluginHost,
+    callTool: (ctx, toolName, args) =>
+      runtime.gateway.execute(
+        {
+          profileId: ctx.profileId,
+          sessionId: ctx.sessionId,
+          policy: ctx.policy,
+          tier: ctx.tier,
+        },
+        toolName,
+        args,
+      ),
   });
   app.use('/api/voice/*', async (c) => voice.fetch(c.req.raw));
   const { broadcast } = runtime;
@@ -5776,6 +5789,7 @@ export function createApp(db: ErnesteDb = createDb(), options: { requireAuth?: b
 
   // Mount Scheduled Tasks (#15), Bots & Notifications (#18) sub-routers after /api/* auth middleware
   app.route('/api/scheduled-tasks', createScheduledTasksRoutes({ db, scheduler: runtime.scheduler, broadcast }));
+  app.route('/api/browser', createBrowserRoutes({ browserManager: runtime.browserManager }));
   app.route(
     '/api/bots',
     createBotsRoutes({

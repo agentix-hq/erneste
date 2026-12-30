@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { encryptSecret, decryptSecret } from './secrets';
 import { computeSha256Hex } from './plugin-trust';
 import { obsidianPlugin } from './starter-plugins/obsidian';
-import { smartHomePlugin } from './starter-plugins/smart-home';
+import { createHttpHomeAssistantAdapter, homeAssistantPlugin } from './starter-plugins/home-assistant';
 import { imapPlugin } from './starter-plugins/imap';
 import { caldavPlugin } from './starter-plugins/caldav';
 import { opencodeBrowsePlugin } from './starter-plugins/opencode-browse';
@@ -41,6 +41,30 @@ export interface PluginFieldSpec {
   default?: string;
   description?: string;
 }
+export interface PluginStaticPipelineSpec {
+  id: string;
+  description?: string;
+  /** Human-friendly patterns (`"turn off $QUERY"`) or named-group regexes. */
+  patterns: string[];
+  /** Coarse access hint for UI badges and validation. */
+  access?: 'read' | 'write' | 'destructive';
+  /** Optional list of plugin tool names invoked by this pipeline. */
+  tools?: string[];
+}
+
+export interface StaticPipelineContext {
+  transcript: string;
+  pipelineId?: string;
+  satelliteId?: string;
+  signal: AbortSignal;
+  callTool(toolName: string, args: Record<string, unknown>): Promise<unknown>;
+}
+
+export interface StaticPipelineResult {
+  reply: string;
+  data?: unknown;
+}
+
 export interface PluginManifest {
   id: string;
   name?: string;
@@ -65,6 +89,7 @@ export interface PluginManifest {
   configFields?: PluginFieldSpec[];
   secretFields?: PluginFieldSpec[];
   tools?: ToolDefinition[];
+  staticPipelines?: PluginStaticPipelineSpec[];
 }
 export interface PluginCatalogEntry {
   registryId: string;
@@ -86,6 +111,11 @@ export interface Plugin {
   manifest: PluginManifest;
   execute(name: string, args: Record<string, unknown>): Promise<unknown>;
   testConnection?: () => Promise<PluginConnectionTestResult>;
+  executeStaticPipeline?(
+    id: string,
+    slots: Record<string, string>,
+    ctx: StaticPipelineContext,
+  ): Promise<StaticPipelineResult>;
 }
 
 let sdkShimRegistered = false;
@@ -342,41 +372,19 @@ export class PluginHost implements ConnectorToolTransport {
 
     let plugin: Plugin;
     if (id === 'obsidian' && !resolvedEntrypoint) plugin = obsidianPlugin(config.vaultPath!);
-    else if (id === 'smart-home' && !resolvedEntrypoint) {
-      const endpoint = new URL(config.endpoint!);
-      if (!['http:', 'https:'].includes(endpoint.protocol))
-        throw new Error('Invalid endpoint');
+    else if (id === 'home-assistant' && !resolvedEntrypoint) {
       const allowInsecureSsl = String(config.allowInsecureSsl ?? '').toLowerCase() === 'true';
-      const request = async (path: string, init?: RequestInit) => {
-        const fetchInit: RequestInit & { tls?: { rejectUnauthorized: boolean } } = {
-          ...init,
-          headers: {
-            authorization: `Bearer ${decryptSecret(secrets.token!, key)}`,
-            'content-type': 'application/json',
-          },
-          ...(allowInsecureSsl ? { tls: { rejectUnauthorized: false } } : {}),
-        };
-        const response = await fetcher(new URL(path, endpoint), fetchInit);
-        if (!response.ok) throw new Error(`Smart home HTTP ${response.status}`);
-        return response.json();
-      };
-      plugin = smartHomePlugin({
-        listDevices: () => request('/api/states'),
-        setDeviceState: (deviceId, state) =>
-          request(`/api/states/${encodeURIComponent(deviceId)}`, {
-            method: 'POST',
-            body: JSON.stringify({ state }),
-          }),
-        testConnection: async () => {
-          const started = Date.now();
-          await request('/api/');
-          return {
-            ok: true,
-            message: 'Connected to Home Assistant',
-            latencyMs: Date.now() - started,
-          };
-        },
-      });
+      const haFetcher: typeof fetch = allowInsecureSsl
+        ? (((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+            fetcher(input, { ...init, tls: { rejectUnauthorized: false } } as unknown as RequestInit)) as unknown as typeof fetch)
+        : fetcher;
+      plugin = homeAssistantPlugin(
+        createHttpHomeAssistantAdapter(
+          config.endpoint!,
+          decryptSecret(secrets.token!, key),
+          haFetcher,
+        ),
+      );
     } else if (id === 'imap' && !resolvedEntrypoint) {
       plugin = imapPlugin(
         {
@@ -434,6 +442,14 @@ export class PluginHost implements ConnectorToolTransport {
             inputSchema: Record<string, unknown>;
             execute: (args: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<unknown> | unknown;
           }>;
+          staticPipelines?: Array<
+            PluginStaticPipelineSpec & {
+              execute?: (
+                slots: Record<string, string>,
+                ctx: StaticPipelineContext & Record<string, unknown>,
+              ) => Promise<StaticPipelineResult> | StaticPipelineResult;
+            }
+          >;
           initialize?: (ctx: Record<string, unknown>) => Promise<unknown> | unknown;
           testConnection?: (ctx: Record<string, unknown>) => Promise<PluginConnectionTestResult> | PluginConnectionTestResult;
         };
@@ -485,6 +501,9 @@ export class PluginHost implements ConnectorToolTransport {
         if (typeof sdkPlugin.initialize === 'function') {
           await sdkPlugin.initialize(buildContext());
         }
+        const sdkStaticPipelines = Array.isArray(sdkPlugin.staticPipelines)
+          ? sdkPlugin.staticPipelines
+          : [];
         plugin = {
           manifest: {
             id: sdkPlugin.id || id,
@@ -496,6 +515,11 @@ export class PluginHost implements ConnectorToolTransport {
               description: t.description,
               inputSchema: t.inputSchema,
             })),
+            ...(sdkStaticPipelines.length > 0
+              ? {
+                  staticPipelines: sdkStaticPipelines.map(({ execute: _exec, ...spec }) => spec),
+                }
+              : {}),
           },
           testConnection:
             typeof sdkPlugin.testConnection === 'function'
@@ -506,6 +530,21 @@ export class PluginHost implements ConnectorToolTransport {
             if (!tool) throw new Error(`Unknown plugin tool: ${toolName}`);
             return tool.execute(args, buildContext());
           },
+          ...(sdkStaticPipelines.some((sp) => typeof sp.execute === 'function')
+            ? {
+                async executeStaticPipeline(
+                  pipelineId: string,
+                  slots: Record<string, string>,
+                  ctx: StaticPipelineContext,
+                ) {
+                  const sp = sdkStaticPipelines.find((p) => p.id === pipelineId);
+                  if (!sp || typeof sp.execute !== 'function') {
+                    throw new Error(`Unknown static pipeline: ${pipelineId}`);
+                  }
+                  return sp.execute(slots, { ...buildContext(), ...ctx });
+                },
+              }
+            : {}),
         };
       } else {
         throw new Error(`Invalid plugin entrypoint for ${id}`);
@@ -523,6 +562,30 @@ export class PluginHost implements ConnectorToolTransport {
   async load(path: string) {
     const module = await import(path);
     this.register(module.default);
+  }
+  get(id: string): Plugin | undefined {
+    return this.plugins.get(id);
+  }
+  listStaticPipelines(): Array<{
+    pluginId: string;
+    pluginName: string;
+    pipeline: PluginStaticPipelineSpec;
+  }> {
+    const out: Array<{
+      pluginId: string;
+      pluginName: string;
+      pipeline: PluginStaticPipelineSpec;
+    }> = [];
+    for (const p of this.plugins.values()) {
+      for (const spec of p.manifest.staticPipelines ?? []) {
+        out.push({
+          pluginId: p.manifest.id,
+          pluginName: p.manifest.name ?? p.manifest.id,
+          pipeline: spec,
+        });
+      }
+    }
+    return out;
   }
   tools(): ToolDefinition[] {
     return [...this.plugins.values()].flatMap((p) =>

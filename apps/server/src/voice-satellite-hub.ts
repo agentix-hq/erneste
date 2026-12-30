@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import type { ProfilePolicy } from '../../../packages/mcp-gateway/src/index';
+import type { PluginHost, ProfilePolicy } from '../../../packages/mcp-gateway/src/index';
 import type { ErnesteDb } from './db';
 import {
   chatSessions,
@@ -11,6 +11,7 @@ import {
   voiceSatellites,
 } from './db/schema';
 import {
+  buildPluginStaticCommandSets,
   buildSatelliteManifest,
   loadStaticCommandSets,
   matchStaticCommand,
@@ -35,6 +36,7 @@ export type SatelliteTurnEvent =
 
 export interface VoiceSatelliteHubDeps {
   db: ErnesteDb;
+  pluginHost?: PluginHost;
   transcribeAudio?: (
     providerId: string | null | undefined,
     audio: Buffer,
@@ -614,12 +616,50 @@ export class VoiceSatelliteHub {
         transcript,
       });
       const { sets } = loadStaticCommandSets();
-      const matched = matchStaticCommand(transcript, sets, pipeline.staticCommandSetIds);
+      const allCommandSets = [...sets, ...buildPluginStaticCommandSets(this.deps.pluginHost)];
+      const matched = matchStaticCommand(transcript, allCommandSets, pipeline.staticCommandSetIds);
       const resolution = resolveVoicePipelineExecution(this.deps.db, pipelineRow);
 
       if (matched) {
         let replyText = matched.renderedReply;
-        if (matched.rule.tool && this.deps.callTool) {
+        if (matched.rule.pluginId && matched.rule.pipelineId) {
+          const plugin = this.deps.pluginHost?.get(matched.rule.pluginId);
+          if (plugin?.executeStaticPipeline && this.deps.callTool) {
+            try {
+              const pluginResult = await plugin.executeStaticPipeline(
+                matched.rule.pipelineId,
+                matched.slots,
+                {
+                  transcript,
+                  pipelineId: pipeline.id,
+                  satelliteId: conn.satelliteId,
+                  signal: controller.signal,
+                  callTool: (toolName, args) => {
+                    const qualified = toolName.includes('.')
+                      ? toolName
+                      : `${matched.rule.pluginId}.${toolName}`;
+                    return this.deps.callTool!(
+                      {
+                        profileId: resolution.resolvedAgentId || 'voice-satellite',
+                        sessionId: `voice-cmd-${conn.satelliteId}-${meta.turnId}`,
+                        policy: resolution.effectivePolicy,
+                        tier: resolution.effectiveContextTier,
+                      },
+                      qualified,
+                      args,
+                    );
+                  },
+                },
+              );
+              replyText = pluginResult.reply;
+            } catch (err) {
+              replyText =
+                err instanceof Error ? err.message : 'Plugin static pipeline execution failed.';
+            }
+          } else {
+            replyText = `Plugin "${matched.rule.pluginId}" is not available to execute this command.`;
+          }
+        } else if (matched.rule.tool && this.deps.callTool) {
           try {
             const toolResult = await this.deps.callTool(
               {

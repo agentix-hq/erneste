@@ -10,7 +10,7 @@ import {
   McpGateway,
   obsidianPlugin,
   PluginHost,
-  smartHomePlugin,
+  homeAssistantPlugin,
   trimSchema,
 } from '../src';
 
@@ -105,12 +105,15 @@ test('vault operations and traversal protection', async () => {
   ).rejects.toThrow();
 });
 
-test('smart home dispatch and authenticated HTTP MCP', async () => {
+test('home assistant dispatch and authenticated HTTP MCP', async () => {
   const host = new PluginHost();
   host.register(
-    smartHomePlugin({
-      listDevices: async () => ['lamp'],
-      setDeviceState: async (id, state) => ({ id, state }),
+    homeAssistantPlugin({
+      listEntities: async () => [
+        { entity_id: 'light.lamp', domain: 'light', state: 'off', friendly_name: 'Lamp' },
+      ],
+      getEntityState: async (entityId) => ({ entity_id: entityId, state: 'off' }),
+      callService: async (domain, service, data) => ({ domain, service, data }),
     }),
   );
   const gateway = new McpGateway([host], new ApprovalManager(), {
@@ -123,11 +126,10 @@ test('smart home dispatch and authenticated HTTP MCP', async () => {
     policy: { rules: [{ pattern: '*', decision: 'allow' as const }] },
   };
   expect(
-    await gateway.execute(context, 'smart-home.set_device_state', {
-      id: 'lamp',
-      state: true,
+    await gateway.execute(context, 'home-assistant.turn_on', {
+      entity_id: 'light.lamp',
     }),
-  ).toEqual({ id: 'lamp', state: true });
+  ).toEqual({ domain: 'light', service: 'turn_on', data: { entity_id: 'light.lamp' } });
   const call = (method: string, params = {}, token = 'ok') =>
     handleMcpHttpRequest(
       new Request('http://localhost', {
@@ -147,11 +149,11 @@ test('smart home dispatch and authenticated HTTP MCP', async () => {
       await (
         await call('tools/call', {
           name: 'execute',
-          arguments: { name: 'smart-home.list_devices' },
+          arguments: { name: 'home-assistant.list_entities' },
         })
       ).json()
     ).result.content[0].text,
-  ).toBe('["lamp"]');
+  ).toBe('[{"entity_id":"light.lamp","domain":"light","state":"off","friendly_name":"Lamp"}]');
   expect((await call('initialize', {}, 'bad')).status).toBe(401);
 });
 
