@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { WorkspaceFilePanel, isMarkdownPath } from './WorkspaceFilePanel';
+import { WorkspaceFilePanel, isHtmlPath, isMarkdownPath } from './WorkspaceFilePanel';
 
 describe('WorkspaceFilePanel markdown viewer toggle', () => {
   test('isMarkdownPath matches markdown extensions case-insensitively', () => {
@@ -57,5 +57,31 @@ describe('WorkspaceFilePanel markdown viewer toggle', () => {
     );
 
     expect(html).not.toContain('Toggle markdown viewer');
+    expect(html).not.toContain('Toggle HTML preview');
+  });
+
+  test('isHtmlPath matches html/htm extensions case-insensitively', () => {
+    expect(isHtmlPath('hardware-storage-prices/index.html')).toBe(true);
+    expect(isHtmlPath('report.htm')).toBe(true);
+    expect(isHtmlPath('PAGE.HTML')).toBe(true);
+    expect(isHtmlPath('src/index.ts')).toBe(false);
+    expect(isHtmlPath('notes.md')).toBe(false);
+  });
+
+  test('renders View toggle button for HTML files in tab details bar', () => {
+    const html = renderToStaticMarkup(
+      <WorkspaceFilePanel
+        sessionId="sess-1"
+        openTabs={['hardware-storage-prices/index.html']}
+        activePath="hardware-storage-prices/index.html"
+        onSelectTab={() => {}}
+        onCloseTab={() => {}}
+        onCloseAll={() => {}}
+      />,
+    );
+
+    expect(html).toContain('Toggle HTML preview');
+    expect(html).toContain('aria-pressed="false"');
+    expect(html).toContain('>View<');
   });
 });

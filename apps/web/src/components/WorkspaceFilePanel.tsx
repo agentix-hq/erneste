@@ -44,6 +44,10 @@ export function isMarkdownPath(path: string): boolean {
   return /\.(md|markdown)$/i.test(path);
 }
 
+export function isHtmlPath(path: string): boolean {
+  return /\.html?$/i.test(path);
+}
+
 function resolvePierreThemeType(): 'dark' | 'light' | 'system' {
   if (typeof document === 'undefined') return 'dark';
   const t = document.documentElement.dataset.theme;
@@ -75,7 +79,7 @@ export function WorkspaceFilePanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<VersionViewMode>('current');
-  const [markdownPreview, setMarkdownPreview] = useState(false);
+  const [renderedPreview, setRenderedPreview] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -116,7 +120,7 @@ export function WorkspaceFilePanel({
 
   useEffect(() => {
     setViewMode('current');
-    setMarkdownPreview(false);
+    setRenderedPreview(false);
     setMenuOpen(false);
     setCopied(false);
     if (copyTimerRef.current) {
@@ -155,7 +159,11 @@ export function WorkspaceFilePanel({
 
   const themeType = useMemo(() => resolvePierreThemeType(), [activePath, viewMode]);
   const isMarkdown = isMarkdownPath(activePath);
-  const showRenderedMarkdown = isMarkdown && viewMode === 'current' && markdownPreview;
+  const isHtml = isHtmlPath(activePath);
+  const canPreview = isMarkdown || isHtml;
+  const showRenderedMarkdown = isMarkdown && viewMode === 'current' && renderedPreview;
+  const showRenderedHtml = isHtml && viewMode === 'current' && renderedPreview;
+  const showRendered = showRenderedMarkdown || showRenderedHtml;
   const hasCurrentContent = Boolean(history?.exists && history.currentContent !== null);
   const versions = history?.versions ?? [];
   const latestVersion = versions[0]?.versionNumber ?? 1;
@@ -174,7 +182,11 @@ export function WorkspaceFilePanel({
 
   function handleDownload() {
     if (!history?.exists || history.currentContent === null) return;
-    const mimeType = isMarkdown ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8';
+    const mimeType = isMarkdown
+      ? 'text/markdown;charset=utf-8'
+      : isHtml
+        ? 'text/html;charset=utf-8'
+        : 'text/plain;charset=utf-8';
     const blob = new Blob([history.currentContent], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -274,33 +286,49 @@ export function WorkspaceFilePanel({
         </span>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {isMarkdown && (
+          {canPreview && (
             <button
               type="button"
               onClick={() => {
                 if (viewMode !== 'current') {
                   setViewMode('current');
-                  setMarkdownPreview(true);
+                  setRenderedPreview(true);
                   setMenuOpen(false);
                 } else {
-                  setMarkdownPreview((prev) => !prev);
+                  setRenderedPreview((prev) => !prev);
                 }
               }}
-              aria-pressed={showRenderedMarkdown}
-              aria-label={showRenderedMarkdown ? 'View raw markdown source' : 'Toggle markdown viewer'}
-              title={showRenderedMarkdown ? 'View raw markdown source' : 'View rendered markdown'}
+              aria-pressed={showRendered}
+              aria-label={
+                isHtml
+                  ? showRenderedHtml
+                    ? 'View raw HTML source'
+                    : 'Toggle HTML preview'
+                  : showRenderedMarkdown
+                    ? 'View raw markdown source'
+                    : 'Toggle markdown viewer'
+              }
+              title={
+                isHtml
+                  ? showRenderedHtml
+                    ? 'View raw HTML source'
+                    : 'View rendered HTML'
+                  : showRenderedMarkdown
+                    ? 'View raw markdown source'
+                    : 'View rendered markdown'
+              }
               className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                showRenderedMarkdown
+                showRendered
                   ? 'border-[var(--accent)]/50 bg-[var(--accent)]/10 text-[var(--accent)] hover:border-[var(--accent)]/70'
                   : 'border-[var(--border)] bg-[var(--card)] text-[var(--text)] hover:border-[var(--text)]/30'
               }`}
             >
-              {showRenderedMarkdown ? (
+              {showRendered ? (
                 <Code size={12} />
               ) : (
                 <Eye size={12} className="text-[var(--muted)]" />
               )}
-              <span>{showRenderedMarkdown ? 'Source' : 'View'}</span>
+              <span>{showRendered ? 'Source' : 'View'}</span>
             </button>
           )}
 
@@ -406,10 +434,14 @@ export function WorkspaceFilePanel({
 
       {/* Body */}
       <div
-        className={`min-h-0 flex-1 overflow-y-auto ${
-          viewMode === 'current' && !error && history?.exists && history.currentContent !== null
-            ? 'bg-[var(--bg)]'
-            : 'p-3'
+        className={`min-h-0 flex-1 ${
+          showRenderedHtml
+            ? 'overflow-hidden bg-[var(--bg)]'
+            : `overflow-y-auto ${
+                viewMode === 'current' && !error && history?.exists && history.currentContent !== null
+                  ? 'bg-[var(--bg)]'
+                  : 'p-3'
+              }`
         }`}
       >
         {loading && !history ? (
@@ -427,6 +459,14 @@ export function WorkspaceFilePanel({
               <div className="min-h-full bg-[var(--bg)] p-4 text-sm text-[var(--text)]">
                 <MarkdownRenderer text={history.currentContent} />
               </div>
+            ) : showRenderedHtml ? (
+              <iframe
+                title={`HTML preview: ${basename(activePath)}`}
+                srcDoc={history.currentContent}
+                sandbox="allow-scripts allow-forms"
+                referrerPolicy="no-referrer"
+                className="h-full w-full border-0 bg-white"
+              />
             ) : (
               <div className="min-h-full bg-[var(--bg)]">
                 <PierreFile
