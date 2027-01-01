@@ -193,6 +193,14 @@ export class DockerHarnessManager {
     if (!/^[a-zA-Z0-9_-]+$/.test(connectionId)) throw new Error("Invalid connection ID");
     const netName = await this.ensureNetwork();
     const name = `erneste-${connectionId}`;
+    const existingStatus = await this.getStatus(connectionId);
+    if (existingStatus === "running") {
+      this.touch(connectionId);
+      return name;
+    }
+    if (existingStatus && existingStatus !== "missing") {
+      await this.docker("rm", "-f", name);
+    }
     const proxyHost = this.options.proxyHost ?? "host.docker.internal";
     const proxyUrl = new URL(this.options.proxyUrl);
     proxyUrl.hostname = proxyHost;

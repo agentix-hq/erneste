@@ -101,14 +101,16 @@ test("docker command includes isolation and mounts", async () => {
     },
   });
   await manager.startInstance("opencode", "agent", "/workspace");
-  expect(calls[1]).toContain("--internal");
-  expect(calls[2]).toContain("erneste-auth-opencode:/home/agent");
-  expect(calls[2]).toContain("--add-host=host.docker.internal:host-gateway");
-  expect(calls[2]).toContain("HOME=/home/agent");
-  expect(calls[2]).toContain("XDG_CONFIG_HOME=/home/agent/.config");
-  expect(calls[2]).toContain("XDG_DATA_HOME=/home/agent/.local/share");
-  expect(calls[2]).toContain("/workspace:/agents/agent:ro");
-  expect(calls[2]).toContain("HTTP_PROXY=http://host.docker.internal:8080");
+  const netCreateCall = calls.find((c) => c[1] === "network" && c[2] === "create");
+  const runCall = calls.find((c) => c[1] === "run");
+  expect(netCreateCall).toContain("--internal");
+  expect(runCall).toContain("erneste-auth-opencode:/home/agent");
+  expect(runCall).toContain("--add-host=host.docker.internal:host-gateway");
+  expect(runCall).toContain("HOME=/home/agent");
+  expect(runCall).toContain("XDG_CONFIG_HOME=/home/agent/.config");
+  expect(runCall).toContain("XDG_DATA_HOME=/home/agent/.local/share");
+  expect(runCall).toContain("/workspace:/agents/agent:ro");
+  expect(runCall).toContain("HTTP_PROXY=http://host.docker.internal:8080");
   const custom = new DockerManager({
     runner,
     proxyUrl: "http://proxy:8080",
@@ -286,4 +288,76 @@ test("buildDockerRunArgs uses bind-mounted authDir when provided and named volum
   });
   expect(withBindDir).toContain("/srv/erneste-data/sandbox-auth/antigravity:/home/agent");
   expect(withBindDir).not.toContain("erneste-auth-antigravity:/home/agent");
+});
+
+test("startInstance removes stale exited container before docker run", async () => {
+  const calls: string[][] = [];
+  const runner = {
+    async run(args: string[]) {
+      calls.push(args);
+      if (args[1] === "network" && args[2] === "inspect") {
+        return { exitCode: 0, stdout: '[{"Internal":true}]', stderr: "" };
+      }
+      if (args[1] === "inspect") {
+        return { exitCode: 0, stdout: "exited\n", stderr: "" };
+      }
+      return { exitCode: 0, stdout: "", stderr: "" };
+    },
+  };
+  const manager = new DockerManager({
+    runner,
+    proxyUrl: "http://proxy:8080",
+    mcpUrl: "http://gateway:3000",
+    images: {
+      opencode: "image",
+      codex: "image",
+      antigravity: "image",
+      fx: "image",
+      pi: "image",
+      claude: "image",
+    },
+  });
+
+  const name = await manager.startInstance("antigravity", "agent", "/workspace");
+  expect(name).toBe("erneste-antigravity");
+  const rmIndex = calls.findIndex(
+    (c) => c[1] === "rm" && c[2] === "-f" && c[3] === "erneste-antigravity",
+  );
+  const runIndex = calls.findIndex((c) => c[1] === "run");
+  expect(rmIndex).toBeGreaterThan(-1);
+  expect(runIndex).toBeGreaterThan(rmIndex);
+});
+
+test("startInstance reuses already-running container without recreating", async () => {
+  const calls: string[][] = [];
+  const runner = {
+    async run(args: string[]) {
+      calls.push(args);
+      if (args[1] === "network" && args[2] === "inspect") {
+        return { exitCode: 0, stdout: '[{"Internal":true}]', stderr: "" };
+      }
+      if (args[1] === "inspect") {
+        return { exitCode: 0, stdout: "running\n", stderr: "" };
+      }
+      return { exitCode: 0, stdout: "", stderr: "" };
+    },
+  };
+  const manager = new DockerManager({
+    runner,
+    proxyUrl: "http://proxy:8080",
+    mcpUrl: "http://gateway:3000",
+    images: {
+      opencode: "image",
+      codex: "image",
+      antigravity: "image",
+      fx: "image",
+      pi: "image",
+      claude: "image",
+    },
+  });
+
+  const name = await manager.startInstance("antigravity", "agent", "/workspace");
+  expect(name).toBe("erneste-antigravity");
+  expect(calls.some((c) => c[1] === "rm")).toBe(false);
+  expect(calls.some((c) => c[1] === "run")).toBe(false);
 });
