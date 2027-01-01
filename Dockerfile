@@ -22,9 +22,9 @@ RUN bun run --cwd apps/web build
 FROM oven/bun:1-debian AS runtime
 WORKDIR /app
 
-# Install Docker CLI so Erneste can manage harness sandboxes via mounted /var/run/docker.sock
+# Install Docker CLI and git (for bare Git View workspaces and Git-based skills)
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl docker.io \
+  && apt-get install -y --no-install-recommends ca-certificates curl docker.io git \
   && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /app/package.json /app/bun.lock ./
