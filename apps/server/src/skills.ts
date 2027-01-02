@@ -85,7 +85,7 @@ When creating a standalone document, report, note, spec, or draft for the user:
 const BROWSER_SKILL_CONTENT = `---
 name: Built-in Browser
 slug: browser
-description: Browse web pages using Erneste's built-in server browser with accessibility-tree-first perception and human handoff.
+description: Browse web pages using Erneste's built-in server browser with accessibility-tree-first perception and Browser Control Transfer.
 minContextTier: compact
 ---
 
@@ -93,11 +93,14 @@ minContextTier: compact
 
 When using the built-in server browser (\`browser_*\` tools):
 
-1. Start with \`browser_open\` (or \`browser_status\` to check existing tabs).
-2. Prefer **accessibility-tree-first perception**: call \`browser_snapshot\` to inspect page content and get ephemeral \`aria-ref\` locators (e.g. \`e12\`) before calling \`browser_act\`. Only request screenshots when visual layout matters.
-3. Ephemeral \`aria-ref\` locators are invalidated on navigation, a new snapshot, or ownership handoff—always re-snapshot after navigation or handoff.
-4. **Human handoff**: If you encounter a login wall, 2FA prompt, or CAPTCHA, never attempt to bypass it. Call \`browser_request_handoff\` with a clear reason so the user can click **Take Over** in the right panel, complete the step, and click **Hand Back**.
-5. Close tabs you no longer need with \`browser_close\`.
+1. Start with \`browser_open\` (supports \`reuseExistingTab\`, \`background\`, and named \`profileId\`) or \`browser_status\` to check open tabs.
+2. Prefer **accessibility-tree-first perception**: call \`browser_snapshot\` to inspect page content and get ephemeral \`aria-ref\` locators (e.g. \`e12\`) before calling \`browser_act\`. Pass \`includeImage: true\` only when visual layout matters, or \`save: true\` to archive to the Library.
+3. Ephemeral \`aria-ref\` locators are invalidated on navigation, a new snapshot, or **Browser Control Transfer**—always re-snapshot after navigation or control transfer.
+4. Use \`browser_wait_for\` after actions that trigger async loading, \`browser_dialog\` for JS alert/confirm/prompt dialogs, \`browser_resize\` (\`fill\`, \`freeform\`, or presets), and \`browser_set_appearance\` for light/dark emulation.
+5. \`browser_act\` supports human-like pacing (\`humanLike: true\`, optional \`delayMs\`) when interacting with realistic UIs.
+6. **Browser Control Transfer (user-only auth)**: If you encounter a login wall, 2FA prompt, HTTP Basic/Digest Auth challenge, or CAPTCHA, never attempt to guess credentials or bypass it. Call \`browser_request_handoff\` with a clear reason so the user can click **Take Over** in the right panel, complete the step, and click **Hand Back**.
+7. High-risk actions (\`browser_evaluate\`, \`browser_download\`) are \`ask\`/\`deny\` by default and respect the active **Tool Policy** and Composer mode.
+8. Close tabs you no longer need with \`browser_close\`.
 `;
 
 export const BUILTIN_SKILLS: readonly Skill[] = [
@@ -134,7 +137,7 @@ export const BUILTIN_SKILLS: readonly Skill[] = [
     sourceId: BUILTIN_SOURCE_ID,
     slug: 'browser',
     name: 'Built-in Browser',
-    description: 'Browse web pages using Erneste\'s built-in server browser with accessibility-tree-first perception and human handoff.',
+    description: 'Browse web pages using Erneste\'s built-in server browser with accessibility-tree-first perception and Browser Control Transfer.',
     content: BROWSER_SKILL_CONTENT,
     sourcePath: null,
     minContextTier: 'compact',

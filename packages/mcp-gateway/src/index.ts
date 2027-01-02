@@ -19,4 +19,3 @@ export * from './starter-plugins/obsidian';
 export * from './starter-plugins/home-assistant';
 export * from './starter-plugins/imap';
 export * from './starter-plugins/caldav';
-export * from './starter-plugins/opencode-browse';

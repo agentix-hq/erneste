@@ -119,37 +119,6 @@
     ]
   },
   {
-    "id": "opencode-browse",
-    "name": "OpenCode Browse",
-    "description": "Headless browser automation for opening URLs, extracting text, and taking screenshots.",
-    "version": "1.0.0",
-    "sha256": "cc9190a76a50aba5c43166ec22072d4ddbd5e05c8bedd0a629842ef5347c5fb8",
-    "requestedAccess": ["network:http", "browser:automation"],
-    "config": [],
-    "secrets": [],
-    "configFields": [
-      {
-        "name": "baseUrl",
-        "required": false,
-        "default": "http://127.0.0.1:9222",
-        "description": "Browser automation endpoint URL"
-      },
-      {
-        "name": "headless",
-        "required": false,
-        "default": "true",
-        "description": "Run browser in headless mode (true/false)"
-      }
-    ],
-    "secretFields": [
-      {
-        "name": "apiKey",
-        "required": false,
-        "description": "Optional API key for remote browser service"
-      }
-    ]
-  },
-  {
     "id": "weather",
     "name": "Weather",
     "description": "Get current weather and forecasts via Open-Meteo (no API key required).",

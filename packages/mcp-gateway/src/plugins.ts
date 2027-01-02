@@ -8,7 +8,6 @@ import { obsidianPlugin } from './starter-plugins/obsidian';
 import { createHttpHomeAssistantAdapter, homeAssistantPlugin } from './starter-plugins/home-assistant';
 import { imapPlugin } from './starter-plugins/imap';
 import { caldavPlugin } from './starter-plugins/caldav';
-import { opencodeBrowsePlugin } from './starter-plugins/opencode-browse';
 import { weatherPlugin } from './starter-plugins/weather';
 import type { ConnectorToolTransport } from './remote-mcp';
 
@@ -402,14 +401,6 @@ export class PluginHost implements ConnectorToolTransport {
           username: config.username!,
         },
         { password: decryptSecret(secrets.password!, key) },
-      );
-    } else if (id === 'opencode-browse' && !resolvedEntrypoint) {
-      plugin = opencodeBrowsePlugin(
-        {
-          baseUrl: config.baseUrl,
-          headless: config.headless,
-        },
-        { apiKey: secrets.apiKey ? decryptSecret(secrets.apiKey, key) : undefined },
       );
     } else if (id === 'weather' && !resolvedEntrypoint) {
       plugin = weatherPlugin({ defaultCity: config.defaultCity }, fetcher);

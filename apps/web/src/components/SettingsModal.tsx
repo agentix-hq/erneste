@@ -1,4 +1,5 @@
 import { VoiceSettings } from './VoiceSettings';
+import { BrowserProfilesSettings } from './BrowserProfilesSettings';
 import { InternalGenerationJobEditor } from './InternalGenerationJobEditor';
 
 const DEFAULT_SUMMARY_PROMPT =
@@ -170,7 +171,7 @@ export function SettingsModal({
     timeoutMs: 8000,
   });
   const [directProviders, setDirectProviders] = useState<DirectApiProvider[]>([]);
-  const [sessionsTab, setSessionsTab] = useState<'defaults' | 'voice'>('defaults');
+  const [sessionsTab, setSessionsTab] = useState<'defaults' | 'voice' | 'browser'>('defaults');
   const [dispatchTab, setDispatchTab] = useState<'routers' | 'pipelines'>('routers');
   const [toolsTab, setToolsTab] = useState<'server' | 'remote'>('server');
   const [pluginTestResults, setPluginTestResults] = useState<
@@ -1122,7 +1123,7 @@ export function SettingsModal({
               <TabsContent value="Sessions" className="space-y-4">
                 <div className="border-b border-[var(--border)]">
                   <div className="flex w-full items-center justify-center gap-1" role="tablist" aria-label="Sessions sections">
-                    {(['defaults', 'voice'] as const).map((tabKey) => {
+                    {(['defaults', 'voice', 'browser'] as const).map((tabKey) => {
                       const active = sessionsTab === tabKey;
                       return (
                         <button
@@ -1142,7 +1143,7 @@ export function SettingsModal({
                             marginBottom: -1,
                           }}
                         >
-                          {tabKey === 'defaults' ? 'Defaults' : 'Voice'}
+                          {tabKey === 'defaults' ? 'Defaults' : tabKey === 'voice' ? 'Voice' : 'Browser Profiles'}
                         </button>
                       );
                     })}
@@ -1150,6 +1151,8 @@ export function SettingsModal({
                 </div>
                 {sessionsTab === 'voice' ? (
                   <VoiceSettings mode="providers" />
+                ) : sessionsTab === 'browser' ? (
+                  <BrowserProfilesSettings />
                 ) : (
                   <div className="space-y-4">
                 <div>

@@ -148,10 +148,10 @@ Slices **02** and **03** can run in parallel once **01** lands.
 
 ## Progress
 
-- [ ] Slice 01: Playwright Browser Worker, Persistent Profiles & Dual-Layer SSRF
-- [ ] Slice 02: Persistent CDP Screencast & Opt-in Auth-Proxied noVNC
-- [ ] Slice 03: Expanded Browser Tools, Library Transfers & Legacy Cleanup
-- [ ] Slice 04: Settings Browser Profiles UI, Egress Allowlist & Live Verification
+- [x] Slice 01: Playwright Browser Worker (tested & wired with `ghcr.io/context-dot-dev/blood-browser:latest`), Persistent Profiles & Dual-Layer SSRF
+- [x] Slice 02: Persistent CDP Screencast & Opt-in Auth-Proxied noVNC
+- [x] Slice 03: Expanded Browser Tools, Library Transfers & Legacy Cleanup
+- [x] Slice 04: Settings Browser Profiles UI, Egress Allowlist & Live Verification
 
 ## Delivery
 
