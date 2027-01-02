@@ -48,6 +48,6 @@ Canonical domain terminology for **Erneste**. Use these terms consistently acros
 ## Built-in Browser
 
 - **Browser Worker**: A dedicated, server-side browser runtime isolated from **Harness Instance (Sandbox)** containers that executes page navigation, perception, interaction, and live streaming on behalf of **Sessions** and **Bots**.
-- **Browser Profile**: A user-owned, named persistent browser state (cookies, local storage, logins) that can be bound to a **Bot** or **Session**; ad-hoc **Sessions** without a bound profile run ephemerally. Not shared across users.
+- **Browser Profile**: A user-owned, named persistent browser state (cookies, local storage, logins) that can be bound to a **Bot**, **Project**, or **Session**; ad-hoc **Sessions** without a bound profile run ephemerally. Not shared across users.
 - **Browser Tab**: A single isolated page tracked within a **Session** or **Bot**, carrying an ownership state (`agent`, `user`, or `unclaimed`), an optional **Browser Profile**, and ephemeral accessibility locators invalidated on navigation, new snapshot, or control transfer.
 - **Browser Control Transfer**: Temporarily transferring interactive control of a **Browser Tab** between the agent and the user (**Take Over** / **Hand Back**)—for example, to complete logins, 2FA, or CAPTCHAs. Distinct from **Handoff**, which switches a **Session** to a different **Harness Instance (Sandbox)** mid-thread.

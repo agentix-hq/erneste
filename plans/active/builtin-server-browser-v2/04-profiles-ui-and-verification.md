@@ -5,12 +5,12 @@
 
 ## Deliverable
 
-Add **Settings → Browser Profiles** UI for managing persistent **Browser Profiles**, **Bot**/**Session** bindings, and the deployment SSRF hostname allowlist, then run full live E2E + visual screenshot verification and update `ARCHITECTURE.md`.
+Add **Settings → Browser Profiles** UI for managing persistent **Browser Profiles**, **Bot** / **Project** / **Session** bindings, and the deployment SSRF hostname allowlist, then run full live E2E + visual screenshot verification and update `ARCHITECTURE.md`.
 
 ## Acceptance Criteria
 
 - Users can create, rename, clear cookies/storage (with confirmation), and delete named **Browser Profiles** (with confirmation), seeing disk usage and active tab counts.
-- Bots and Sessions can be bound to a specific user-owned named profile (or left ephemeral).
+- **Bots**, **Projects**, and **Sessions** can be bound to a specific user-owned named profile (or left ephemeral).
 - Deployment admins can view and edit the SSRF hostname allowlist with clear warnings about allowing private/LAN hosts.
 - Live E2E test suite passes against a running `browser-worker` container.
 - Rendered screenshots of `BrowserPanel` (CDP live, Take Over active, handoff alert banner, noVNC disabled/enabled state) and Settings → Browser Profiles are captured and visually inspected.
