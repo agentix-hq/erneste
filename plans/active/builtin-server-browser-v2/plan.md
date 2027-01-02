@@ -1,10 +1,10 @@
 ---
 title: Built-in Server Browser v2 (Hardened Playwright Worker & Full UX)
-status: reviewed
+status: in-progress
 created: 2027-01-02
 updated: 2027-01-02
 draft_completed: true
-implementation_approved: false
+implementation_approved: true
 issues: [81]
 supersedes: plans/active/builtin-server-browser.md
 ---
