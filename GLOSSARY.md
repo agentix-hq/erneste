@@ -44,3 +44,10 @@ Canonical domain terminology for **Erneste**. Use these terms consistently acros
 - **Erneste Bridge**: A manually launched companion app/daemon on a personal machine (e.g., native macOS menu-bar app) that connects outbound to Erneste over WebSocket to execute allowlisted **Plugin** commands remotely, enforcing its own local per-plugin command grants.
 - **Skill-Only Tool**: A tool or **Plugin** configured in an **Agent Profile**'s permissions to remain hidden from default context and unavailable to autonomous agent turns, activated only when the user manually invokes a skill that declares it.
 - **Static Pipeline**: A fast-path, multi-step voice command handler exposed by a **Plugin** that matches spoken patterns and extracts slots, runs plugin-owned resolution logic (such as fuzzy entity lookup), invokes tools through the **MCP Gateway** and **Permission Layer**, and returns a concise spoken reply without starting a full **Harness** turn.
+
+## Built-in Browser
+
+- **Browser Worker**: A dedicated, server-side browser runtime isolated from **Harness Instance (Sandbox)** containers that executes page navigation, perception, interaction, and live streaming on behalf of **Sessions** and **Bots**.
+- **Browser Profile**: A user-owned, named persistent browser state (cookies, local storage, logins) that can be bound to a **Bot**, **Project**, or **Session**; ad-hoc **Sessions** without a bound profile run ephemerally. Not shared across users.
+- **Browser Tab**: A single isolated page tracked within a **Session** or **Bot**, carrying an ownership state (`agent`, `user`, or `unclaimed`), an optional **Browser Profile**, and ephemeral accessibility locators invalidated on navigation, new snapshot, or control transfer.
+- **Browser Control Transfer**: Temporarily transferring interactive control of a **Browser Tab** between the agent and the user (**Take Over** / **Hand Back**)—for example, to complete logins, 2FA, or CAPTCHAs. Distinct from **Handoff**, which switches a **Session** to a different **Harness Instance (Sandbox)** mid-thread.

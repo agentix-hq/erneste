@@ -16,7 +16,10 @@ services:
       ERNESTE_PROXY_BIND_HOST: "0.0.0.0"
       ERNESTE_PROXY_URL: ${ERNESTE_PROXY_URL:-http://host.docker.internal:8080}
       BROWSER_WORKER_CDP_URL: ${BROWSER_WORKER_CDP_URL:-http://browser-worker:9222}
+      BROWSER_WORKER_TOKEN: ${BLOOD_BROWSER_TOKEN:-}
       BROWSER_PROFILES_DIR: /data/browser-profiles
+      BROWSER_ALLOWLIST_HOSTS: ${BROWSER_ALLOWLIST_HOSTS:-}
+      BROWSER_WORKER_NOVNC_URL: ${BROWSER_WORKER_NOVNC_URL:-}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in your environment or .env}
       ERNESTE_SECRET_KEY: ${ERNESTE_SECRET_KEY:?Set ERNESTE_SECRET_KEY in your environment or .env}
     extra_hosts:
@@ -24,6 +27,9 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${ERNESTE_DATA_DIR:-./data}:/data
+    networks:
+      - default
+      - erneste-browser
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3001/api/health"]
       interval: 30s
@@ -32,14 +38,32 @@ services:
       start_period: 10s
 
   browser-worker:
-    image: chromedp/headless-shell:latest
+    image: ${BROWSER_WORKER_IMAGE:-ghcr.io/context-dot-dev/blood-browser:latest}
     container_name: erneste-browser-worker
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      BLOOD_BROWSER_TOKEN: ${BLOOD_BROWSER_TOKEN:-}
+    networks:
+      - erneste-browser
+
+  browser-novnc:
+    image: ${BROWSER_NOVNC_IMAGE:-ghcr.io/browserless/chromium:latest}
+    container_name: erneste-browser-novnc
+    profiles: ["novnc"]
+    restart: unless-stopped
     shm_size: "1gb"
-    volumes:
-      - ${ERNESTE_DATA_DIR:-./data}/browser-profiles:/data/browser-profiles
-    command:
-      - "--remote-debugging-address=0.0.0.0"
-      - "--remote-debugging-port=9222"
-      - "--no-sandbox"
-      - "--disable-dev-shm-usage"
+    environment:
+      CONCURRENT: "1"
+    networks:
+      - erneste-browser
+
+networks:
+  erneste-browser:
+    driver: bridge

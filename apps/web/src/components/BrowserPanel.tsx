@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Globe,
   Hand,
+  Lock,
   Monitor,
   Plus,
   RotateCw,
@@ -20,8 +21,13 @@ export interface BrowserTabInfo {
   title: string;
   owner: 'agent' | 'user' | 'unclaimed';
   viewerMode: 'cdp' | 'novnc';
-  handoffRequested: { reason: string; requestedAt: string } | null;
+  handoffRequested: { reason: string; kind?: string; requestedAt: string } | null;
   novncUrl: string | null;
+  novncAvailable?: boolean;
+  novncLockedByTabId?: string | null;
+  viewport?: { width: number; height: number; mode: 'fill' | 'freeform' };
+  colorScheme?: 'light' | 'dark' | 'system';
+  recordingActive?: boolean;
   createdAt: string;
   lastActivityAt: string;
 }
@@ -178,10 +184,28 @@ export function BrowserPanel({ sessionId, onClose }: BrowserPanelProps) {
   async function handleToggleViewerMode() {
     if (!activeTab) return;
     const nextMode = activeTab.viewerMode === 'cdp' ? 'novnc' : 'cdp';
+    setError(null);
     const res = await fetch(`/api/browser/tabs/${encodeURIComponent(activeTab.tabId)}/viewer-mode`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode: nextMode }),
+    });
+    const data = (await res.json()) as { tab?: BrowserTabInfo; error?: string };
+    if (!res.ok) {
+      setError(data.error ?? 'Unable to switch viewer mode');
+      return;
+    }
+    if (data.tab) {
+      setTabs((prev) => prev.map((t) => (t.tabId === data.tab!.tabId ? data.tab! : t)));
+    }
+  }
+
+  async function handleResizePreset(preset: 'desktop' | 'tablet' | 'mobile') {
+    if (!activeTab) return;
+    const res = await fetch(`/api/browser/tabs/${encodeURIComponent(activeTab.tabId)}/resize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ preset }),
     });
     if (res.ok) {
       const data = (await res.json()) as { tab: BrowserTabInfo };
@@ -192,8 +216,10 @@ export function BrowserPanel({ sessionId, onClose }: BrowserPanelProps) {
   function forwardMouse(eventType: 'mousePressed' | 'mouseReleased', e: React.MouseEvent<HTMLDivElement>) {
     if (!activeTab || activeTab.owner !== 'user' || !viewportRef.current || !wsRef.current) return;
     const rect = viewportRef.current.getBoundingClientRect();
-    const x = Math.round(((e.clientX - rect.left) / rect.width) * 1280);
-    const y = Math.round(((e.clientY - rect.top) / rect.height) * 800);
+    const vw = activeTab.viewport?.width ?? 1280;
+    const vh = activeTab.viewport?.height ?? 800;
+    const x = Math.round(((e.clientX - rect.left) / rect.width) * vw);
+    const y = Math.round(((e.clientY - rect.top) / rect.height) * vh);
     wsRef.current.send(
       JSON.stringify({
         type: 'mouse',
@@ -220,6 +246,10 @@ export function BrowserPanel({ sessionId, onClose }: BrowserPanelProps) {
     );
   }
 
+  const novncDisabled = activeTab ? activeTab.novncAvailable === false : true;
+  const novncLockedElsewhere =
+    Boolean(activeTab?.novncLockedByTabId) && activeTab?.novncLockedByTabId !== activeTab?.tabId;
+
   return (
     <aside
       aria-label="Built-in Browser"
@@ -235,15 +265,28 @@ export function BrowserPanel({ sessionId, onClose }: BrowserPanelProps) {
               {activeTab.profileId}
             </span>
           )}
+          {activeTab?.owner === 'user' && (
+            <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400">
+              <Lock size={9} />
+              You control
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-1">
           {activeTab && (
             <>
               <button
                 type="button"
+                disabled={(novncDisabled && activeTab.viewerMode === 'cdp') || novncLockedElsewhere}
                 onClick={handleToggleViewerMode}
-                title="Switch stream mode (CDP screencast / noVNC)"
-                className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                title={
+                  novncDisabled
+                    ? 'noVNC viewer is not enabled (enable the Compose "novnc" profile)'
+                    : novncLockedElsewhere
+                      ? 'noVNC display is currently locked by another tab'
+                      : 'Switch stream mode (CDP screencast / noVNC)'
+                }
+                className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <Monitor size={12} />
                 {activeTab.viewerMode === 'cdp' ? 'CDP' : 'noVNC'}
@@ -251,6 +294,7 @@ export function BrowserPanel({ sessionId, onClose }: BrowserPanelProps) {
               <button
                 type="button"
                 onClick={handleToggleOwnership}
+                title="Browser Control Transfer"
                 className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
                   activeTab.owner === 'user'
                     ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30'
@@ -260,7 +304,7 @@ export function BrowserPanel({ sessionId, onClose }: BrowserPanelProps) {
                 {activeTab.owner === 'user' ? (
                   <>
                     <UserCheck size={12} />
-                    Hand Back
+                    Hand Back to Agent
                   </>
                 ) : (
                   <>
@@ -328,12 +372,37 @@ export function BrowserPanel({ sessionId, onClose }: BrowserPanelProps) {
         </button>
       </form>
 
-      {/* Handoff Banner */}
+      {/* Viewport Preset Strip */}
+      {activeTab && (
+        <div className="flex items-center justify-between border-b border-border px-3 py-1 text-[10px] text-muted-foreground">
+          <span>
+            {activeTab.viewport ? `${activeTab.viewport.width}×${activeTab.viewport.height}` : '1280×800'}
+            {activeTab.recordingActive ? ' • REC' : ''}
+          </span>
+          <div className="flex items-center gap-1">
+            {(['desktop', 'tablet', 'mobile'] as const).map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => void handleResizePreset(preset)}
+                className="rounded px-1.5 py-0.5 capitalize hover:bg-muted hover:text-foreground"
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Browser Control Transfer Banner */}
       {activeTab?.handoffRequested && (
         <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
           <div className="flex items-center gap-2 min-w-0">
             <ShieldAlert size={14} className="shrink-0 text-amber-400" />
-            <span className="truncate">{activeTab.handoffRequested.reason}</span>
+            <span className="truncate">
+              {activeTab.handoffRequested.kind === 'http_auth' ? 'HTTP Auth: ' : ''}
+              {activeTab.handoffRequested.reason}
+            </span>
           </div>
           <button
             type="button"
@@ -370,7 +439,7 @@ export function BrowserPanel({ sessionId, onClose }: BrowserPanelProps) {
             </p>
           </div>
         ) : activeTab.viewerMode === 'novnc' ? (
-          activeTab.novncUrl ? (
+          activeTab.novncUrl && activeTab.novncAvailable ? (
             <iframe
               src={activeTab.novncUrl}
               title="Browser noVNC Stream"
@@ -378,8 +447,8 @@ export function BrowserPanel({ sessionId, onClose }: BrowserPanelProps) {
             />
           ) : (
             <div className="px-6 text-center text-xs text-muted-foreground">
-              noVNC stream URL is not configured. Set <code className="rounded bg-muted px-1">BROWSER_WORKER_NOVNC_URL</code>{' '}
-              or switch back to CDP mode.
+              noVNC viewer is unavailable. Enable the Docker Compose <code className="rounded bg-muted px-1">novnc</code>{' '}
+              profile or switch back to CDP mode.
             </div>
           )
         ) : frameSrc ? (

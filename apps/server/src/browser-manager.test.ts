@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { BrowserManager, type BrowserDriver } from './browser-manager';
+import { BrowserManager, isBlockedByDnsOrHost, type BrowserDriver } from './browser-manager';
 
 function createMockDriver(): BrowserDriver & { calls: string[] } {
   const pages = new Map<string, { url: string; title: string }>();
@@ -116,5 +116,74 @@ describe('BrowserManager', () => {
     expect(updated.owner).toBe('unclaimed');
     expect(updated.handoffRequested?.reason).toBe('Complete 2FA login');
     expect(events.some((e) => e.event === 'browser_handoff_requested')).toBe(true);
+  });
+
+  test('isBlockedByDnsOrHost blocks DNS-rebinding and private IPv4/IPv6 addresses unless allowlisted', async () => {
+    const privateRes = await isBlockedByDnsOrHost(
+      'https://rebind.evil.test/',
+      [],
+      async () => [{ address: '169.254.169.254' }],
+    );
+    expect(privateRes.blocked).toBe(true);
+
+    const v6Mapped = await isBlockedByDnsOrHost(
+      'https://v6.evil.test/',
+      [],
+      async () => [{ address: '::ffff:127.0.0.1' }],
+    );
+    expect(v6Mapped.blocked).toBe(true);
+
+    const allowed = await isBlockedByDnsOrHost(
+      'http://homeassistant.local:8123/',
+      ['*.local'],
+      async () => [{ address: '192.168.1.50' }],
+    );
+    expect(allowed.blocked).toBe(false);
+  });
+
+  test('manages persistent Browser Profile CRUD, exclusive noVNC lock, and allowlist', async () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), 'erneste-browser-profiles-'));
+    try {
+      const driver = createMockDriver();
+      const manager = new BrowserManager({
+        driver,
+        profilesDir: tmp,
+        novncBaseUrl: 'http://browser-novnc:3000',
+      });
+
+      const created = manager.createProfile({
+        name: 'Homelab Admin',
+        scope: 'project',
+        boundTargetId: 'proj-1',
+      });
+      expect(created.scope).toBe('project');
+      expect(created.boundTargetId).toBe('proj-1');
+      expect(manager.listProfiles()).toHaveLength(1);
+
+      const renamed = manager.renameProfile(created.profileId, { name: 'Homelab Ops' });
+      expect(renamed.name).toBe('Homelab Ops');
+
+      const tab1 = await manager.openTab({ sessionId: 's1', url: 'https://example.com', profileId: created.profileId });
+      const tab2 = await manager.openTab({ sessionId: 's2', url: 'https://example.org' });
+
+      // Exclusive noVNC lock
+      const switched = manager.setViewerMode(tab1.tabId, 'novnc');
+      expect(switched.viewerMode).toBe('novnc');
+      expect(() => manager.setViewerMode(tab2.tabId, 'novnc')).toThrow(/locked by another tab/);
+
+      // Releasing lock lets tab2 acquire it
+      manager.setViewerMode(tab1.tabId, 'cdp');
+      expect(manager.setViewerMode(tab2.tabId, 'novnc').viewerMode).toBe('novnc');
+
+      // Allowlist persistence
+      expect(manager.setAllowlistedHosts(['HomeAssistant.local', 'homeassistant.local'])).toEqual([
+        'homeassistant.local',
+      ]);
+
+      await manager.deleteProfile(created.profileId);
+      expect(manager.listProfiles()).toHaveLength(0);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

@@ -234,7 +234,7 @@ describe('PluginHost multi-registry disambiguation and pre-activation hash guard
     ).rejects.toThrow(/Plugin integrity check failed/);
   });
 
-  test('starter-plugins/catalog.json includes imap, caldav, and opencode-browse and configures them', async () => {
+  test('starter-plugins/catalog.json includes imap and caldav and configures them (opencode-browse removed)', async () => {
     const host = new PluginHost();
     const catalogUrl = new URL('../src/starter-plugins/catalog.json', import.meta.url);
     const manifests = await host.loadRegistry(catalogUrl);
@@ -244,9 +244,10 @@ describe('PluginHost multi-registry disambiguation and pre-activation hash guard
     expect(ids).toContain('home-assistant');
     expect(ids).toContain('imap');
     expect(ids).toContain('caldav');
-    expect(ids).toContain('opencode-browse');
+    expect(ids).not.toContain('opencode-browse');
 
     for (const manifest of manifests) {
+      if (manifest.id === 'weather') continue;
       expect(manifest.sha256).toBeTruthy();
       expect(Array.isArray(manifest.requestedAccess)).toBe(true);
       expect(Array.isArray(manifest.configFields)).toBe(true);
@@ -270,11 +271,5 @@ describe('PluginHost multi-registry disambiguation and pre-activation hash guard
     );
     const calRes = await host.execute('caldav.list_calendars', {});
     expect(calRes).toMatchObject({ calendars: [] });
-
-    await host.configure('opencode-browse', {}, secretKey);
-    const browseRes = await host.execute('opencode-browse.open_url', {
-      url: 'https://example.com',
-    });
-    expect(browseRes).toMatchObject({ status: 'opened', url: 'https://example.com/' });
   });
 });

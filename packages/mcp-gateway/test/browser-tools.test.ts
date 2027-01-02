@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import {
   ApprovalManager,
   BROWSER_TOOL_DEFINITIONS,
+  evaluateBrowserToolPolicy,
+  filterSubthreadBrowserTools,
   hasBrowserPermission,
   McpGateway,
   validateBrowserUrl,
@@ -91,5 +93,39 @@ describe('browser-tools', () => {
     expect(res).toEqual({ ok: true, toolName: 'browser_open' });
     expect(calls).toHaveLength(1);
     expect(calls[0]).toEqual({ tool: 'browser_open', args: { url: 'https://example.com' } });
+  });
+
+  test('evaluateBrowserToolPolicy defaults high-risk tools to ask and honors composer mode overrides', () => {
+    const policy: ProfilePolicy = {
+      rules: [{ pattern: 'browser_*', decision: 'allow' }],
+      defaultDecision: 'deny',
+    };
+    expect(evaluateBrowserToolPolicy(policy, 'browser_evaluate')).toBe('ask');
+    expect(evaluateBrowserToolPolicy(policy, 'browser_download')).toBe('ask');
+    expect(evaluateBrowserToolPolicy(policy, 'browser_act')).toBe('allow');
+    expect(evaluateBrowserToolPolicy(policy, 'browser_act', 'read-only')).toBe('deny');
+    expect(evaluateBrowserToolPolicy(policy, 'browser_evaluate', 'read-only')).toBe('deny');
+    expect(evaluateBrowserToolPolicy(policy, 'browser_act', 'ask')).toBe('ask');
+    expect(evaluateBrowserToolPolicy(policy, 'browser_snapshot', 'read-only')).toBe('allow');
+
+    // Explicit rule overrides high-risk default
+    const explicit: ProfilePolicy = {
+      rules: [
+        { pattern: 'browser_evaluate', decision: 'allow' },
+        { pattern: 'browser_*', decision: 'allow' },
+      ],
+      defaultDecision: 'deny',
+    };
+    expect(evaluateBrowserToolPolicy(explicit, 'browser_evaluate')).toBe('allow');
+  });
+
+  test('filterSubthreadBrowserTools enforces strict subset inheritance from parent Bot', () => {
+    expect(filterSubthreadBrowserTools([])).toEqual([]);
+    expect(filterSubthreadBrowserTools(['web_search'])).toEqual([]);
+    expect(filterSubthreadBrowserTools(['browser_open', 'browser_snapshot'])).toEqual([
+      'browser_open',
+      'browser_snapshot',
+    ]);
+    expect(filterSubthreadBrowserTools(['browser_*']).length).toBe(BROWSER_TOOL_DEFINITIONS.length);
   });
 });
